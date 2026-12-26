@@ -27,7 +27,43 @@ interface AltGameLinesPayload {
 }
 
 const ALT_LINES_CACHE = new Map<string, { expiresAt: number; payload: AltGameLinesPayload }>();
+const ALT_LINES_NEG_CACHE = new Map<string, number>();
 const ALT_LINES_TTL_MS = 10 * 60 * 1000; // 10 minutes per game
+const ALT_LINES_NEG_TTL_MS = 2 * 60 * 1000; // 2 minutes for unresolved/unavailable queries
+const MAX_CACHE_ENTRIES = 500;
+
+const RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const RATE_LIMIT_MAX_REQUESTS = 20;
+const IP_RATE_BUCKETS = new Map<string, { count: number; resetAt: number }>();
+
+function getClientIp(request: NextRequest): string {
+  const fwd = request.headers.get('x-forwarded-for');
+  if (fwd) return fwd.split(',')[0].trim();
+  return request.headers.get('x-real-ip')?.trim() || 'unknown';
+}
+
+function isRateLimited(ip: string, now: number): boolean {
+  if (IP_RATE_BUCKETS.size > 1000) {
+    for (const [k, v] of IP_RATE_BUCKETS) {
+      if (v.resetAt <= now) IP_RATE_BUCKETS.delete(k);
+    }
+  }
+  const bucket = IP_RATE_BUCKETS.get(ip);
+  if (!bucket || bucket.resetAt <= now) {
+    IP_RATE_BUCKETS.set(ip, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    return false;
+  }
+  bucket.count += 1;
+  return bucket.count > RATE_LIMIT_MAX_REQUESTS;
+}
+
+function setBoundedCache<T>(map: Map<string, T>, key: string, value: T) {
+  if (map.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) map.delete(oldestKey);
+  }
+  map.set(key, value);
+}
 
 const SPORT_KEYS: Record<string, string> = {
   NBA: 'basketball_nba',
@@ -54,11 +90,26 @@ function teamMatches(a: string, b: string): boolean {
 
 export async function GET(request: NextRequest) {
   try {
+    const now = Date.now();
+    if (isRateLimited(getClientIp(request), now)) {
+      return NextResponse.json(
+        { success: false, error: 'Too many requests. Please try again shortly.' },
+        { status: 429 }
+      );
+    }
+
     const sp = request.nextUrl.searchParams;
     let eventId = (sp.get('eventId') || '').trim();
     const sport = (sp.get('sport') || 'NBA').toUpperCase().trim();
     const homeTeam = (sp.get('homeTeam') || '').trim();
     const awayTeam = (sp.get('awayTeam') || '').trim();
+
+    if (eventId.length > 100 || homeTeam.length > 64 || awayTeam.length > 64) {
+      return NextResponse.json({ success: false, error: 'Invalid query parameters.' }, { status: 400 });
+    }
+    if (eventId && !/^[a-zA-Z0-9_-]+$/.test(eventId)) {
+      return NextResponse.json({ success: false, error: 'Invalid eventId format.' }, { status: 400 });
+    }
 
     const sportKey = SPORT_KEYS[sport];
     if (!sportKey) {
@@ -70,11 +121,19 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    const cacheKey = `${sport}:${eventId || `${awayTeam}@${homeTeam}`}`;
-    const now = Date.now();
+    const cacheKey = `${sport}:${eventId || `${awayTeam.toLowerCase()}@${homeTeam.toLowerCase()}`}`;
     const cached = ALT_LINES_CACHE.get(cacheKey);
     if (cached && cached.expiresAt > now) {
       return NextResponse.json({ success: true, ...cached.payload });
+    }
+    const negUntil = ALT_LINES_NEG_CACHE.get(cacheKey);
+    if (negUntil && negUntil > now) {
+      return NextResponse.json({
+        success: true,
+        spreads: [],
+        totals: [],
+        message: 'Alternate lines unavailable.',
+      });
     }
 
     const chain = getOddsProviderChain();
@@ -127,6 +186,7 @@ export async function GET(request: NextRequest) {
 
     const res = await fetch(url, { headers: provider.headers, cache: 'no-store' });
     if (!res.ok) {
+      setBoundedCache(ALT_LINES_NEG_CACHE, cacheKey, now + ALT_LINES_NEG_TTL_MS);
       return NextResponse.json({
         success: true,
         eventId,
@@ -239,7 +299,7 @@ export async function GET(request: NextRequest) {
       totals,
     };
 
-    ALT_LINES_CACHE.set(cacheKey, { expiresAt: now + ALT_LINES_TTL_MS, payload });
+    setBoundedCache(ALT_LINES_CACHE, cacheKey, { expiresAt: now + ALT_LINES_TTL_MS, payload });
 
     return NextResponse.json(
       { success: true, ...payload },
@@ -249,9 +309,9 @@ export async function GET(request: NextRequest) {
         },
       }
     );
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { success: false, error: err?.message || 'Failed to load alternate lines.' },
+      { success: false, error: 'Failed to load alternate lines.' },
       { status: 500 }
     );
   }

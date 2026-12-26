@@ -13,11 +13,11 @@ jobs:
     steps:
       - name: 1. Sync All NBA Teams
         run: |
-          curl -f --show-error "${{ secrets.PROD_URL }}/api/sync-all-nba-teams"
+          curl -f --show-error -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" "${{ secrets.PROD_URL }}/api/sync-all-nba-teams"
       
       - name: 2. Calculate Power Ratings
         run: |
-          curl -f --show-error "${{ secrets.PROD_URL }}/api/calculate-power-ratings"
+          curl -f --show-error -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" "${{ secrets.PROD_URL }}/api/calculate-power-ratings"
           
       - name: 3. Setup Python for NBA API Sync
         uses: actions/setup-python@v5
@@ -41,4 +41,4 @@ jobs:
           
       - name: 7. Sync and Grade Accuracy
         run: |
-          curl -f --show-error "${{ secrets.PROD_URL }}/api/sync-accuracy"
+          curl -f --show-error -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" "${{ secrets.PROD_URL }}/api/sync-accuracy"

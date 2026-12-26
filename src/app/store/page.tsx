@@ -15,8 +15,11 @@ import { useUser, useFirestore, useDoc, useMemoFirebase } from '@/firebase';
 import { doc } from 'firebase/firestore';
 import type { UserProfile } from '@/lib/types';
 import { Skeleton } from '@/components/ui/skeleton';
-
-const COOLDOWN_MS = 24 * 60 * 60 * 1000;
+import {
+  DAILY_REWARD_COINS,
+  canCollectDailyCoins,
+  getNextMidnightEtMs,
+} from '@/lib/coin-reset';
 
 export default function StorePage() {
   const { toast } = useToast();
@@ -37,19 +40,14 @@ export default function StorePage() {
   useEffect(() => {
     const calculateStatus = () => {
       if (!userProfile) return;
-      const lastCollectedTime = userProfile.lastCoinCollection
-        ? new Date(userProfile.lastCoinCollection).getTime()
-        : 0;
-
       const now = Date.now();
-      const elapsed = now - lastCollectedTime;
 
-      if (elapsed >= COOLDOWN_MS) {
+      if (canCollectDailyCoins(userProfile.lastCoinCollection, now)) {
         setCanCollect(true);
         setTimeLeft('');
       } else {
         setCanCollect(false);
-        const remaining = COOLDOWN_MS - elapsed;
+        const remaining = Math.max(0, getNextMidnightEtMs(now) - now);
         const hours = Math.floor(remaining / (1000 * 60 * 60));
         const minutes = Math.floor((remaining % (1000 * 60 * 60)) / (1000 * 60));
         const seconds = Math.floor((remaining % (1000 * 60)) / 1000);
@@ -144,7 +142,7 @@ export default function StorePage() {
             Daily Coin Reload
           </CardTitle>
           <CardDescription className="text-slate-400">
-            Claim 50 free coins every 24 hours to keep testing your betting models.
+            Claim {DAILY_REWARD_COINS} free coins every day — resets at midnight ET.
           </CardDescription>
         </CardHeader>
         <CardContent className="text-center space-y-6 pt-4">
@@ -179,18 +177,18 @@ export default function StorePage() {
             ) : canCollect ? (
               <span className="flex items-center gap-2">
                 <Sparkles className="h-5 w-5" />
-                Claim +50 Free Coins
+                Claim +{DAILY_REWARD_COINS} Free Coins
               </span>
             ) : (
               <span className="flex items-center gap-2">
                 <Clock className="h-5 w-5 text-slate-500" />
-                Cooldown: {timeLeft}
+                Resets in {timeLeft}
               </span>
             )}
           </Button>
 
           <p className="text-xs text-slate-500 leading-relaxed">
-            Reload cooldown is verified server-side. Virtual coins have no real-world monetary value and are solely for strategy simulation.
+            Resets daily at 12:00 AM ET and verified server-side. Virtual coins have no real-world monetary value and are solely for strategy simulation.
           </p>
         </CardContent>
       </Card>

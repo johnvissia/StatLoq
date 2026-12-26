@@ -1,18 +1,22 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/firebase';
 import { ADMIN_UIDS } from './admin';
 
+function matchesBearerSecret(authHeader: string, secret: string): boolean {
+  const expected = Buffer.from(`Bearer ${secret}`, 'utf8');
+  const provided = Buffer.from(authHeader, 'utf8');
+  if (expected.length !== provided.length) return false;
+  return crypto.timingSafeEqual(expected, provided);
+}
+
 export async function verifyApiAuth(request: NextRequest): Promise<{ authorized: boolean; errorResponse?: NextResponse }> {
   const cronSecret = process.env.CRON_SECRET;
   const authHeader = request.headers.get('Authorization') || '';
-  const searchParams = request.nextUrl.searchParams;
-  const keyParam = searchParams.get('key');
 
-  // 1. Validate against CRON_SECRET if provided
-  if (cronSecret) {
-    if (authHeader === `Bearer ${cronSecret}` || keyParam === cronSecret) {
-      return { authorized: true };
-    }
+  // 1. Validate against CRON_SECRET via Authorization header only (constant-time)
+  if (cronSecret && matchesBearerSecret(authHeader, cronSecret)) {
+    return { authorized: true };
   }
 
   // 2. Validate Firebase Admin Auth ID token for Admins

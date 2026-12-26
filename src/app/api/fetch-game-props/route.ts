@@ -247,7 +247,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: false, props: [], error: 'Unauthorized' }, { status: 401 });
     }
     
-    const API_KEY = process.env.ODDS_API_KEY || process.env.NEXT_PUBLIC_ODDS_API_KEY;
+    const API_KEY = process.env.ODDS_API_KEY;
     if (!API_KEY) {
       return NextResponse.json({ error: 'Missing Odds API Key' }, { status: 500 });
     }

@@ -33,7 +33,7 @@ try {
 const API_KEY = process.env.NEXT_PUBLIC_FIREBASE_API_KEY || 'AIzaSyCsZFIQYt7yAUpRKM1-KZB0dg36_0WBSQE';
 const PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'studio-5044041186-4b498';
 const PROPLINE_API_KEY = process.env.PROPLINE_API_KEY || '';
-const ODDS_API_KEY = process.env.ODDS_API_KEY || process.env.NEXT_PUBLIC_ODDS_API_KEY || '';
+const ODDS_API_KEY = process.env.ODDS_API_KEY || '';
 const USE_PROPLINE = Boolean(PROPLINE_API_KEY) && process.env.ODDS_PROVIDER !== 'the_odds_api';
 
 // Sports actively synced every day (Odds API + Models).

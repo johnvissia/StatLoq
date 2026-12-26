@@ -30,7 +30,8 @@ const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
  * @param firestore The Firestore instance.
  */
 export async function syncGameLinesAndScores(firestore: Firestore) {
-  const API_KEY = process.env.ODDS_API_KEY || process.env.NEXT_PUBLIC_ODDS_API_KEY;
+  // SECURITY: Never expose ODDS_API_KEY via NEXT_PUBLIC_ in client bundles.
+  const API_KEY = process.env.ODDS_API_KEY;
 
   if (!API_KEY || API_KEY === 'YOUR_API_KEY_HERE') {
     const message = 'API Key for The Odds API is missing. Please add your key to .env file and restart the development server.';
@@ -403,7 +404,8 @@ export async function syncNBAPlayerStats(firestore: Firestore, daysBack: number 
  * Fetches player prop odds (Points) from The Odds API and saves them to Firestore.
  */
 export async function syncPlayerProps(firestore: Firestore) {
-  const API_KEY = process.env.ODDS_API_KEY || process.env.NEXT_PUBLIC_ODDS_API_KEY;
+  // SECURITY: Never expose ODDS_API_KEY via NEXT_PUBLIC_ in client bundles.
+  const API_KEY = process.env.ODDS_API_KEY;
   if (!API_KEY) throw new Error('Odds API Key missing');
 
   console.log("[PROPS] Starting Player Props sync...");

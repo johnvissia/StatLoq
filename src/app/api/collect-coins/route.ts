@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db, auth } from '@/lib/firebase';
 import { FieldValue } from 'firebase-admin/firestore';
+import {
+  DAILY_REWARD_COINS,
+  canCollectDailyCoins,
+  getNextMidnightEtMs,
+} from '@/lib/coin-reset';
 
 export const dynamic = 'force-dynamic';
 
-const DAILY_REWARD_COINS = 50;
-const COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours
 const FIREBASE_API_KEY = process.env.NEXT_PUBLIC_FIREBASE_API_KEY || 'AIzaSyCsZFIQYt7yAUpRKM1-KZB0dg36_0WBSQE';
 
 async function verifyToken(idToken: string): Promise<string | null> {
@@ -63,17 +66,18 @@ export async function POST(request: NextRequest) {
       }
 
       const userData = snap.data() || {};
-      const lastCollected = userData.lastCoinCollection ? new Date(userData.lastCoinCollection).getTime() : 0;
-      const safeLastCollected = Number.isFinite(lastCollected) ? lastCollected : 0;
-      const timeSinceLast = now - safeLastCollected;
 
-      if (timeSinceLast < COOLDOWN_MS) {
-        const remainingMs = COOLDOWN_MS - timeSinceLast;
-        const hoursRemaining = Math.ceil(remainingMs / (1000 * 60 * 60));
+      if (!canCollectDailyCoins(userData.lastCoinCollection, now)) {
+        const nextMidnightMs = getNextMidnightEtMs(now);
+        const remainingMs = Math.max(0, nextMidnightMs - now);
+        const totalMinutes = Math.ceil(remainingMs / (1000 * 60));
+        const hoursRemaining = Math.floor(totalMinutes / 60);
+        const minutesRemaining = totalMinutes % 60;
         return {
           kind: 'cooldown' as const,
           hoursRemaining,
-          nextAvailable: new Date(safeLastCollected + COOLDOWN_MS).toISOString(),
+          minutesRemaining,
+          nextAvailable: new Date(nextMidnightMs).toISOString(),
         };
       }
 
@@ -94,10 +98,14 @@ export async function POST(request: NextRequest) {
     }
 
     if (result.kind === 'cooldown') {
+      const waitText =
+        result.hoursRemaining > 0
+          ? `${result.hoursRemaining}h ${result.minutesRemaining}m`
+          : `${Math.max(1, result.minutesRemaining)}m`;
       return NextResponse.json(
         {
           success: false,
-          error: `Daily reward is on cooldown. Please check back in ${result.hoursRemaining} hour${result.hoursRemaining === 1 ? '' : 's'}.`,
+          error: `Daily reward already claimed today. Resets at midnight ET (in ${waitText}).`,
           nextAvailable: result.nextAvailable,
         },
         { status: 429 }

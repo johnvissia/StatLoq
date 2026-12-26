@@ -107,10 +107,14 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
     content = null;
   }
 
+  const isFullBleedPath = pathname === '/' || pathname === '/signup';
+
   return (
     <div
       className={cn(
-        "min-h-screen bg-slate-950 text-slate-100 font-sans transition-colors duration-500",
+        "min-h-screen",
+        pathname === '/signup' ? "bg-[#09090B]" : "bg-slate-950",
+        "text-slate-100 font-sans transition-colors duration-500",
         isRealMoneyMode && "selection:bg-emerald-500/30"
       )}
     >
@@ -373,7 +377,7 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
       )}
       <main
         className={cn(
-          pathname === '/' ? 'w-full p-0' : 'mx-auto max-w-[1400px] px-6 py-6'
+          isFullBleedPath ? 'w-full p-0' : 'mx-auto max-w-[1400px] px-6 py-6'
         )}
       >
         {showNav && <VerifyEmailBanner />}
@@ -385,7 +389,7 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
         )}
         {content}
       </main>
-      {pathname !== '/' && <FooterDisclaimer />}
+      {!isFullBleedPath && <FooterDisclaimer />}
       {showNav && <BetSlip />}
       <ModelUpgradeModal
         isOpen={modelUpgradeOpen}

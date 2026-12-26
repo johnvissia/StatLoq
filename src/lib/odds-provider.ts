@@ -23,7 +23,7 @@ const THE_ODDS_API_BASE = 'https://api.the-odds-api.com/v4';
 
 export function getOddsProviderChain(): OddsProviderConfig[] {
   const proplineKey = process.env.PROPLINE_API_KEY || '';
-  const oddsApiKey = process.env.ODDS_API_KEY || process.env.NEXT_PUBLIC_ODDS_API_KEY || '';
+  const oddsApiKey = process.env.ODDS_API_KEY || '';
   const forced = (process.env.ODDS_PROVIDER || '').toLowerCase();
 
   const proplineCfg: OddsProviderConfig | null = proplineKey

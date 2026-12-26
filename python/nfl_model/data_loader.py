@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
-ODDS_API_KEY = os.environ.get("ODDS_API_KEY") or os.environ.get("NEXT_PUBLIC_ODDS_API_KEY", "")
+ODDS_API_KEY = os.environ.get("ODDS_API_KEY", "")
 
 # Standard 32 NFL Teams with Canonical Names and Abbreviations
 NFL_TEAM_ABBR_TO_NAME: Dict[str, str] = {
