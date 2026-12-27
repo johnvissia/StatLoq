@@ -8,11 +8,13 @@ import { AppModeProvider } from '@/context/AppModeContext';
 import { OddsFormatProvider } from '@/context/OddsFormatContext';
 import { RetroLogosProvider } from '@/context/RetroLogosContext';
 import { ActivityTracker } from '@/components/analytics/ActivityTracker';
+import { Analytics } from '@vercel/analytics/next';
 
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   maximumScale: 1,
+  viewportFit: 'cover',
   themeColor: '#090a0f',
 };
 
@@ -79,6 +81,7 @@ export default function RootLayout({
           </AppModeProvider>
         </FirebaseClientProvider>
         <Toaster />
+        <Analytics />
       </body>
     </html>
   );

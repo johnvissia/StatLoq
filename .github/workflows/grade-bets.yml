@@ -1,0 +1,27 @@
+name: Grade Pending Bets
+
+on:
+  schedule:
+    # Every 30 min during active sports hours (11:00 AM - 2:00 AM ET / 16:00-06:59 UTC)
+    # Stays safely under GitHub Actions' 2,000 free min/month on private repos (~900 min/mo)
+    - cron: '*/30 0-6,16-23 * * *'
+  workflow_dispatch:
+
+jobs:
+  grade_bets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Call /api/cron/grade-bets
+        env:
+          PROD_URL: ${{ secrets.PROD_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$PROD_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "PROD_URL or CRON_SECRET missing — skipping"
+            exit 1
+          fi
+          BASE_URL="${PROD_URL%/}"
+          curl -f -sS --show-error -X POST \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "${BASE_URL}/api/cron/grade-bets"

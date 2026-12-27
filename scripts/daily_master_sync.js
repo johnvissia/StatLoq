@@ -455,7 +455,7 @@ async function phase2IngestOdds(token) {
 
       const batch = [];
       const now = Date.now();
-      const freezeBufferMs = 15 * 60 * 1000;
+      const freezeBufferMs = 1 * 60 * 1000;
       const maxLookaheadMs = 7 * 24 * 60 * 60 * 1000;
       let skippedFrozen = 0;
 
@@ -810,27 +810,61 @@ async function phase4PublishSnapshots(authCtx, options = {}) {
     console.warn('  ⚠️ Failed to publish snapshots/model_predictions:', e.message);
   }
 
-  // Direct Service-Account REST publish for player_props (active 48h window)
+  // Direct Service-Account REST publish for player_props (split by sport + legacy combined doc)
   try {
     const now = Date.now();
-    const minIso = new Date(now - 2 * 60 * 60 * 1000).toISOString();
+    const minIso = new Date(now).toISOString();
     const maxIso = new Date(now + 48 * 60 * 60 * 1000).toISOString();
     const allProps = await getCollection(token, 'player_props', 300, 4);
-    let props = allProps.filter(p => p.commenceTime && p.commenceTime >= minIso && p.commenceTime <= maxIso);
-    while (props.length > 50 && Buffer.byteLength(JSON.stringify(props), 'utf8') > MAX_BYTES - 10000) {
-      props = props.slice(0, Math.floor(props.length * 0.85));
-    }
-    const payload = {
-      version: 1,
-      name: 'player_props',
-      updatedAt: new Date().toISOString(),
-      count: props.length,
-      byteSize: Buffer.byteLength(JSON.stringify(props), 'utf8'),
-      data: props,
+    const upcomingProps = allProps.filter(p => p.commenceTime && p.commenceTime > minIso && p.commenceTime <= maxIso);
+
+    const trimList = (list) => {
+      let out = [...list];
+      while (out.length > 50 && Buffer.byteLength(JSON.stringify(out), 'utf8') > MAX_BYTES - 10000) {
+        out = out.slice(0, Math.floor(out.length * 0.85));
+      }
+      return out;
     };
-    await batchSetDocs(token, 'snapshots', [{ id: 'player_props', data: payload }]);
-    results.player_props = { count: props.length, byteSize: payload.byteSize };
-    console.log(`  ✓ Published snapshots/player_props (${props.length} items, ${(payload.byteSize / 1024).toFixed(1)} KB)`);
+
+    const updatedAt = new Date().toISOString();
+    const docsToWrite = [];
+
+    for (const sport of ['NBA', 'NFL', 'EPL']) {
+      const sportProps = trimList(upcomingProps.filter(p => String(p.sport || '').toUpperCase() === sport));
+      const docId = `player_props_${sport.toLowerCase()}`;
+      const byteSize = Buffer.byteLength(JSON.stringify(sportProps), 'utf8');
+      docsToWrite.push({
+        id: docId,
+        data: {
+          version: 1,
+          name: docId,
+          updatedAt,
+          count: sportProps.length,
+          byteSize,
+          data: sportProps,
+        },
+      });
+      results[docId] = { count: sportProps.length, byteSize };
+      console.log(`  ✓ Prepared snapshots/${docId} (${sportProps.length} items, ${(byteSize / 1024).toFixed(1)} KB)`);
+    }
+
+    const combinedProps = trimList(upcomingProps);
+    const combinedBytes = Buffer.byteLength(JSON.stringify(combinedProps), 'utf8');
+    docsToWrite.push({
+      id: 'player_props',
+      data: {
+        version: 1,
+        name: 'player_props',
+        updatedAt,
+        count: combinedProps.length,
+        byteSize: combinedBytes,
+        data: combinedProps,
+      },
+    });
+
+    await batchSetDocs(token, 'snapshots', docsToWrite);
+    results.player_props = { count: combinedProps.length, byteSize: combinedBytes };
+    console.log(`  ✓ Published snapshots/player_props + per-sport docs (${combinedProps.length} total upcoming, ${(combinedBytes / 1024).toFixed(1)} KB combined)`);
   } catch (e) {
     errors.push(`snapshots/player_props: ${e.message}`);
     console.warn('  ⚠️ Failed to publish snapshots/player_props:', e.message);

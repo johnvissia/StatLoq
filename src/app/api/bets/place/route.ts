@@ -5,7 +5,7 @@ import type { ParlayLeg, SportName, UserBet } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
-const FREEZE_BUFFER_MS = 15 * 60 * 1000;
+const FREEZE_BUFFER_MS = 1 * 60 * 1000;
 const MAX_STAKE = 100_000;
 const MAX_LEGS = 15;
 const MIN_ODDS = -10_000;
@@ -119,7 +119,7 @@ function validatePick(raw: IncomingPick, index: number, nowMs: number) {
     throw new HttpValidationError(400, `${label} has invalid odds.`);
   }
 
-  // Enforce 15-minute pre-game lock window server-side
+  // Enforce 1-minute pre-game lock window server-side
   const startMs = new Date(commenceTime).getTime();
   if (!commenceTime || !Number.isFinite(startMs)) {
     throw new HttpValidationError(400, `${label} is missing a valid game start time.`);
@@ -127,7 +127,7 @@ function validatePick(raw: IncomingPick, index: number, nowMs: number) {
   if (nowMs >= startMs - FREEZE_BUFFER_MS) {
     throw new HttpValidationError(
       400,
-      `Bet unavailable: ${matchup} starts in less than 15 minutes (or has already started).`
+      `Bet unavailable: ${matchup} starts in less than 1 minute (or has already started).`
     );
   }
 

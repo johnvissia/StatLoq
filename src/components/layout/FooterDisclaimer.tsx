@@ -5,15 +5,15 @@ import { ShieldCheck, AlertCircle } from 'lucide-react';
 
 export function FooterDisclaimer() {
   return (
-    <footer className="mt-16 border-t border-slate-800/80 bg-slate-950/80 backdrop-blur-xl text-slate-400 text-xs py-8 px-6">
+    <footer className="mt-16 border-t border-slate-800/80 bg-slate-950/80 backdrop-blur-xl text-slate-400 text-xs pt-8 pb-24 md:py-8 px-4 md:px-6">
       <div className="max-w-[1400px] mx-auto space-y-5">
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-b border-slate-800/60 pb-5">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-white font-bold tracking-tight text-sm">StatLoq</span>
             <span className="text-slate-600">|</span>
             <span className="text-slate-400 font-medium text-xs">Quantitative Sports Analytics & Simulation Engine</span>
           </div>
-          <div className="flex items-center gap-6 text-slate-400">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 md:gap-6 text-slate-400">
             <Link href="/terms" className="hover:text-white transition-colors">
               Terms of Service
             </Link>

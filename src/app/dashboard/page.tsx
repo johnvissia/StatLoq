@@ -6,6 +6,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useFirestore, useUser } from '@/firebase';
 import { useProAccess } from '@/hooks/use-pro-access';
 import { useRetroLogos } from '@/context/RetroLogosContext';
+import { getConference } from '@/lib/ncaa-conferences';
 import {
   collection,
   doc,
@@ -602,12 +603,17 @@ export default function DashboardPage() {
           }
         }
 
-        if (selectedCategory === 'NCAAM' && selectedConference !== 'All') {
-          if (
-            game.homeTeam.conference !== selectedConference &&
-            game.awayTeam.conference !== selectedConference
-          ) {
+        // Only show Power Conference NCAAM games everywhere — disregard non-power matchups
+        if (game.sport === 'NCAAM') {
+          const homeConf = game.homeTeam.conference || getConference(game.homeTeam.name);
+          const awayConf = game.awayTeam.conference || getConference(game.awayTeam.name);
+          if (!homeConf && !awayConf) {
             return false;
+          }
+          if (selectedCategory === 'NCAAM' && selectedConference !== 'All') {
+            if (homeConf !== selectedConference && awayConf !== selectedConference) {
+              return false;
+            }
           }
         }
 
@@ -713,8 +719,8 @@ export default function DashboardPage() {
     <>
       <div className="flex flex-col gap-6 w-full">
         {/* Single Clean Toolbar: Sport Tabs (Left) + Inline Date Switcher (Right) */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-slate-800/80">
-          <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar bg-slate-900/80 p-1 border border-slate-800 rounded-lg w-fit max-w-full">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-slate-800/80 min-w-0">
+          <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar bg-slate-900/80 p-1 border border-slate-800 rounded-lg w-full sm:w-fit max-w-full">
             {['All', 'Favorites', 'NBA', 'NCAAM', 'MLB', 'NHL', 'NFL', 'Soccer'].map(sport => {
               const isFav = isLeagueFavorited(sport);
               const isSelected = selectedCategory === sport;
@@ -763,7 +769,7 @@ export default function DashboardPage() {
           </div>
 
           {/* Compact Inline Segmented Date Switcher + Lines Freshness Indicator */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 w-full lg:w-auto min-w-0">
             {serverCachedAt && (
               <span
                 title={`Lines updated ${new Date(serverCachedAt).toLocaleString()}`}
@@ -772,13 +778,13 @@ export default function DashboardPage() {
                 Lines {formatRelativeAge(serverCachedAt)}
               </span>
             )}
-            <div className="inline-flex items-center gap-0.5 bg-slate-900/80 p-1 border border-slate-800 rounded-lg w-fit shrink-0">
+            <div className="inline-flex items-center gap-0.5 overflow-x-auto no-scrollbar bg-slate-900/80 p-1 border border-slate-800 rounded-lg max-w-full shrink-0">
               {dateOptions.map(opt => (
                 <button
                   key={opt.offset}
                   type="button"
                   onClick={() => setSelectedDateOffset(opt.offset)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap tabular-nums ${
+                  className={`px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap tabular-nums ${
                     selectedDateOffset === opt.offset
                       ? 'bg-indigo-600 text-white'
                       : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'

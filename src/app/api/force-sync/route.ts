@@ -118,9 +118,9 @@ export async function GET(request: NextRequest) {
                 const maxLookaheadMs = 7 * 24 * 60 * 60 * 1000; // cap to next 7 days to avoid writing months-out lines
                 for (const game of data) {
                     const gameStart = new Date(game.commence_time).getTime();
-                    const timeLimitMs = 15 * 60 * 1000;
+                    const timeLimitMs = 1 * 60 * 1000;
 
-                    // Freeze the Vegas line 15 minutes before the game time & skip far-future games
+                    // Freeze the Vegas line 1 minute before the game time & skip far-future games
                     if (nowMs >= gameStart - timeLimitMs || gameStart - nowMs > maxLookaheadMs) {
                         continue;
                     }

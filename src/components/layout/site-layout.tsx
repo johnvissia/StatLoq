@@ -20,6 +20,16 @@ import {
   Gamepad2,
   Settings,
   User as UserIcon,
+  CalendarDays,
+  Target,
+  Layers,
+  Ticket,
+  Menu,
+  BarChart3,
+  Cpu,
+  TrendingUp,
+  X,
+  Shield,
 } from 'lucide-react';
 import {
   DropdownMenu,
@@ -52,6 +62,7 @@ const TOP_NAV_LINKS = [
   },
   { href: '/my-picks', label: 'My Picks', match: (p: string) => p === '/my-picks' },
   { href: '/stats', label: 'My Stats', match: (p: string) => p === '/stats' },
+  { href: '/teams', label: 'Teams', match: (p: string) => p === '/teams' },
   { href: '/accuracy', label: 'Track Record', match: (p: string) => p === '/accuracy' },
   { href: '/store', label: 'Store', match: (p: string) => p === '/store' },
 ];
@@ -92,8 +103,24 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
   );
   const [modelUpgradeOpen, setModelUpgradeOpen] = useState(false);
   const [proCheckoutOpen, setProCheckoutOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
 
   const showNav = !isPublicPath;
+
+  const isMoreRouteActive =
+    pathname === '/teams' ||
+    pathname === '/model' ||
+    pathname === '/soccer-cl' ||
+    pathname === '/soccer-pl' ||
+    pathname === '/stats' ||
+    pathname === '/accuracy' ||
+    pathname === '/store' ||
+    pathname === '/coaching' ||
+    pathname === '/settings';
+
+  useEffect(() => {
+    setMobileMoreOpen(false);
+  }, [pathname]);
 
   let content = children;
 
@@ -112,7 +139,7 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
   return (
     <div
       className={cn(
-        "min-h-screen",
+        "min-h-screen overflow-x-clip",
         pathname === '/signup' ? "bg-[#09090B]" : "bg-slate-950",
         "text-slate-100 font-sans transition-colors duration-500",
         isRealMoneyMode && "selection:bg-emerald-500/30"
@@ -139,17 +166,17 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
             isRealMoneyMode && "mt-6 border-emerald-500/20 shadow-[0_4px_20px_-4px_rgba(16,185,129,0.1)]"
           )}
         >
-          <div className="mx-auto flex h-12 max-w-[1400px] items-center gap-7 px-6">
+          <div className="mx-auto flex h-12 max-w-[1400px] items-center gap-2 px-3 md:gap-7 md:px-6">
 
             {/* ── Brand ── */}
-            <Link href="/dashboard" className="flex items-center gap-2 flex-shrink-0 group">
+            <Link href="/dashboard" className="flex items-center gap-1.5 md:gap-2 flex-shrink-0 group">
               <img
                 src="/statloq-icon-header.png"
                 alt="Stat Loq"
                 draggable={false}
-                className="h-7 w-auto object-contain transition-transform group-hover:scale-105"
+                className="h-6 md:h-7 w-auto object-contain transition-transform group-hover:scale-105"
               />
-              <span className="text-[15px] font-extrabold tracking-[0.04em] uppercase text-white">
+              <span className="text-[14px] md:text-[15px] font-extrabold tracking-[0.04em] uppercase text-white whitespace-nowrap">
                 Stat{' '}
                 <span
                   className={cn(
@@ -162,8 +189,8 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
               </span>
             </Link>
 
-            {/* ── Flattened Typography-Only Nav ── */}
-            <nav className="flex items-center gap-1 flex-1 min-w-0 overflow-x-auto no-scrollbar">
+            {/* ── Flattened Typography-Only Nav (Desktop; Mobile uses bottom tab bar) ── */}
+            <nav className="hidden md:flex items-center gap-1 flex-1 min-w-0 overflow-x-auto no-scrollbar">
               {TOP_NAV_LINKS.filter(link => link.href !== '/accuracy' || isProUser).map(link => {
                 const active = link.match(pathname || '');
                 const isLockedModelTab = link.href === '/model' && !isProUser;
@@ -200,10 +227,10 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
             </nav>
 
               {/* ── User controls ── */}
-            <div className="flex-shrink-0 flex items-center gap-3 ml-auto pl-3 bg-slate-950 z-20">
+            <div className="flex-shrink-0 flex items-center gap-2 md:gap-3 ml-auto pl-1 md:pl-3 bg-slate-950 z-20">
               {/* ── Real Money Mode Toggle Switch (Brought Back in a Sleek Pill) ── */}
               <div
-                className="flex items-center gap-2 bg-slate-900/80 border border-slate-800 px-3 py-1 rounded-full shadow-inner"
+                className="flex items-center gap-1.5 md:gap-2 bg-slate-900/80 border border-slate-800 px-2 md:px-3 py-1 rounded-full shadow-inner"
                 title={`Real Money Mode: ${isRealMoneyMode ? 'Active (Live)' : 'Off (Simulation Mode)'}`}
               >
                 <div
@@ -239,21 +266,21 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
               </div>
 
               {/* ── Coin Balance / Subtle Store Link (Pill Styled) ── */}
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 md:gap-2">
                 {!isRealMoneyMode && (
                   isUserLoading || isProfileLoading ? (
-                    <div className="flex items-center gap-2 bg-slate-800 px-3 py-1.5 rounded-full">
-                      <Skeleton className="h-4 w-4 rounded-full" />
-                      <Skeleton className="h-4 w-14" />
+                    <div className="flex items-center gap-1.5 md:gap-2 bg-slate-800 px-2.5 md:px-3 py-1 md:py-1.5 rounded-full">
+                      <Skeleton className="h-3.5 w-3.5 md:h-4 md:w-4 rounded-full" />
+                      <Skeleton className="h-3.5 w-10 md:h-4 md:w-14" />
                     </div>
                   ) : userProfile ? (
                     <Link
                       href="/store"
-                      className="flex items-center gap-1.5 bg-slate-800/80 hover:bg-slate-800 border border-slate-700/60 px-3.5 py-1.5 rounded-full text-sm font-semibold text-amber-400 transition-colors shadow-sm"
+                      className="flex items-center gap-1 md:gap-1.5 bg-slate-800/80 hover:bg-slate-800 border border-slate-700/60 px-2.5 md:px-3.5 py-1 md:py-1.5 rounded-full text-xs md:text-sm font-semibold text-amber-400 transition-colors shadow-sm whitespace-nowrap"
                       title="Open Store & Top Up Coins"
                     >
-                      <Coins className="h-4 w-4" />
-                      <span>{(userProfile.balance ?? 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+                      <Coins className="h-3.5 w-3.5 md:h-4 md:w-4 shrink-0" />
+                      <span className="tabular-nums">{(userProfile.balance ?? 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
                     </Link>
                   ) : null
                 )}
@@ -377,7 +404,7 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
       )}
       <main
         className={cn(
-          isFullBleedPath ? 'w-full p-0' : 'mx-auto max-w-[1400px] px-6 py-6'
+          isFullBleedPath ? 'w-full p-0' : 'mx-auto max-w-[1400px] px-3 py-4 pb-24 md:px-6 md:py-6 md:pb-6'
         )}
       >
         {showNav && <VerifyEmailBanner />}
@@ -390,6 +417,187 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
         {content}
       </main>
       {!isFullBleedPath && <FooterDisclaimer />}
+
+      {/* ── Mobile Bottom Tab Bar (Hidden on desktop md+) ── */}
+      {showNav && (
+        <nav
+          aria-label="Mobile Navigation"
+          className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-800/90 bg-slate-950/95 backdrop-blur-xl pb-[env(safe-area-inset-bottom)]"
+        >
+          <div className="grid grid-cols-5 h-16">
+            {[
+              { href: '/dashboard', label: 'Games', icon: CalendarDays, active: pathname === '/dashboard' },
+              { href: '/player-props', label: 'Props', icon: Target, active: pathname === '/player-props' },
+              { href: '/parlay-builder', label: 'Parlays', icon: Layers, active: pathname === '/parlay-builder' },
+              { href: '/my-picks', label: 'Picks', icon: Ticket, active: pathname === '/my-picks' },
+            ].map(item => {
+              const Icon = item.icon;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={cn(
+                    'flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors active:scale-95',
+                    item.active
+                      ? isRealMoneyMode
+                        ? 'text-emerald-400'
+                        : 'text-[#01BDC6]'
+                      : 'text-slate-400'
+                  )}
+                >
+                  <Icon className="h-5 w-5" />
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setMobileMoreOpen(prev => !prev)}
+              aria-expanded={mobileMoreOpen}
+              aria-label="More navigation options"
+              className={cn(
+                'flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors active:scale-95',
+                mobileMoreOpen || isMoreRouteActive
+                  ? isRealMoneyMode
+                    ? 'text-emerald-400'
+                    : 'text-[#01BDC6]'
+                  : 'text-slate-400'
+              )}
+            >
+              <Menu className="h-5 w-5" />
+              <span>More</span>
+            </button>
+          </div>
+        </nav>
+      )}
+
+      {/* ── Mobile "More" Drawer Sheet (Hidden on desktop md+) ── */}
+      {showNav && mobileMoreOpen && (
+        <div
+          className="md:hidden fixed inset-0 z-50 flex flex-col justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="More menu"
+        >
+          <button
+            type="button"
+            aria-label="Close menu"
+            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            onClick={() => setMobileMoreOpen(false)}
+          />
+          <div className="relative rounded-t-2xl border-t border-slate-800 bg-slate-950 px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+1.25rem)] shadow-2xl">
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-700" />
+            <div className="flex items-center justify-between mb-3 px-1">
+              <span className="text-sm font-bold text-white">More</span>
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(false)}
+                className="p-1.5 rounded-full text-slate-400 hover:text-white hover:bg-slate-800"
+                aria-label="Close more menu"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <Link
+                href="/model"
+                onClick={e => {
+                  setMobileMoreOpen(false);
+                  if (!isProUser && !isUserLoading && !isProfileLoading) {
+                    e.preventDefault();
+                    setModelUpgradeOpen(true);
+                  }
+                }}
+                className={cn(
+                  'flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-3 text-sm font-medium',
+                  pathname === '/model' || pathname === '/soccer-cl' || pathname === '/soccer-pl'
+                    ? 'border-[#01BDC6]/50 text-white'
+                    : 'text-slate-200'
+                )}
+              >
+                <Cpu className="h-4 w-4 text-emerald-400 shrink-0" />
+                <span className="truncate">Models</span>
+                {!isProUser && <Lock className="ml-auto h-3.5 w-3.5 text-emerald-400/90 shrink-0" />}
+              </Link>
+
+              <Link
+                href="/stats"
+                onClick={() => setMobileMoreOpen(false)}
+                className={cn(
+                  'flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-3 text-sm font-medium',
+                  pathname === '/stats' ? 'border-[#01BDC6]/50 text-white' : 'text-slate-200'
+                )}
+              >
+                <BarChart3 className="h-4 w-4 text-sky-400 shrink-0" />
+                <span className="truncate">My Stats</span>
+              </Link>
+
+              <Link
+                href="/teams"
+                onClick={() => setMobileMoreOpen(false)}
+                className={cn(
+                  'flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-3 text-sm font-medium',
+                  pathname === '/teams' ? 'border-[#01BDC6]/50 text-white' : 'text-slate-200'
+                )}
+              >
+                <Shield className="h-4 w-4 text-slate-300 shrink-0" />
+                <span className="truncate">Teams</span>
+              </Link>
+
+              {isProUser && (
+                <Link
+                  href="/accuracy"
+                  onClick={() => setMobileMoreOpen(false)}
+                  className={cn(
+                    'flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-3 text-sm font-medium',
+                    pathname === '/accuracy' ? 'border-[#01BDC6]/50 text-white' : 'text-slate-200'
+                  )}
+                >
+                  <TrendingUp className="h-4 w-4 text-emerald-400 shrink-0" />
+                  <span className="truncate">Track Record</span>
+                </Link>
+              )}
+
+              <Link
+                href="/store"
+                onClick={() => setMobileMoreOpen(false)}
+                className={cn(
+                  'flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-3 text-sm font-medium',
+                  pathname === '/store' ? 'border-[#01BDC6]/50 text-white' : 'text-slate-200'
+                )}
+              >
+                <ShoppingCart className="h-4 w-4 text-amber-400 shrink-0" />
+                <span className="truncate">Store</span>
+              </Link>
+
+              <Link
+                href="/coaching"
+                onClick={() => setMobileMoreOpen(false)}
+                className={cn(
+                  'flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-3 text-sm font-medium',
+                  pathname === '/coaching' ? 'border-[#01BDC6]/50 text-white' : 'text-slate-200'
+                )}
+              >
+                <GraduationCap className="h-4 w-4 text-indigo-400 shrink-0" />
+                <span className="truncate">Coaching</span>
+              </Link>
+
+              <Link
+                href="/settings"
+                onClick={() => setMobileMoreOpen(false)}
+                className={cn(
+                  'flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-3 text-sm font-medium',
+                  pathname === '/settings' ? 'border-[#01BDC6]/50 text-white' : 'text-slate-200'
+                )}
+              >
+                <Settings className="h-4 w-4 text-slate-400 shrink-0" />
+                <span className="truncate">Settings</span>
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showNav && <BetSlip />}
       <ModelUpgradeModal
         isOpen={modelUpgradeOpen}

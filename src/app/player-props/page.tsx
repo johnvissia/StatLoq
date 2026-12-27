@@ -7,7 +7,6 @@ import {
   AlertCircle,
   Search,
   ArrowLeft,
-  RefreshCw,
   X,
   ChevronDown,
   ChevronLeft,
@@ -20,19 +19,16 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
 import { useBetSlip } from '@/context/BetSlipContext';
 import { useOddsFormat } from '@/context/OddsFormatContext';
 import { useRetroLogos } from '@/context/RetroLogosContext';
 import { useToast } from '@/hooks/use-toast';
 import { fetchAllTeamLogos } from '@/lib/espn';
+import { fetchGamePropsCached } from '@/lib/game-props-client-cache';
 import { normalizeTeamName } from '@/lib/team-names';
 import {
   type ActivePropSport,
@@ -44,6 +40,16 @@ import {
   getMarketPriority,
   selectCleanAltMilestones,
 } from '@/lib/prop-utils';
+import {
+  normalizePlayerKey,
+  doesOpportunityMatchMarket,
+  type BeneficiaryOpportunity,
+} from '@/lib/nba-opportunity';
+import {
+  OpportunityBadge,
+  OpportunityBreakdownCard,
+  fetchNbaOpportunity,
+} from '@/components/shared/NbaOpportunityPanel';
 
 interface GameTile {
   id: string;
@@ -608,6 +614,8 @@ export default function PlayerPropsPage() {
   const [selectedSport, setSelectedSport] = useState<'ALL' | ActivePropSport>('ALL');
   const [teamSearch, setTeamSearch] = useState('');
   const [selectedGame, setSelectedGame] = useState<GameTile | null>(null);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [switcherLeague, setSwitcherLeague] = useState<ActivePropSport | null>(null);
   const [loadedProps, setLoadedProps] = useState<LoadedProp[]>([]);
   const [propsLoading, setPropsLoading] = useState(false);
   const [propsError, setPropsError] = useState<string | null>(null);
@@ -616,6 +624,8 @@ export default function PlayerPropsPage() {
   const [collapsedMarkets, setCollapsedMarkets] = useState<Record<string, boolean>>({});
   const [playerSearch, setPlayerSearch] = useState('');
   const [expandedRowKey, setExpandedRowKey] = useState<string | null>(null);
+  const [expandedOppRowKey, setExpandedOppRowKey] = useState<string | null>(null);
+  const [opportunityMap, setOpportunityMap] = useState<Record<string, BeneficiaryOpportunity>>({});
   const [rosterMap, setRosterMap] = useState<Record<string, PlayerMeta>>({});
   const [logoIndex, setLogoIndex] = useState<Map<string, string>>(new Map());
   const cachedSlatePropsRef = useRef<LoadedProp[] | null>(null);
@@ -645,6 +655,26 @@ export default function PlayerPropsPage() {
   useEffect(() => {
     loadCachedSlateProps();
   }, [loadCachedSlateProps]);
+
+  // Fetch NBA injury/next-man-up opportunity flags for the active game
+  useEffect(() => {
+    let active = true;
+    setExpandedOppRowKey(null);
+    if (!selectedGame || selectedGame.sport !== 'NBA') {
+      setOpportunityMap({});
+      return;
+    }
+    fetchNbaOpportunity(selectedGame.awayTeam, selectedGame.homeTeam)
+      .then(res => {
+        if (active) setOpportunityMap(res.byPlayerName || {});
+      })
+      .catch(() => {
+        if (active) setOpportunityMap({});
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedGame]);
 
   useEffect(() => {
     fetchAllTeamLogos()
@@ -951,8 +981,8 @@ export default function PlayerPropsPage() {
           awayTeam: game.awayTeam,
           force: forceRefresh ? 'true' : 'false',
         });
-        const res = await fetch(`/api/fetch-game-props?${params.toString()}`);
-        const data = await res.json();
+        const res = await fetchGamePropsCached(params, { bypassCache: forceRefresh });
+        const data = res.data;
 
         if (!res.ok) {
           if (!hadPreview) {
@@ -1310,8 +1340,14 @@ export default function PlayerPropsPage() {
             <span className="hidden sm:inline">All Games</span>
           </button>
 
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+          <Popover
+            open={switcherOpen}
+            onOpenChange={open => {
+              setSwitcherOpen(open);
+              if (!open) setSwitcherLeague(null);
+            }}
+          >
+            <PopoverTrigger asChild>
               <button
                 type="button"
                 className="flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-lg hover:bg-slate-900/90 border border-transparent hover:border-slate-800 transition-colors min-w-0 max-w-full"
@@ -1325,24 +1361,68 @@ export default function PlayerPropsPage() {
                 <TeamLogoImg src={getTeamLogo(selectedGame.homeTeam, selectedGame.sport, findTeamLogo(selectedGame.homeTeam, logoIndex))} name={selectedGame.homeTeam} size="sm" />
                 <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
               </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
+            </PopoverTrigger>
+            <PopoverContent
               align="center"
-              className="w-80 max-h-[65vh] overflow-y-auto bg-[#0f131f] border-slate-800 text-slate-200"
+              className="w-80 p-0 max-h-[65vh] overflow-hidden bg-[#0f131f] border-slate-800 text-slate-200 shadow-2xl"
             >
-              {allGroupedForSwitcher.map((group, gi) => (
-                <DropdownMenuGroup key={group.sport}>
-                  {gi > 0 && <DropdownMenuSeparator className="bg-slate-800/80" />}
-                  <DropdownMenuLabel className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider px-3 py-1.5">
-                    {group.sport} ({group.games.length})
-                  </DropdownMenuLabel>
-                  {group.games.map(g => {
+              <div className="px-3 py-2 border-b border-slate-800/80 flex items-center justify-between gap-2">
+                {switcherLeague ? (
+                  <button
+                    type="button"
+                    onClick={() => setSwitcherLeague(null)}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-300 hover:text-white transition-colors"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>Leagues</span>
+                    <span className="text-slate-600 mx-0.5">/</span>
+                    <span className="text-white font-semibold">{switcherLeague}</span>
+                  </button>
+                ) : (
+                  <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                    Select League
+                  </span>
+                )}
+              </div>
+              <div className="max-h-[55vh] overflow-y-auto p-1.5 space-y-0.5">
+                {!switcherLeague ? (
+                  allGroupedForSwitcher.map(group => {
+                    const isCurrentLeague = group.sport === selectedGame.sport;
+                    return (
+                      <button
+                        key={group.sport}
+                        type="button"
+                        onClick={() => setSwitcherLeague(group.sport)}
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-md hover:bg-slate-800/70 transition-colors text-left"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-white">{group.sport}</span>
+                          {isCurrentLeague && (
+                            <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" aria-label="Current league" />
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[11px] text-slate-500 tabular-nums">
+                          <span>
+                            {group.games.length} {group.games.length === 1 ? 'game' : 'games'}
+                          </span>
+                          <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
+                        </div>
+                      </button>
+                    );
+                  })
+                ) : (
+                  (allGroupedForSwitcher.find(gr => gr.sport === switcherLeague)?.games || []).map(g => {
                     const isCurrent = g.id === selectedGame.id;
                     return (
-                      <DropdownMenuItem
+                      <button
                         key={g.id}
-                        onClick={() => loadPropsForGame(g, false)}
-                        className="flex items-center justify-between gap-2 px-3 py-2 cursor-pointer focus:bg-slate-800/70"
+                        type="button"
+                        onClick={() => {
+                          loadPropsForGame(g, false);
+                          setSwitcherOpen(false);
+                          setSwitcherLeague(null);
+                        }}
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md cursor-pointer hover:bg-slate-800/70 transition-colors text-left"
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <TeamLogoImg src={getTeamLogo(g.awayTeam, g.sport, findTeamLogo(g.awayTeam, logoIndex))} name={g.awayTeam} size="xs" />
@@ -1356,13 +1436,13 @@ export default function PlayerPropsPage() {
                           </span>
                           {isCurrent && <Check className="w-3.5 h-3.5 text-indigo-400" />}
                         </div>
-                      </DropdownMenuItem>
+                      </button>
                     );
-                  })}
-                </DropdownMenuGroup>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                  })
+                )}
+              </div>
+            </PopoverContent>
+          </Popover>
 
           <div className="flex items-center gap-2 shrink-0">
             <Link
@@ -1372,16 +1452,6 @@ export default function PlayerPropsPage() {
               <Layers className="w-3.5 h-3.5 text-indigo-400" />
               <span>Parlay Builder</span>
             </Link>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={propsLoading}
-              onClick={() => loadPropsForGame(selectedGame, true)}
-              className="border-slate-800 bg-transparent hover:bg-slate-900 text-slate-300 hover:text-white text-xs font-medium h-8 px-2.5 sm:px-3 shrink-0"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 sm:mr-1.5 ${propsLoading ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">Refresh Lines</span>
-            </Button>
           </div>
         </header>
 
@@ -1509,8 +1579,17 @@ export default function PlayerPropsPage() {
                       <div className="divide-y divide-slate-800/70">
                         {section.rows.map(row => {
                           const meta = findMetaForPlayer(row.playerName);
+                          const rawOpp =
+                            selectedGame?.sport === 'NBA'
+                              ? opportunityMap[normalizePlayerKey(row.playerName)]
+                              : undefined;
+                          const opp =
+                            rawOpp && doesOpportunityMatchMarket(rawOpp, section.baseMarketKey)
+                              ? rawOpp
+                              : undefined;
                           const rowKey = `${section.marketKey}_${row.playerId}`;
                           const isExpanded = expandedRowKey === rowKey;
+                          const isOppExpanded = expandedOppRowKey === rowKey;
                           const subParts = [meta?.position, meta?.teamAbbr].filter(Boolean);
                           const metaSub = subParts.join(' • ');
 
@@ -1518,32 +1597,48 @@ export default function PlayerPropsPage() {
                             <div key={rowKey}>
                               <div className="flex flex-col sm:flex-row sm:items-center gap-3 px-4 sm:px-5 py-3 hover:bg-slate-900/30 transition-colors">
                                 {/* Left: Jersey SVG + Overlapping Mini Logo + Player Name + Trend Toggle */}
-                                <button
-                                  type="button"
-                                  onClick={() => setExpandedRowKey(isExpanded ? null : rowKey)}
-                                  className="flex items-center gap-3 min-w-0 sm:w-56 md:w-64 shrink-0 text-left group"
-                                >
-                                  <JerseyBadge meta={meta} />
-                                  <div className="min-w-0 flex-1">
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="text-sm font-semibold text-slate-100 group-hover:text-white truncate leading-tight">
-                                        {row.playerName}
-                                      </span>
-                                      <BarChart3
-                                        className={`w-3.5 h-3.5 shrink-0 transition-colors ${
-                                          isExpanded
-                                            ? 'text-indigo-400'
-                                            : 'text-slate-600 group-hover:text-indigo-400'
-                                        }`}
+                                <div className="flex flex-col gap-1.5 min-w-0 sm:w-56 md:w-64 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpandedRowKey(isExpanded ? null : rowKey)}
+                                    className="flex items-center gap-3 min-w-0 text-left group"
+                                  >
+                                    <JerseyBadge meta={meta} />
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="text-sm font-semibold text-slate-100 group-hover:text-white truncate leading-tight">
+                                          {row.playerName}
+                                        </span>
+                                        <BarChart3
+                                          className={`w-3.5 h-3.5 shrink-0 transition-colors ${
+                                            isExpanded
+                                              ? 'text-indigo-400'
+                                              : 'text-slate-600 group-hover:text-indigo-400'
+                                          }`}
+                                        />
+                                      </div>
+                                      {metaSub && (
+                                        <div className="text-[11px] text-slate-500 mt-0.5 leading-tight truncate">
+                                          {metaSub}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </button>
+                                  {opp && (
+                                    <div className="pl-[52px]">
+                                      <OpportunityBadge
+                                        opp={opp}
+                                        marketKey={section.baseMarketKey}
+                                        line={row.primaryLine ?? undefined}
+                                        isOpen={isOppExpanded}
+                                        onToggle={e => {
+                                          e.stopPropagation();
+                                          setExpandedOppRowKey(isOppExpanded ? null : rowKey);
+                                        }}
                                       />
                                     </div>
-                                    {metaSub && (
-                                      <div className="text-[11px] text-slate-500 mt-0.5 leading-tight truncate">
-                                        {metaSub}
-                                      </div>
-                                    )}
-                                  </div>
-                                </button>
+                                  )}
+                                </div>
 
                                 {/* Right: Odds Tiles */}
                                 <HorizontalOddsStrip>
@@ -1576,6 +1671,18 @@ export default function PlayerPropsPage() {
                                 </HorizontalOddsStrip>
                               </div>
 
+                              {/* Expandable NBA Opportunity Breakdown */}
+                              {opp && isOppExpanded && (
+                                <div className="px-4 sm:px-5 pb-3">
+                                  <OpportunityBreakdownCard
+                                    opp={opp}
+                                    marketKey={section.baseMarketKey}
+                                    line={row.primaryLine ?? undefined}
+                                    onClose={() => setExpandedOppRowKey(null)}
+                                  />
+                                </div>
+                              )}
+
                               {/* Recessed L5/L10 Trend Graph directly below the row */}
                               {isExpanded && (
                                 <PlayerTrendPanel
@@ -1596,12 +1703,6 @@ export default function PlayerPropsPage() {
                 );
               })}
             </div>
-
-            {propsSource === 'cache' && (
-              <p className="text-[11px] text-slate-600 text-right">
-                Serving cached lines • click Refresh to pull latest
-              </p>
-            )}
           </div>
         )}
       </div>

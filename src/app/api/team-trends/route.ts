@@ -132,12 +132,19 @@ export async function GET(request: NextRequest) {
       })
     );
 
-    return NextResponse.json({
-      success: true,
-      teamId,
-      teamName: schedData.team?.displayName || teamName,
-      games // chronological order
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        teamId,
+        teamName: schedData.team?.displayName || teamName,
+        games // chronological order
+      },
+      {
+        headers: {
+          'Cache-Control': 'public, s-maxage=900, stale-while-revalidate=1800',
+        },
+      }
+    );
   } catch (error: any) {
     console.error('Error fetching team trends:', error);
     return NextResponse.json({ success: false, games: [], error: error.message }, { status: 500 });

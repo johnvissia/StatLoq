@@ -38,7 +38,7 @@ const OddsButton = ({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`w-full h-11 rounded-md border flex flex-col items-center justify-center px-1.5 text-xs leading-tight transition-colors disabled:opacity-40 disabled:pointer-events-none ${stateClass}`}
+      className={`w-full h-11 rounded-md border flex flex-col items-center justify-center px-1 sm:px-1.5 text-[11px] sm:text-xs leading-tight transition-colors disabled:opacity-40 disabled:pointer-events-none ${stateClass}`}
     >
       {children}
     </button>
@@ -173,6 +173,7 @@ export function GameCard({
   const isLive = game.statusState === 'in';
   const isFinal = game.statusState === 'post';
   const canBet = game.statusState === 'pre';
+  const isSoccer = ['EPL', 'UCL', 'MLS'].includes((game.sport || '').toUpperCase());
 
   const isPickInSlip = (betType: BetSlipPick['betType'], pick: string) => {
     const marketId = `${game.id}-${betType}`;
@@ -245,10 +246,10 @@ export function GameCard({
     const totalPickStr = `${totalType} ${totalPoints}`;
 
     return (
-      <div className="flex items-center gap-3 w-full">
+      <div className="flex items-center gap-2 sm:gap-3 w-full min-w-0">
         {/* Team Identity */}
-        <div className="flex-grow flex items-center gap-2.5 min-w-0">
-          <div className={`${showScore ? 'w-6 h-6' : 'w-7 h-7'} flex-shrink-0 flex items-center justify-center`}>
+        <div className="flex-grow flex items-center gap-2 sm:gap-2.5 min-w-0">
+          <div className={`${showScore ? 'w-6 h-6' : 'w-6 h-6 sm:w-7 sm:h-7'} flex-shrink-0 flex items-center justify-center`}>
             {team.logo ? (
               <Image
                 src={team.logo}
@@ -256,7 +257,7 @@ export function GameCard({
                 width={showScore ? 24 : 28}
                 height={showScore ? 24 : 28}
                 unoptimized
-                className={`${showScore ? 'w-6 h-6' : 'w-7 h-7'} object-contain`}
+                className={`${showScore ? 'w-6 h-6' : 'w-6 h-6 sm:w-7 sm:h-7'} object-contain`}
               />
             ) : (
               <FallbackIcon className={`${showScore ? 'w-4 h-4' : 'w-5 h-5'} text-slate-500`} />
@@ -264,15 +265,20 @@ export function GameCard({
           </div>
           <div className="flex flex-col min-w-0 flex-shrink">
             <div className="flex items-baseline gap-1.5 min-w-0">
-              <span className={`${showScore ? 'text-xs' : 'text-sm'} font-medium text-slate-100 truncate leading-tight`}>
+              <span className={`${showScore ? 'text-xs' : 'text-[13px] sm:text-sm'} font-medium text-slate-100 truncate leading-tight`}>
                 {team.name}
               </span>
-              {team.record && (
-                <span className="shrink-0 text-[11px] font-medium text-slate-500 tabular-nums">
+              {!isSoccer && team.record && (
+                <span className="hidden sm:inline shrink-0 text-[11px] font-medium text-slate-500 tabular-nums">
                   {team.record}
                 </span>
               )}
             </div>
+            {!isSoccer && team.record && (
+              <span className="sm:hidden text-[10px] font-medium text-slate-500 tabular-nums leading-tight">
+                {team.record}
+              </span>
+            )}
             {game.sport === 'MLB' && canBet && team.startingPitcher && (
               <span className="text-[11px] text-slate-500 truncate">
                 {team.startingPitcher.name} ({team.startingPitcher.era} ERA)
@@ -288,9 +294,9 @@ export function GameCard({
 
         {/* Odds Columns */}
         {canBet && odds ? (
-          <div className="flex gap-2 flex-shrink-0">
+          <div className="flex gap-1 sm:gap-2 flex-shrink-0">
             {/* Moneyline */}
-            <div className="w-[68px]">
+            <div className="w-[52px] sm:w-[68px]">
               <OddsButton
                 onClick={(e) => handleBetSelection(e, team.name, mlOdds!, 'moneyline')}
                 isSelected={isPickInSlip('moneyline', team.name)}
@@ -303,7 +309,7 @@ export function GameCard({
             </div>
 
             {/* Spread */}
-            <div className="w-[78px]">
+            <div className="w-[60px] sm:w-[78px]">
               <OddsButton
                 onClick={(e) => handleBetSelection(e, spreadPickStr, spreadOdds!, 'spread')}
                 isSelected={isPickInSlip('spread', spreadPickStr)}
@@ -324,7 +330,7 @@ export function GameCard({
             </div>
 
             {/* Total */}
-            <div className="w-[78px]">
+            <div className="w-[60px] sm:w-[78px]">
               <OddsButton
                 onClick={(e) => handleBetSelection(e, totalPickStr, totalOdds!, 'total')}
                 isSelected={isPickInSlip('total', totalPickStr)}
@@ -352,7 +358,7 @@ export function GameCard({
       onClick={() => onGameClick(game)}
     >
       {/* Minimal Card Header: Start Time + Quiet Model Pick Tag */}
-      <div className="px-3.5 py-2 flex justify-between items-center gap-2 border-b border-slate-800/60">
+      <div className="px-2.5 sm:px-3.5 py-2 flex justify-between items-center gap-2 border-b border-slate-800/60">
         <div className="flex items-center gap-2 min-w-0">
           {isLive && <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse shrink-0" />}
           <span
@@ -375,13 +381,13 @@ export function GameCard({
       </div>
 
       {/* Body */}
-      <div className="px-3.5 py-3 flex flex-col gap-2">
+      <div className="px-2.5 sm:px-3.5 py-3 flex flex-col gap-2">
         {canBet && odds && (
           <div className="flex w-full justify-end pb-1">
-            <div className="flex gap-2 text-[10px] font-medium text-slate-500 uppercase tracking-wider">
-              <span className="w-[68px] text-center">ML</span>
-              <span className="w-[78px] text-center">Spread</span>
-              <span className="w-[78px] text-center">Total</span>
+            <div className="flex gap-1 sm:gap-2 text-[10px] font-medium text-slate-500 uppercase tracking-wider">
+              <span className="w-[52px] sm:w-[68px] text-center">ML</span>
+              <span className="w-[60px] sm:w-[78px] text-center">Spread</span>
+              <span className="w-[60px] sm:w-[78px] text-center">Total</span>
             </div>
           </div>
         )}

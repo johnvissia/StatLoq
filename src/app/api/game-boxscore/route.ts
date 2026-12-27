@@ -16,6 +16,14 @@ interface TeamLeaderItem {
   category: string;
   player: string;
   value: string;
+  jersey?: string;
+}
+
+interface SoccerGoalItem {
+  player: string;
+  minute: string;
+  isOwnGoal?: boolean;
+  isPenalty?: boolean;
 }
 
 interface BoxScorePayload {
@@ -26,9 +34,15 @@ interface BoxScorePayload {
   homeName: string;
   awayScore: string;
   homeScore: string;
+  awayColor?: string;
+  awayAltColor?: string;
+  homeColor?: string;
+  homeAltColor?: string;
   stats: StatRow[];
   awayLeaders: TeamLeaderItem[];
   homeLeaders: TeamLeaderItem[];
+  awayGoals: SoccerGoalItem[];
+  homeGoals: SoccerGoalItem[];
 }
 
 const BOXSCORE_CACHE = new Map<string, { expiresAt: number; payload: BoxScorePayload }>();
@@ -97,7 +111,6 @@ function getSportStatDefs(sport: string): StatDef[] {
         { keys: ['wonCorners'], label: 'Corners' },
         { keys: ['foulsCommitted'], label: 'Fouls', lowerIsBetter: true },
         { keys: ['yellowCards'], label: 'Yellow Cards', lowerIsBetter: true },
-        { keys: ['accuratePasses', 'totalPasses'], label: 'Passes' },
       ];
     default: // NBA / NCAAM / WNBA
       return [
@@ -140,20 +153,81 @@ function findTeamStatValue(teamBox: any, keys: string[]): string | null {
   return null;
 }
 
-function extractLeaders(teamEntry: any): TeamLeaderItem[] {
+function extractLeaders(teamEntry: any, sport: string): TeamLeaderItem[] {
   const groups: any[] = teamEntry?.leaders || [];
+  const isSoccer = ['EPL', 'UCL', 'MLS'].includes(sport.toUpperCase().trim());
   const out: TeamLeaderItem[] = [];
-  for (const g of groups.slice(0, 3)) {
+  for (const g of groups) {
+    if (out.length >= 3) break;
+    const category = String(g.shortDisplayName || g.displayName || g.name || '');
+    if (isSoccer && /pass|intervention/i.test(category)) continue;
     const top = g?.leaders?.[0];
     if (!top) continue;
     const player = top.athlete?.shortName || top.athlete?.displayName || '';
     const value = String(top.displayValue || '');
-    const category = String(g.shortDisplayName || g.displayName || g.name || '');
+    const jersey = top.athlete?.jersey ? String(top.athlete.jersey).trim() : undefined;
     if (player && value) {
-      out.push({ category, player, value });
+      out.push({ category, player, value, ...(jersey ? { jersey } : {}) });
     }
   }
   return out;
+}
+
+function extractGoalLastName(fullName: string): string {
+  const parts = (fullName || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) return fullName.trim();
+  const last = parts[parts.length - 1];
+  if (/^(jr\.?|sr\.?|ii|iii|iv|v)$/i.test(last) && parts.length >= 2) {
+    return `${parts[parts.length - 2]} ${last}`;
+  }
+  return last;
+}
+
+function extractSoccerGoals(
+  data: any,
+  sport: string,
+  awayId: string,
+  homeId: string
+): { awayGoals: SoccerGoalItem[]; homeGoals: SoccerGoalItem[] } {
+  const isSoccer = ['EPL', 'UCL', 'MLS'].includes(sport.toUpperCase().trim());
+  if (!isSoccer) return { awayGoals: [], homeGoals: [] };
+
+  const keyEvents: any[] = Array.isArray(data?.keyEvents) ? data.keyEvents : [];
+  const awayGoals: SoccerGoalItem[] = [];
+  const homeGoals: SoccerGoalItem[] = [];
+
+  for (const ev of keyEvents) {
+    if (!ev?.scoringPlay) continue;
+    const typeText = String(ev?.type?.text || '');
+    if (/shootout/i.test(typeText)) continue;
+
+    const evTeamId = String(ev?.team?.id || '');
+    const rawName = String(
+      ev?.participants?.[0]?.athlete?.displayName ||
+      ev?.participants?.[0]?.athlete?.shortName ||
+      ''
+    ).trim();
+    const minute = String(ev?.clock?.displayValue || '').trim();
+    if (!rawName && !minute) continue;
+
+    const isOwnGoal = /own goal/i.test(typeText) || Boolean(ev?.ownGoal);
+    const isPenalty = /penalty/i.test(typeText) || Boolean(ev?.penaltyKick);
+
+    const item: SoccerGoalItem = {
+      player: extractGoalLastName(rawName) || 'Goal',
+      minute,
+      ...(isOwnGoal ? { isOwnGoal: true } : {}),
+      ...(isPenalty ? { isPenalty: true } : {}),
+    };
+
+    if (evTeamId && evTeamId === awayId) {
+      awayGoals.push(item);
+    } else if (evTeamId && evTeamId === homeId) {
+      homeGoals.push(item);
+    }
+  }
+
+  return { awayGoals, homeGoals };
 }
 
 export async function GET(request: NextRequest) {
@@ -234,6 +308,13 @@ export async function GET(request: NextRequest) {
     const statusState = String(comp?.status?.type?.state || '');
     const statusDetail = String(comp?.status?.type?.shortDetail || comp?.status?.type?.detail || '');
 
+    const { awayGoals, homeGoals } = extractSoccerGoals(data, sport, awayId, homeId);
+
+    const awayColor = awayComp?.team?.color || awayBox?.team?.color || undefined;
+    const awayAltColor = awayComp?.team?.alternateColor || awayBox?.team?.alternateColor || undefined;
+    const homeColor = homeComp?.team?.color || homeBox?.team?.color || undefined;
+    const homeAltColor = homeComp?.team?.alternateColor || homeBox?.team?.alternateColor || undefined;
+
     const payload: BoxScorePayload = {
       sport,
       statusState,
@@ -242,9 +323,15 @@ export async function GET(request: NextRequest) {
       homeName: String(homeComp?.team?.displayName || ''),
       awayScore: String(awayComp?.score ?? ''),
       homeScore: String(homeComp?.score ?? ''),
+      awayColor,
+      awayAltColor,
+      homeColor,
+      homeAltColor,
       stats,
-      awayLeaders: extractLeaders(awayLeaderEntry),
-      homeLeaders: extractLeaders(homeLeaderEntry),
+      awayLeaders: extractLeaders(awayLeaderEntry, sport),
+      homeLeaders: extractLeaders(homeLeaderEntry, sport),
+      awayGoals,
+      homeGoals,
     };
 
     const ttl = statusState === 'post' ? 24 * 60 * 60 * 1000 : 30 * 1000;

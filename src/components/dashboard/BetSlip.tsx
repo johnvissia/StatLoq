@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { X, Ticket, BookOpen, TrendingUp } from 'lucide-react';
+import { X, Ticket, BookOpen, TrendingUp, ChevronRight, ChevronLeft } from 'lucide-react';
 import { calculateParlay } from '@/lib/parlay';
 import { americanToDecimal } from '@/context/OddsFormatContext';
 import { useToast } from '@/hooks/use-toast';
@@ -46,25 +46,159 @@ export function BetSlip() {
 
   const slipRef = useRef<HTMLDivElement>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [isResizing, setIsResizing] = useState(false);
+  const [isMinimized, setIsMinimized] = useState(false);
+  const [dockSide, setDockSide] = useState<'left' | 'right'>('right');
   const [position, setPosition] = useState({ x: 0, y: 0 });
+  const positionRef = useRef({ x: 0, y: 0 });
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
+  const [slipSize, setSlipSize] = useState<{ width: number; height: number | null }>({
+    width: 348,
+    height: null,
+  });
+  const resizeStateRef = useRef<{
+    corner: 'nw' | 'ne' | 'sw' | 'se';
+    startX: number;
+    startY: number;
+    startLeft: number;
+    startTop: number;
+    startWidth: number;
+    startHeight: number;
+  } | null>(null);
 
   const hasPositionedRef = useRef(false);
 
+  const updatePosition = useCallback((next: { x: number; y: number }) => {
+    positionRef.current = next;
+    setPosition(next);
+  }, []);
+
   // Position the slip at the bottom-right corner whenever it first opens from empty.
   useEffect(() => {
-    if (picks.length > 0 && slipRef.current && !hasPositionedRef.current) {
+    if (picks.length > 0 && !isMinimized && slipRef.current && !hasPositionedRef.current) {
       const { innerWidth, innerHeight } = window;
       const { offsetWidth, offsetHeight } = slipRef.current;
-      setPosition({
+      updatePosition({
         x: Math.max(16, innerWidth - offsetWidth - 20),
         y: Math.max(16, innerHeight - offsetHeight - 20),
       });
+      setDockSide('right');
       hasPositionedRef.current = true;
     } else if (picks.length === 0) {
       hasPositionedRef.current = false;
+      setIsMinimized(false);
     }
-  }, [picks.length]);
+  }, [picks.length, isMinimized, updatePosition]);
+
+  const handleMinimize = (side?: 'left' | 'right') => {
+    const resolvedSide =
+      side ??
+      (typeof window !== 'undefined' && slipRef.current
+        ? position.x + slipRef.current.offsetWidth / 2 < window.innerWidth / 2
+          ? 'left'
+          : 'right'
+        : dockSide);
+    setDockSide(resolvedSide);
+    setIsMinimized(true);
+  };
+
+  const handleRestore = () => {
+    setIsMinimized(false);
+    if (typeof window !== 'undefined') {
+      const width = slipSize.width || 348;
+      const margin = 20;
+      const nextX = dockSide === 'left' ? margin : Math.max(margin, window.innerWidth - width - margin);
+      const nextY = Math.max(margin, Math.min(positionRef.current.y, window.innerHeight - 420));
+      updatePosition({ x: nextX, y: nextY });
+      hasPositionedRef.current = true;
+    }
+  };
+
+  const handleResizeStart = (
+    e: React.MouseEvent<HTMLDivElement>,
+    corner: 'nw' | 'ne' | 'sw' | 'se'
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!slipRef.current) return;
+    const rect = slipRef.current.getBoundingClientRect();
+    resizeStateRef.current = {
+      corner,
+      startX: e.clientX,
+      startY: e.clientY,
+      startLeft: positionRef.current.x,
+      startTop: positionRef.current.y,
+      startWidth: rect.width,
+      startHeight: rect.height,
+    };
+    setIsResizing(true);
+    document.body.style.userSelect = 'none';
+  };
+
+  const handleResizeMove = useCallback(
+    (e: MouseEvent) => {
+      const rs = resizeStateRef.current;
+      if (!rs) return;
+      const dx = e.clientX - rs.startX;
+      const dy = e.clientY - rs.startY;
+      const minW = 320;
+      const maxW = Math.min(640, window.innerWidth - 32);
+      const minH = 260;
+      const maxH = window.innerHeight - 32;
+
+      let nextW = rs.startWidth;
+      let nextH = rs.startHeight;
+      let nextLeft = rs.startLeft;
+      let nextTop = rs.startTop;
+
+      if (rs.corner === 'ne' || rs.corner === 'se') {
+        nextW = Math.max(minW, Math.min(maxW, rs.startWidth + dx));
+      } else {
+        const rightEdge = rs.startLeft + rs.startWidth;
+        nextW = Math.max(minW, Math.min(maxW, rs.startWidth - dx));
+        nextLeft = Math.max(16, rightEdge - nextW);
+        nextW = rightEdge - nextLeft;
+      }
+
+      if (rs.corner === 'sw' || rs.corner === 'se') {
+        nextH = Math.max(minH, Math.min(maxH, rs.startHeight + dy));
+      } else {
+        const bottomEdge = rs.startTop + rs.startHeight;
+        nextH = Math.max(minH, Math.min(maxH, rs.startHeight - dy));
+        nextTop = Math.max(16, bottomEdge - nextH);
+        nextH = bottomEdge - nextTop;
+      }
+
+      // Keep inside right/bottom edges
+      if (nextLeft + nextW > window.innerWidth - 16) {
+        nextW = Math.max(minW, window.innerWidth - 16 - nextLeft);
+      }
+      if (nextTop + nextH > window.innerHeight - 16) {
+        nextH = Math.max(minH, window.innerHeight - 16 - nextTop);
+      }
+
+      setSlipSize({ width: Math.round(nextW), height: Math.round(nextH) });
+      updatePosition({ x: Math.round(nextLeft), y: Math.round(nextTop) });
+    },
+    [updatePosition]
+  );
+
+  const handleResizeEnd = useCallback(() => {
+    setIsResizing(false);
+    resizeStateRef.current = null;
+    document.body.style.userSelect = '';
+  }, []);
+
+  useEffect(() => {
+    if (isResizing) {
+      window.addEventListener('mousemove', handleResizeMove);
+      window.addEventListener('mouseup', handleResizeEnd, { once: true });
+    }
+    return () => {
+      window.removeEventListener('mousemove', handleResizeMove);
+      window.removeEventListener('mouseup', handleResizeEnd);
+    };
+  }, [isResizing, handleResizeMove, handleResizeEnd]);
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     // Only allow dragging from the header, not on buttons inside it
@@ -91,12 +225,14 @@ export function BetSlip() {
       const { innerWidth, innerHeight } = window;
       const { offsetWidth, offsetHeight } = slipRef.current;
 
-      newX = Math.max(0, Math.min(newX, innerWidth - offsetWidth));
+      // Allow pushing partway past the left/right screen edge to tuck/minimize the slip away
+      const edgePull = Math.round(offsetWidth * 0.45);
+      newX = Math.max(-edgePull, Math.min(newX, innerWidth - offsetWidth + edgePull));
       newY = Math.max(0, Math.min(newY, innerHeight - offsetHeight));
 
-      setPosition({ x: newX, y: newY });
+      updatePosition({ x: newX, y: newY });
     }
-  }, [isDragging, dragStart]);
+  }, [isDragging, dragStart, updatePosition]);
 
 
   const handleMouseUp = useCallback(() => {
@@ -106,28 +242,44 @@ export function BetSlip() {
       const { innerWidth, innerHeight } = window;
       const { offsetWidth, offsetHeight } = slipRef.current;
       const margin = 20;
+      const cur = positionRef.current;
+
+      // Tuck into the screen edge if user pushed the slip past either side boundary
+      if (cur.x <= -24) {
+        setDockSide('left');
+        updatePosition({ x: cur.x, y: Math.max(72, Math.min(cur.y, innerHeight - 140)) });
+        setIsMinimized(true);
+        return;
+      }
+      if (cur.x >= innerWidth - offsetWidth + 24) {
+        setDockSide('right');
+        updatePosition({ x: cur.x, y: Math.max(72, Math.min(cur.y, innerHeight - 140)) });
+        setIsMinimized(true);
+        return;
+      }
 
       const corners = [
-        { x: margin, y: margin }, // Top-left
-        { x: innerWidth - offsetWidth - margin, y: margin }, // Top-right
-        { x: margin, y: innerHeight - offsetHeight - margin }, // Bottom-left
-        { x: innerWidth - offsetWidth - margin, y: innerHeight - offsetHeight - margin } // Bottom-right
+        { x: margin, y: margin, side: 'left' as const }, // Top-left
+        { x: innerWidth - offsetWidth - margin, y: margin, side: 'right' as const }, // Top-right
+        { x: margin, y: innerHeight - offsetHeight - margin, side: 'left' as const }, // Bottom-left
+        { x: innerWidth - offsetWidth - margin, y: innerHeight - offsetHeight - margin, side: 'right' as const } // Bottom-right
       ];
 
       let closestCorner = corners[0];
       let minDistance = Infinity;
 
       corners.forEach(corner => {
-        const distance = Math.sqrt(Math.pow(position.x - corner.x, 2) + Math.pow(position.y - corner.y, 2));
+        const distance = Math.sqrt(Math.pow(cur.x - corner.x, 2) + Math.pow(cur.y - corner.y, 2));
         if (distance < minDistance) {
           minDistance = distance;
           closestCorner = corner;
         }
       });
 
-      setPosition(closestCorner);
+      setDockSide(closestCorner.side);
+      updatePosition({ x: closestCorner.x, y: closestCorner.y });
     }
-  }, [position.x, position.y]);
+  }, [updatePosition]);
 
   useEffect(() => {
     if (isDragging) {
@@ -307,43 +459,163 @@ export function BetSlip() {
     return null; // Don't show the bet slip if it's empty
   }
 
+  if (isMinimized) {
+    const tabTop =
+      typeof window !== 'undefined'
+        ? Math.max(72, Math.min(position.y, window.innerHeight - 140))
+        : 240;
+
+    return (
+      <button
+        type="button"
+        onClick={handleRestore}
+        aria-label={`Open bet slip (${picks.length} ${picks.length === 1 ? 'pick' : 'picks'})`}
+        title="Open Bet Slip"
+        style={{ top: `${tabTop}px` }}
+        className={cn(
+          'fixed z-[90] flex flex-col items-center gap-1.5 px-2 py-3 shadow-xl border backdrop-blur-md transition-all duration-200 hover:px-2.5',
+          dockSide === 'right'
+            ? 'right-0 rounded-l-xl border-r-0'
+            : 'left-0 rounded-r-xl border-l-0',
+          isRealMoneyMode
+            ? 'bg-slate-950/95 border-emerald-500/40 text-emerald-400 hover:bg-slate-900'
+            : 'bg-slate-950/95 border-slate-700/80 text-white hover:bg-slate-900'
+        )}
+      >
+        {dockSide === 'right' ? (
+          <ChevronLeft className="h-3.5 w-3.5 text-slate-400" />
+        ) : (
+          <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+        )}
+        <Ticket className="h-4 w-4" />
+        <span
+          className={cn(
+            'min-w-[20px] h-5 px-1 rounded-full text-[11px] font-bold font-mono tabular-nums flex items-center justify-center',
+            isRealMoneyMode
+              ? 'bg-emerald-500/20 text-emerald-300'
+              : 'bg-white/10 text-white'
+          )}
+        >
+          {picks.length}
+        </span>
+      </button>
+    );
+  }
+
   return (
     <Card
       ref={slipRef}
       className={cn(
-        "fixed w-80 z-[90]",
-        isDragging ? 'shadow-2xl cursor-grabbing' : 'shadow-lg'
+        "fixed z-[90] flex flex-col max-md:!w-auto max-md:!h-auto max-md:!left-3 max-md:!right-3 max-md:!top-auto max-md:bottom-[calc(4.5rem+env(safe-area-inset-bottom))] max-md:max-h-[72dvh] max-md:overflow-y-auto",
+        isDragging || isResizing ? 'shadow-2xl' : 'shadow-lg',
+        isDragging && 'cursor-grabbing'
       )}
       style={{
         top: `${position.y}px`,
         left: `${position.x}px`,
-        transition: isDragging ? 'none' : 'top 0.3s ease-out, left 0.3s ease-out',
+        width: `${slipSize.width}px`,
+        height: slipSize.height ? `${slipSize.height}px` : undefined,
+        maxHeight: 'calc(100vh - 32px)',
+        transition:
+          isDragging || isResizing
+            ? 'none'
+            : 'top 0.3s ease-out, left 0.3s ease-out, opacity 0.2s ease-out',
+        opacity:
+          isDragging &&
+          typeof window !== 'undefined' &&
+          slipRef.current &&
+          (position.x <= -24 || position.x >= window.innerWidth - slipRef.current.offsetWidth + 24)
+            ? 0.65
+            : 1,
       }}
     >
+      {/* Corner Resize Handles (Desktop md+) */}
+      <div
+        onMouseDown={e => handleResizeStart(e, 'nw')}
+        title="Drag corner to resize"
+        className="hidden md:flex items-start justify-start absolute -top-0.5 -left-0.5 w-4 h-4 cursor-nwse-resize z-20 group"
+      >
+        <span className="mt-1 ml-1 w-2 h-2 border-t-2 border-l-2 border-slate-500/70 group-hover:border-[#01BDC6] rounded-tl-[2px] transition-colors" />
+      </div>
+      <div
+        onMouseDown={e => handleResizeStart(e, 'ne')}
+        title="Drag corner to resize"
+        className="hidden md:flex items-start justify-end absolute -top-0.5 -right-0.5 w-4 h-4 cursor-nesw-resize z-20 group"
+      >
+        <span className="mt-1 mr-1 w-2 h-2 border-t-2 border-r-2 border-transparent group-hover:border-[#01BDC6] rounded-tr-[2px] transition-colors" />
+      </div>
+      <div
+        onMouseDown={e => handleResizeStart(e, 'sw')}
+        title="Drag corner to resize"
+        className="hidden md:flex items-end justify-start absolute -bottom-0.5 -left-0.5 w-4 h-4 cursor-nesw-resize z-20 group"
+      >
+        <span className="mb-1 ml-1 w-2 h-2 border-b-2 border-l-2 border-transparent group-hover:border-[#01BDC6] rounded-bl-[2px] transition-colors" />
+      </div>
+      <div
+        onMouseDown={e => handleResizeStart(e, 'se')}
+        title="Drag corner to resize"
+        className="hidden md:flex items-end justify-end absolute -bottom-0.5 -right-0.5 w-4 h-4 cursor-nwse-resize z-20 group"
+      >
+        <span className="mb-1 mr-1 w-2 h-2 border-b-2 border-r-2 border-slate-500/70 group-hover:border-[#01BDC6] rounded-br-[2px] transition-colors" />
+      </div>
+
       <CardHeader
-        className="flex flex-row items-center justify-between p-4 cursor-grab"
+        className="flex flex-row items-center justify-between p-4 pb-3 cursor-grab shrink-0"
         onMouseDown={handleMouseDown}
       >
-        <CardTitle className="text-lg flex items-center gap-2">
-          <Ticket className="h-5 w-5" />
+        <CardTitle className="text-base font-bold flex items-center gap-2">
+          <Ticket className="h-4 w-4" />
           Bet Slip
+          <span className="text-xs font-mono font-semibold text-muted-foreground tabular-nums">
+            ({picks.length})
+          </span>
         </CardTitle>
-        <Button variant="ghost" size="sm" onClick={clearPicks}>Clear All</Button>
+        <div className="flex items-center gap-1">
+          <Button variant="ghost" size="sm" onClick={clearPicks} className="h-7 px-2 text-xs text-slate-400 hover:text-white">
+            Clear All
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 text-muted-foreground hover:text-foreground"
+            onClick={() => handleMinimize()}
+            title="Minimize bet slip to edge"
+            aria-label="Minimize bet slip to edge"
+          >
+            {dockSide === 'left' ? (
+              <ChevronLeft className="h-4 w-4" />
+            ) : (
+              <ChevronRight className="h-4 w-4" />
+            )}
+          </Button>
+        </div>
       </CardHeader>
-      <CardContent className="p-4 pt-0">
-        <div className="space-y-3 max-h-60 overflow-y-auto pr-2">
+      <CardContent className="p-4 pt-0 flex-1 min-h-0 flex flex-col">
+        <div
+          className={cn(
+            'space-y-2.5 overflow-y-auto pr-1 min-h-0',
+            slipSize.height ? 'flex-1' : 'max-h-60'
+          )}
+        >
           {picks.map(pick => (
-            <div key={pick.id} className="text-sm">
-              <div className="flex justify-between items-start">
-                <div>
-                  <p className="font-semibold">{pick.pick}</p>
-                  <p className="text-xs text-muted-foreground">{pick.game.awayTeam?.name} @ {pick.game.homeTeam?.name}</p>
+            <div
+              key={pick.id}
+              className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2.5 text-sm"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-white leading-snug break-words">
+                    {pick.pick}
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-400 truncate">
+                    {pick.game.awayTeam?.name} @ {pick.game.homeTeam?.name}
+                  </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
                   {isRealMoneyMode ? (
                     <Input
                       type="number"
-                      className="h-7 w-[76px] px-2 py-0 text-right font-bold text-sm bg-slate-900 border-slate-700/50 focus-visible:ring-1 focus-visible:ring-emerald-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      className="h-7 w-[72px] px-2 py-0 text-right font-bold text-xs font-mono bg-slate-900 border-slate-700/50 focus-visible:ring-1 focus-visible:ring-emerald-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                       defaultValue={pick.odds}
                       onBlur={(e) => {
                         const val = parseInt(e.target.value);
@@ -364,10 +636,18 @@ export function BetSlip() {
                       }}
                     />
                   ) : (
-                    <p className="font-bold font-mono tabular-nums">{formatOdds(pick.odds)}</p>
+                    <span className="rounded-md bg-white/[0.06] px-2 py-0.5 font-mono text-xs font-bold text-white tabular-nums whitespace-nowrap">
+                      {formatOdds(pick.odds)}
+                    </span>
                   )}
-                  <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => removePick(pick.id)}>
-                    <X className="h-4 w-4" />
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-6 w-6 text-slate-400 hover:text-white hover:bg-white/[0.08]"
+                    onClick={() => removePick(pick.id)}
+                    aria-label={`Remove ${pick.pick}`}
+                  >
+                    <X className="h-3.5 w-3.5" />
                   </Button>
                 </div>
               </div>
@@ -375,9 +655,9 @@ export function BetSlip() {
           ))}
         </div>
 
-        <Separator className="my-4" />
+        <Separator className="my-3.5 shrink-0" />
 
-        <div className="space-y-4">
+        <div className="space-y-3.5 shrink-0">
           {picks.length > 1 && (
             <div className="flex justify-between items-center text-sm">
               <span className="text-muted-foreground">{picks.length}-Leg Parlay</span>

@@ -145,7 +145,7 @@ export async function GET(request: NextRequest) {
         const tb = new Date(data.events?.[b.eventId]?.gameDate || 0).getTime();
         return tb - ta;
       })
-      .slice(0, 10);
+      .slice(0, 15);
 
     const idx = (name: string) => statNames.indexOf(name);
 

@@ -668,6 +668,20 @@ function findPlayerInBoxScore(
   return null;
 }
 
+export function getPlayerPropCurrentStat(
+  leg: Pick<ParlayLeg, 'playerId' | 'playerName' | 'pick' | 'market'>,
+  boxScore: { byId: Map<string, ParsedBoxScorePlayer>; byName: Map<string, ParsedBoxScorePlayer> }
+): number | null {
+  if (!leg.market) return null;
+  const statKey = resolvePropStatKey(leg.market);
+  if (!statKey) return null;
+  const player = findPlayerInBoxScore(leg, boxScore);
+  if (!player) return null;
+  const actual = player.stats[statKey];
+  if (typeof actual !== 'number' || !Number.isFinite(actual)) return null;
+  return actual;
+}
+
 export function gradePlayerPropLeg(
   leg: Pick<ParlayLeg, 'playerId' | 'playerName' | 'pick' | 'market' | 'line'>,
   boxScore: { byId: Map<string, ParsedBoxScorePlayer>; byName: Map<string, ParsedBoxScorePlayer> }

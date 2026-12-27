@@ -164,13 +164,17 @@ export function PlayerTrendPanel({
   side?: 'over' | 'under';
   isAlt?: boolean;
   initialGames?: any[];
-  defaultGameCount?: 5 | 10;
+  defaultGameCount?: number;
 }) {
   const cacheKey = `${sport}:${athleteId || normalizePlayerName(playerName)}`;
   const seeded = initialGames && initialGames.length > 0 ? initialGames : GAMELOG_CACHE.get(cacheKey);
   const [games, setGames] = useState<any[]>(() => seeded || []);
   const [loading, setLoading] = useState<boolean>(() => !seeded);
-  const [gameCount, setGameCount] = useState<5 | 10>(defaultGameCount);
+  const [gameCount, setGameCount] = useState<number>(defaultGameCount);
+
+  useEffect(() => {
+    setGameCount(defaultGameCount);
+  }, [defaultGameCount]);
 
   useEffect(() => {
     if (initialGames && initialGames.length > 0) {
@@ -227,6 +231,8 @@ export function PlayerTrendPanel({
   }
 
   const displayed = games.slice(-gameCount);
+  const toggleOptions = Array.from(new Set([5, 10, defaultGameCount])).sort((a, b) => a - b);
+  const isDense = displayed.length > 10;
   const values = displayed.map(g => getTrendStatValue(g, marketKey));
   const maxVal = Math.max(...values, line, 1) * 1.18;
   const lineBottomPct = Math.min(Math.max((line / maxVal) * 100, 4), 92);
@@ -261,7 +267,7 @@ export function PlayerTrendPanel({
         </div>
 
         <div className="flex items-center gap-1">
-          {([5, 10] as const).map(n => (
+          {toggleOptions.map(n => (
             <button
               key={n}
               type="button"
@@ -280,7 +286,7 @@ export function PlayerTrendPanel({
       </div>
 
       <div className="pt-1">
-        <div className="relative h-28 flex items-end justify-around gap-1.5 sm:gap-2.5 border-b border-slate-800/80">
+        <div className={`relative h-28 flex items-end justify-around ${isDense ? 'gap-1 sm:gap-1.5' : 'gap-1.5 sm:gap-2.5'} border-b border-slate-800/80`}>
           <div
             className="absolute left-0 right-0 h-0 border-t border-dashed border-slate-400/50 pointer-events-none z-10"
             style={{ bottom: `${lineBottomPct}%` }}
@@ -301,13 +307,13 @@ export function PlayerTrendPanel({
                 {val > 0 ? (
                   <div
                     style={{ height: `${heightPct}%` }}
-                    className={`w-full ${gameCount === 10 ? 'max-w-[28px]' : 'max-w-[44px]'} rounded-t-[3px] transition-all ${
+                    className={`w-full ${isDense ? 'max-w-[20px]' : displayed.length > 5 ? 'max-w-[28px]' : 'max-w-[44px]'} rounded-t-[3px] transition-all ${
                       isHit ? 'bg-emerald-500/70' : isPush ? 'bg-slate-500/70' : 'bg-rose-500/60'
                     }`}
                   />
                 ) : (
                   <div
-                    className={`w-full max-w-[28px] h-[2px] rounded-full ${
+                    className={`w-full ${isDense ? 'max-w-[20px]' : 'max-w-[28px]'} h-[2px] rounded-full ${
                       isHit ? 'bg-emerald-500/70' : 'bg-rose-500/45'
                     }`}
                   />
@@ -317,7 +323,7 @@ export function PlayerTrendPanel({
           })}
         </div>
 
-        <div className="flex items-start justify-around gap-1.5 sm:gap-2.5 pt-2">
+        <div className={`flex items-start justify-around ${isDense ? 'gap-1 sm:gap-1.5' : 'gap-1.5 sm:gap-2.5'} pt-2`}>
           {displayed.map((g, idx) => {
             const val = values[idx];
             const isHit = didStatHit(val, line, side, isAlt);
@@ -326,13 +332,13 @@ export function PlayerTrendPanel({
             return (
               <div key={idx} className="flex-1 flex flex-col items-center min-w-0">
                 <span
-                  className={`text-[11px] font-mono font-semibold tabular-nums leading-tight ${
+                  className={`${isDense ? 'text-[9px] sm:text-[10px]' : 'text-[11px]'} font-mono font-semibold tabular-nums leading-tight ${
                     isHit ? 'text-emerald-400/90' : isPush ? 'text-slate-300' : 'text-rose-400/85'
                   }`}
                 >
                   {val}
                 </span>
-                <span className="text-[10px] text-slate-500 truncate max-w-full mt-0.5">
+                <span className={`${isDense ? 'text-[8px] sm:text-[9px]' : 'text-[10px]'} text-slate-500 truncate max-w-full mt-0.5`}>
                   {g.opponent}
                 </span>
               </div>

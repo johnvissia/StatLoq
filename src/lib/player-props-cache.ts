@@ -1,6 +1,10 @@
 import { db } from '@/lib/firebase';
 import { assertFirestoreBudget, recordFirestoreUsage } from '@/lib/firestore-quota';
-import { readSnapshot, clearSnapshotMemoryCache } from '@/lib/snapshots';
+import {
+  readSnapshot,
+  clearSnapshotMemoryCache,
+  PLAYER_PROP_SPORT_SNAPSHOT_NAMES,
+} from '@/lib/snapshots';
 
 export const PLAYER_PROPS_CACHE_TAG = 'player-props-upcoming';
 export const PLAYER_PROPS_TTL_SECONDS = 300; // 5 minutes (matches single-doc snapshot L1 TTL; invalidated on write)
@@ -75,13 +79,46 @@ function setMemCache(val: { expiresAt: number; payload: CachedPropsPayload } | n
 let inFlightPromise: Promise<CachedPropsPayload> | null = null;
 
 async function fetchUpcomingPropsFromFirestore(): Promise<CachedPropsPayload> {
-  // 1. FAST PATH: Read the single-document `snapshots/player_props` (1 Firestore read vs ~254!)
+  const nowMs = Date.now();
+  const isUpcoming = (p: CachedPlayerProp) => {
+    if (!p?.commenceTime) return true;
+    const ms = new Date(p.commenceTime).getTime();
+    return Number.isFinite(ms) && ms > nowMs;
+  };
+
+  // 1a. FASTEST & SAFEST PATH: Read split per-sport snapshots in parallel (avoids 1 MiB cap!)
+  try {
+    const sportSnaps = await Promise.all(
+      PLAYER_PROP_SPORT_SNAPSHOT_NAMES.map(({ name }) => readSnapshot<CachedPlayerProp[]>(name))
+    );
+    const existing = sportSnaps.filter(
+      (s): s is NonNullable<typeof s> => Boolean(s && Array.isArray(s.data))
+    );
+    if (existing.length > 0) {
+      const merged: CachedPlayerProp[] = [];
+      let newestIso = '';
+      for (const s of existing) {
+        if (s.updatedAt && s.updatedAt > newestIso) newestIso = s.updatedAt;
+        for (const p of s.data) {
+          if (isUpcoming(p)) merged.push(p);
+        }
+      }
+      return {
+        props: merged,
+        cachedAt: newestIso || new Date(nowMs).toISOString(),
+      };
+    }
+  } catch {
+    // Fall through to legacy combined snapshot
+  }
+
+  // 1b. Backward-compatible fallback: Read legacy combined `snapshots/player_props`
   try {
     const snap = await readSnapshot<CachedPlayerProp[]>('player_props');
     if (snap && Array.isArray(snap.data)) {
       return {
-        props: snap.data,
-        cachedAt: snap.updatedAt || new Date().toISOString(),
+        props: snap.data.filter(isUpcoming),
+        cachedAt: snap.updatedAt || new Date(nowMs).toISOString(),
       };
     }
   } catch {
@@ -160,4 +197,7 @@ export async function getCachedUpcomingPlayerProps(): Promise<CachedPropsPayload
 export function invalidatePlayerPropsCache(): void {
   setMemCache(null);
   clearSnapshotMemoryCache('player_props');
+  for (const { name } of PLAYER_PROP_SPORT_SNAPSHOT_NAMES) {
+    clearSnapshotMemoryCache(name);
+  }
 }

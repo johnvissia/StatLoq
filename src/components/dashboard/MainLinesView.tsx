@@ -116,7 +116,7 @@ export function MainLinesView({ game }: { game: Game }) {
           )}
           <div className="flex items-baseline gap-1.5 min-w-0">
             <span className="truncate text-sm font-medium text-slate-100">{awayTeam.name}</span>
-            {awayTeam.record && (
+            {!isSoccer && awayTeam.record && (
               <span className="shrink-0 text-[11px] text-slate-500 tabular-nums">
                 {awayTeam.record}
               </span>
@@ -217,7 +217,7 @@ export function MainLinesView({ game }: { game: Game }) {
           )}
           <div className="flex items-baseline gap-1.5 min-w-0">
             <span className="truncate text-sm font-medium text-slate-100">{homeTeam.name}</span>
-            {homeTeam.record && (
+            {!isSoccer && homeTeam.record && (
               <span className="shrink-0 text-[11px] text-slate-500 tabular-nums">
                 {homeTeam.record}
               </span>

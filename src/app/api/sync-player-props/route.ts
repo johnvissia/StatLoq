@@ -220,9 +220,9 @@ export async function POST(request: NextRequest) {
 
             const gameStart = new Date(event.commence_time).getTime();
             const now = new Date().getTime();
-            const timeLimitMs = 15 * 60 * 1000;
+            const timeLimitMs = 1 * 60 * 1000;
             
-            // Freeze the line 15 minutes before the game time
+            // Freeze the line 1 minute before the game time
             if (now >= gameStart - timeLimitMs) {
                 continue;
             }

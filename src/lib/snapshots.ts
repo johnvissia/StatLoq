@@ -1,7 +1,19 @@
 import { db } from '@/lib/firebase';
 import { assertFirestoreBudget, canSpendFirestore, recordFirestoreUsage } from '@/lib/firestore-quota';
 
-export type SnapshotName = 'dashboard' | 'player_props' | 'model_predictions';
+export type SnapshotName =
+  | 'dashboard'
+  | 'player_props'
+  | 'player_props_nba'
+  | 'player_props_nfl'
+  | 'player_props_epl'
+  | 'model_predictions';
+
+export const PLAYER_PROP_SPORT_SNAPSHOT_NAMES: Array<{ sport: string; name: SnapshotName }> = [
+  { sport: 'NBA', name: 'player_props_nba' },
+  { sport: 'NFL', name: 'player_props_nfl' },
+  { sport: 'EPL', name: 'player_props_epl' },
+];
 
 export interface SnapshotEnvelope<T = any> {
   version: 1;
@@ -86,6 +98,11 @@ export async function writeSnapshot<T = any>(
   if (byteSize > MAX_SNAPSHOT_BYTES) {
     throw new Error(
       `Snapshot '${name}' payload is ${(byteSize / 1024).toFixed(1)} KB, exceeding safe Firestore limit of ${(MAX_SNAPSHOT_BYTES / 1024).toFixed(0)} KB.`
+    );
+  }
+  if (byteSize > MAX_SNAPSHOT_BYTES * 0.75) {
+    console.warn(
+      `[snapshots] WARNING: '${name}' is ${(byteSize / 1024).toFixed(1)} KB (${Math.round((byteSize / MAX_SNAPSHOT_BYTES) * 100)}% of 900 KB safe cap). Consider splitting by sport soon.`
     );
   }
   // Round-trip through JSON to strip `undefined` properties (Firestore rejects undefined values)
@@ -218,15 +235,16 @@ export async function publishModelPredictionsSnapshot() {
 }
 
 /**
- * Publish `snapshots/player_props` (1 write).
- * Captures only the active 48h window so payload stays compact (~105 KB).
+ * Publish per-sport player props snapshots (`player_props_nba`, `player_props_nfl`, `player_props_epl`)
+ * plus the legacy combined `snapshots/player_props` doc (backward compatible, trimmed if needed).
+ * Always prunes already-started games so only upcoming 48h props are stored.
  */
 export async function publishPlayerPropsSnapshot() {
   const now = Date.now();
   const minIso = new Date(now).toISOString();
   const maxIso = new Date(now + 48 * 60 * 60 * 1000).toISOString();
 
-  assertFirestoreBudget({ reads: 400, writes: 1 }, 'snapshot:publish:player_props');
+  assertFirestoreBudget({ reads: 400, writes: 4 }, 'snapshot:publish:player_props');
   const snap = await db
     .collection('player_props')
     .where('commenceTime', '>=', minIso)
@@ -246,7 +264,20 @@ export async function publishPlayerPropsSnapshot() {
     player_tds_over: 'anytime_td',
   };
 
-  let props = snap.docs
+  const trimPropsToLimit = (list: any[]) => {
+    let out = [...list];
+    if (Buffer.byteLength(JSON.stringify(out), 'utf8') > MAX_SNAPSHOT_BYTES - 10_000) {
+      const main = out.filter(p => !p.isAlt);
+      const alts = out.filter(p => p.isAlt);
+      out = [...main, ...alts];
+    }
+    while (out.length > 50 && Buffer.byteLength(JSON.stringify(out), 'utf8') > MAX_SNAPSHOT_BYTES - 10_000) {
+      out = out.slice(0, Math.floor(out.length * 0.85));
+    }
+    return out;
+  };
+
+  const props = snap.docs
     .map(doc => {
       const raw = doc.data() as Record<string, any>;
       const rawKey = String(raw.marketKey || raw.market || '');
@@ -270,20 +301,24 @@ export async function publishPlayerPropsSnapshot() {
         isAlt: Boolean(raw.isAlt) || rawKey in ALT_MARKET_BASE,
         updatedAt: raw.updatedAt,
       };
+    })
+    .filter(p => {
+      if (!p.commenceTime) return true;
+      const ms = new Date(p.commenceTime).getTime();
+      return Number.isFinite(ms) && ms > now;
     });
 
-  // Always prioritize main O/U lines before alts when trimming to stay under 900 KB
-  if (Buffer.byteLength(JSON.stringify(props), 'utf8') > MAX_SNAPSHOT_BYTES - 10_000) {
-    const main = props.filter(p => !p.isAlt);
-    const alts = props.filter(p => p.isAlt);
-    props = [...main, ...alts];
+  // 1. Write per-sport snapshots so heavy multi-league slates never hit Firestore's 1 MiB cap
+  const bySportResults: Record<string, { name: SnapshotName; count: number; byteSize: number; updatedAt: string }> = {};
+  for (const { sport, name } of PLAYER_PROP_SPORT_SNAPSHOT_NAMES) {
+    const sportProps = trimPropsToLimit(
+      props.filter(p => String(p.sport || '').toUpperCase() === sport)
+    );
+    bySportResults[sport] = await writeSnapshot(name, sportProps, sportProps.length);
   }
 
-  while (props.length > 50) {
-    const estBytes = Buffer.byteLength(JSON.stringify(props), 'utf8');
-    if (estBytes <= MAX_SNAPSHOT_BYTES - 10_000) break;
-    props = props.slice(0, Math.floor(props.length * 0.85));
-  }
-
-  return writeSnapshot('player_props', props, props.length);
+  // 2. Also keep legacy combined `snapshots/player_props` updated for full backward compatibility
+  const combined = trimPropsToLimit(props);
+  const combinedResult = await writeSnapshot('player_props', combined, combined.length);
+  return { ...combinedResult, bySport: bySportResults };
 }

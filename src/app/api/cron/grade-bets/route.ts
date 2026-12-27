@@ -446,6 +446,9 @@ async function handleGradeBets(request: NextRequest) {
                   espnEventId: ev.id,
                   finalScore: ev.finalScore,
                 });
+              } else {
+                // Defer this event so future runs retry once box score / grading data is complete
+                retryEventIds.add(ev.id);
               }
             });
 
@@ -558,6 +561,8 @@ async function handleGradeBets(request: NextRequest) {
             }
 
             if (!result) {
+              // Defer this event so it is NOT permanently stamped as done in grading_state
+              retryEventIds.add(ev.id);
               skipped++;
               continue;
             }

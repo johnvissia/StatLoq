@@ -8,11 +8,11 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { UserBet } from '@/lib/types';
 import { isRealMoneyBet, canDeleteSimBet } from '@/lib/bet-utils';
-import { Ticket, ChevronLeft, ChevronRight, Loader } from 'lucide-react';
+import { Ticket, ChevronLeft, ChevronRight, Loader, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { format, isSameDay, addDays, subDays, startOfDay, endOfDay, isBefore } from 'date-fns';
-import { BetTicket } from '@/components/bets/bet-ticket';
+import { BetTicket, type TicketLiveProgress } from '@/components/bets/bet-ticket';
 import { useToast } from '@/hooks/use-toast';
 
 import { cn } from '@/lib/utils';
@@ -27,6 +27,8 @@ export default function MyPicksPage() {
   const { toast } = useToast();
   const [selectedDate, setSelectedDate] = useState<Date>();
   const [deletingBetId, setDeletingBetId] = useState<string | null>(null);
+  const [isCheckingResults, setIsCheckingResults] = useState(false);
+  const [liveProgress, setLiveProgress] = useState<Record<string, TicketLiveProgress>>({});
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // Periodically refresh current time so the delete button disappears automatically at kickoff/tipoff
@@ -67,7 +69,52 @@ export default function MyPicksPage() {
     }
   };
 
-  // Grading is handled automatically by the daily automated cron job
+  const handleCheckResults = async (silent = false) => {
+    if (!user || isCheckingResults) return;
+    setIsCheckingResults(true);
+    try {
+      const idToken = await user.getIdToken();
+      const res = await fetch('/api/user/grade-my-bets', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+        },
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        if (!silent) {
+          toast({
+            variant: 'destructive',
+            title: 'Check Failed',
+            description: data?.error || 'Could not check finished game results right now.',
+          });
+        }
+        return;
+      }
+      if (data.gradedBets > 0 || data.updatedParlayLegs > 0) {
+        toast({
+          title: 'Results Updated',
+          description: `Graded ${data.gradedBets} settled bet${data.gradedBets === 1 ? '' : 's'}${data.updatedParlayLegs > 0 ? ` and ${data.updatedParlayLegs} parlay leg${data.updatedParlayLegs === 1 ? '' : 's'}` : ''}.`,
+        });
+      } else if (!silent) {
+        toast({
+          title: 'All Caught Up',
+          description: 'No newly finished games to settle yet.',
+        });
+      }
+    } catch {
+      if (!silent) {
+        toast({
+          variant: 'destructive',
+          title: 'Check Failed',
+          description: 'Could not reach the grading service.',
+        });
+      }
+    } finally {
+      setIsCheckingResults(false);
+    }
+  };
+
   useEffect(() => {
     // Set the date only on the client-side to prevent hydration mismatch
     setSelectedDate(new Date());
@@ -99,6 +146,40 @@ export default function MyPicksPage() {
   
   const loading = isUserLoading || isLoadingBets;
 
+  const hasMaturePendingBet = useMemo(() => {
+    if (!bets || bets.length === 0) return false;
+    const sixtyMinMs = 60 * 60 * 1000;
+    return bets.some(b => {
+      if (b.status !== 'pending') return false;
+      if (b.betType === 'parlay' && Array.isArray(b.legs)) {
+        return b.legs.some(leg => {
+          const st = leg.legStatus || leg.status || 'pending';
+          if (st !== 'pending' || !leg.commenceTime) return false;
+          const ms = new Date(leg.commenceTime).getTime();
+          return Number.isFinite(ms) && nowMs - ms >= sixtyMinMs;
+        });
+      }
+      if (!b.commenceTime) return false;
+      const ms = new Date(b.commenceTime).getTime();
+      return Number.isFinite(ms) && nowMs - ms >= sixtyMinMs;
+    });
+  }, [bets, nowMs]);
+
+  // Auto-check finished games when opening My Picks with mature pending bets (throttled to once / 2 min)
+  useEffect(() => {
+    if (!user || !hasMaturePendingBet || isCheckingResults) return;
+    const key = `statloq_self_grade_${user.uid}`;
+    try {
+      const last = Number(sessionStorage.getItem(key) || '0');
+      if (Date.now() - last < 2 * 60 * 1000) return;
+      sessionStorage.setItem(key, String(Date.now()));
+    } catch {
+      // Ignore storage errors
+    }
+    handleCheckResults(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.uid, hasMaturePendingBet]);
+
 
 
   const modeBets = useMemo(() => {
@@ -108,6 +189,103 @@ export default function MyPicksPage() {
 
   const today = useMemo(() => startOfDay(new Date(nowMs)), [nowMs]);
   const isAtOrAfterToday = selectedDate ? !isBefore(startOfDay(selectedDate), today) : true;
+
+  // Build request payload for any started pending player props on the visible day
+  const livePropItems = useMemo(() => {
+    if (!bets || bets.length === 0) return [];
+    const items: Array<{
+      key: string;
+      sport?: string;
+      gameId?: string;
+      espnEventId?: string;
+      matchup?: string;
+      commenceTime?: string;
+      playerId?: string;
+      playerName?: string;
+      market?: string;
+      line?: number;
+      pick: string;
+    }> = [];
+
+    for (const bet of bets) {
+      if (bet.status !== 'pending') continue;
+      if (bet.betType === 'parlay' && Array.isArray(bet.legs)) {
+        bet.legs.forEach((leg, idx) => {
+          const st = leg.legStatus || leg.status || 'pending';
+          if (st !== 'pending' || leg.betType !== 'player_prop' || !leg.commenceTime) return;
+          const ms = new Date(leg.commenceTime).getTime();
+          if (!Number.isFinite(ms) || nowMs < ms) return;
+          items.push({
+            key: `${bet.id}:${idx}`,
+            sport: leg.sport || bet.sport,
+            gameId: leg.gameId,
+            espnEventId: leg.espnEventId,
+            matchup: leg.matchup,
+            commenceTime: leg.commenceTime,
+            playerId: leg.playerId,
+            playerName: leg.playerName,
+            market: leg.market,
+            line: leg.line,
+            pick: leg.pick,
+          });
+        });
+      } else if (bet.betType === 'player_prop' && bet.commenceTime) {
+        const ms = new Date(bet.commenceTime).getTime();
+        if (!Number.isFinite(ms) || nowMs < ms) continue;
+        items.push({
+          key: `${bet.id}:0`,
+          sport: bet.sport,
+          gameId: bet.gameId,
+          espnEventId: bet.espnEventId,
+          matchup: bet.matchup,
+          commenceTime: bet.commenceTime,
+          playerId: bet.playerId,
+          playerName: bet.playerName,
+          market: bet.market,
+          line: bet.line,
+          pick: bet.pick,
+        });
+      }
+    }
+
+    return items;
+  }, [bets, nowMs]);
+
+  const livePropKeysSig = useMemo(
+    () => livePropItems.map(i => i.key).sort().join('|'),
+    [livePropItems]
+  );
+
+  // Poll live ESPN stat progress every 30s for started pending player props (0 Firestore reads)
+  useEffect(() => {
+    if (!livePropKeysSig || livePropItems.length === 0) {
+      setLiveProgress({});
+      return;
+    }
+    let active = true;
+    const loadProgress = () => {
+      fetch('/api/user/live-prop-progress', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: livePropItems }),
+      })
+        .then(r => r.json())
+        .then(d => {
+          if (active && d?.success && d.progress) {
+            setLiveProgress(d.progress);
+          }
+        })
+        .catch(() => {});
+    };
+
+    loadProgress();
+    const timer = setInterval(loadProgress, 30_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [livePropKeysSig]);
 
   const filteredBets = useMemo(() => {
     if (!selectedDate) return [];
@@ -198,10 +376,23 @@ export default function MyPicksPage() {
               <Ticket className="h-8 w-8 text-primary"/> My Picks
           </h1>
           <p className="text-muted-foreground">
-            Track your active and settled bets here. Picks are graded automatically by the daily system engine.
+            Track your active and settled bets here. Picks settle automatically after games finish.
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
+          {hasMaturePendingBet && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isCheckingResults}
+              onClick={() => handleCheckResults(false)}
+              className="h-8 gap-1.5 text-xs"
+            >
+              <RefreshCw className={cn('h-3.5 w-3.5', isCheckingResults && 'animate-spin')} />
+              {isCheckingResults ? 'Checking...' : 'Check Results'}
+            </Button>
+          )}
           <span
             className={cn(
               "text-xs inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-medium",
@@ -270,6 +461,7 @@ export default function MyPicksPage() {
                   isRealMoneyMode={isRealMoneyMode}
                   canDelete={!isRealMoneyMode && canDeleteSimBet(bet, nowMs)}
                   isDeleting={deletingBetId === bet.id}
+                  liveProgress={liveProgress}
                   onDelete={handleDeleteBet}
                 />
             ))

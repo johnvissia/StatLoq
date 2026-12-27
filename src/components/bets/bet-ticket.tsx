@@ -18,6 +18,7 @@ import {
 import { cn } from '@/lib/utils';
 import { CheckCircle2, XCircle, Clock, MinusCircle, Trash2, Loader2 } from 'lucide-react';
 import { useMemo } from 'react';
+import { JerseyBadge } from '@/components/props/PropRowPrimitives';
 
 const SHORT_MARKET_MAP: Record<string, string> = {
   'passing yards': 'Pass Yds',
@@ -87,8 +88,16 @@ function formatCompactTicketPick(leg: ParlayLeg): string {
     }
   }
 
-  const shortName = abbreviatePlayerName(playerName);
+  const fullName = playerName.trim();
+  const shortName = abbreviatePlayerName(fullName);
   const shortMarket = leg.market ? shortenMarketLabel(leg.market) : '';
+
+  const pickDisplayName = (suffix: string) => {
+    const fullCandidate = `${fullName}${suffix ? ` ${suffix}` : ''}`.trim();
+    // Show full first + last name when it comfortably fits the ticket bar; shorten otherwise
+    if (fullName && fullCandidate.length <= 24) return fullCandidate;
+    return `${shortName}${suffix ? ` ${suffix}` : ''}`.trim();
+  };
 
   // Extract line value from leg.line or pick string
   let line = typeof leg.line === 'number' && Number.isFinite(leg.line) ? leg.line : NaN;
@@ -100,24 +109,24 @@ function formatCompactTicketPick(leg: ParlayLeg): string {
   // One-sided TD / Goalscorer markets
   if (lower.includes('anytime') || lower.includes('(yes)') || shortMarket === 'TD' || shortMarket === 'Goal') {
     const multiTdMatch = rawPick.match(/(\d+)\+\s*tds?/i);
-    if (multiTdMatch) return `${shortName} ${multiTdMatch[1]}+ TDs`;
-    if (shortMarket === 'Goal' || lower.includes('goal')) return `${shortName} Anytime Goal`;
-    return `${shortName} Anytime TD`;
+    if (multiTdMatch) return pickDisplayName(`${multiTdMatch[1]}+ TDs`);
+    if (shortMarket === 'Goal' || lower.includes('goal')) return pickDisplayName('Anytime Goal');
+    return pickDisplayName('Anytime TD');
   }
 
   // Under picks
   if (lower.includes('under') && Number.isFinite(line)) {
-    return `${shortName} U ${line}${shortMarket ? ` ${shortMarket}` : ''}`;
+    return pickDisplayName(`U ${line}${shortMarket ? ` ${shortMarket}` : ''}`);
   }
 
-  // Over / milestone picks -> crisp fan-friendly "30+ Rec Yds" / "2+ Shots"
+  // Over / milestone picks -> crisp fan-friendly "Cam Spencer 17+ Pts" / "2+ Shots"
   if (Number.isFinite(line)) {
     const threshold = Number.isInteger(line) ? line : Math.ceil(line);
     const lineDisplay = lower.includes('over') && Number.isInteger(line) ? `O ${line}` : `${threshold}+`;
-    return `${shortName} ${lineDisplay}${shortMarket ? ` ${shortMarket}` : ''}`;
+    return pickDisplayName(`${lineDisplay}${shortMarket ? ` ${shortMarket}` : ''}`);
   }
 
-  return `${shortName}${shortMarket ? ` ${shortMarket}` : ''}`.trim() || rawPick;
+  return pickDisplayName(shortMarket) || rawPick;
 }
 
 const getBetStatusBadge = (status: UserBet['status']) => {
@@ -151,17 +160,59 @@ const LegProgressBadge = ({ legs }: { legs: ParlayLeg[] }) => {
 };
 
 
+export interface TicketLiveProgress {
+  current: number;
+  target: number;
+  displayTarget: string;
+  isUnder: boolean;
+  isLive: boolean;
+  isFinal: boolean;
+  statusDetail: string;
+  hit: boolean;
+  busted: boolean;
+  teamColor?: string;
+  teamAltColor?: string;
+  jersey?: string;
+  teamLogo?: string;
+  teamAbbr?: string;
+  teamName?: string;
+}
+
+function hexLuminance(hex: string): number {
+  const clean = hex.replace('#', '');
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return 0;
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function pickVisibleJerseyBarColor(primary?: string, alt?: string): string {
+  const pClean = (primary || '').replace('#', '');
+  const aClean = (alt || '').replace('#', '');
+  if (/^[0-9a-fA-F]{6}$/.test(pClean) && hexLuminance(pClean) >= 0.08) {
+    return `#${pClean}`;
+  }
+  if (/^[0-9a-fA-F]{6}$/.test(aClean) && hexLuminance(aClean) >= 0.12) {
+    return `#${aClean}`;
+  }
+  return '#cbd5e1'; // crisp neutral slate fallback if jersey is pure black/navy
+}
+
 export function BetTicket({
   bet,
   canDelete = false,
   isDeleting = false,
   isRealMoneyMode = false,
+  liveProgress,
   onDelete,
 }: {
   bet: UserBet;
   canDelete?: boolean;
   isDeleting?: boolean;
   isRealMoneyMode?: boolean;
+  liveProgress?: Record<string, TicketLiveProgress>;
   onDelete?: (bet: UserBet) => void;
 }) {
   const isParlay = bet.betType === 'parlay';
@@ -251,11 +302,52 @@ export function BetTicket({
             const { Icon, color: iconColor } = getLegIconDetails(leg.status);
             const gameDate = new Date(leg.commenceTime);
             const gameTime = gameDate.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+            const progressKey = isParlay ? `${bet.id}:${index}` : `${bet.id}:0`;
+            const prog =
+              leg.betType === 'player_prop' && leg.status === 'pending'
+                ? liveProgress?.[progressKey]
+                : undefined;
+            const pct = prog
+              ? Math.min(100, Math.max(0, (prog.current / Math.max(0.01, prog.target)) * 100))
+              : 0;
+            const jerseyFill = prog
+              ? pickVisibleJerseyBarColor(prog.teamColor, prog.teamAltColor)
+              : '#cbd5e1';
+            const barClass = prog
+              ? prog.isUnder
+                ? prog.busted
+                  ? 'bg-rose-500/80'
+                  : pct >= 75
+                    ? 'bg-amber-400/90'
+                    : 'bg-emerald-500'
+                : prog.hit
+                  ? 'bg-emerald-500'
+                  : ''
+              : '';
+            const useJerseyStyle = Boolean(prog && !prog.isUnder && !prog.hit);
 
             return (
               <div key={index}>
                 <div className="flex items-start gap-3">
-                  <Icon className={cn("h-5 w-5 flex-shrink-0 mt-0.5", iconColor)} />
+                  {leg.betType === 'player_prop' && prog && (prog.teamColor || prog.jersey || prog.teamLogo) ? (
+                    <div className="shrink-0 mt-0.5">
+                      <JerseyBadge
+                        meta={{
+                          athleteId: leg.playerId || '',
+                          jersey: prog.jersey || '',
+                          position: '',
+                          teamAbbr: prog.teamAbbr || '',
+                          teamName: prog.teamName || '',
+                          teamColor: prog.teamColor,
+                          teamAltColor: prog.teamAltColor,
+                          teamLogo: prog.teamLogo || null,
+                        }}
+                        fallbackLogo={prog.teamLogo || null}
+                      />
+                    </div>
+                  ) : (
+                    <Icon className={cn("h-5 w-5 flex-shrink-0 mt-0.5", iconColor)} />
+                  )}
                   <div className="flex-grow min-w-0">
                     <div className="flex justify-between items-start">
                       <p
@@ -273,6 +365,47 @@ export function BetTicket({
                       <span className="text-slate-700">•</span>
                       <span>{gameTime}</span>
                     </div>
+
+                    {prog && (
+                      <div className="mt-2 space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-[10px] font-semibold tabular-nums">
+                          <span className="inline-flex items-center gap-1.5 text-slate-400 uppercase tracking-wider">
+                            {prog.isLive ? (
+                              <>
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: jerseyFill }}
+                                />
+                                <span>{prog.statusDetail || 'Live'}</span>
+                              </>
+                            ) : (
+                              <span>Final</span>
+                            )}
+                          </span>
+                          <span
+                            className={cn(
+                              'font-mono font-bold',
+                              prog.hit
+                                ? 'text-emerald-400'
+                                : prog.busted
+                                  ? 'text-rose-400'
+                                  : 'text-slate-200'
+                            )}
+                          >
+                            {prog.current} / {prog.displayTarget}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800/90">
+                          <div
+                            className={cn('h-full rounded-full transition-all duration-500', barClass)}
+                            style={{
+                              width: `${pct}%`,
+                              ...(useJerseyStyle ? { backgroundColor: jerseyFill } : {}),
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
                 {index < legs.length - 1 && <Separator className="my-3 bg-slate-800/50" />}

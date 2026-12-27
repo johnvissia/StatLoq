@@ -470,12 +470,17 @@ function getCandidatePoolForFilters(
   propTypeFilter: PropTypeFilter = 'all',
   minEvPercent?: number,
   selectedTeam?: string | null,
-  customHitRate?: CustomHitRate
+  customHitRate?: CustomHitRate,
+  selectedSport?: ActivePropSport | null,
+  selectedStats?: string[]
 ): ParlayCandidate[] {
   const gameSet = selectedGames.length > 0 ? new Set(selectedGames) : null;
   const activeTeam = selectedGames.length === 1 ? selectedTeam : null;
+  const statsSet = selectedStats && selectedStats.length > 0 ? new Set(selectedStats) : null;
   return candidates.filter(c => {
     if (gameSet && !gameSet.has(c.gameId)) return false;
+    if (selectedSport && c.sport !== selectedSport) return false;
+    if (statsSet && !statsSet.has(normalizeBaseMarketKey(c.marketKey))) return false;
     if (!matchesTeamFilter(c, activeTeam)) return false;
     if (propTypeFilter === 'main' && c.isAlt) return false;
     if (propTypeFilter === 'alt' && !c.isAlt) return false;
@@ -743,7 +748,9 @@ export function getQualifyingCandidates(
   propTypeFilter: PropTypeFilter = 'all',
   sortBy: CandidateSortMode = 'ev',
   selectedTeam?: string | null,
-  customHitRate?: CustomHitRate
+  customHitRate?: CustomHitRate,
+  selectedSport?: ActivePropSport | null,
+  selectedStats?: string[]
 ): ParlayCandidate[] {
   // Show ALL qualifying props (including lower-odds -400/-500 alt lines), sorted by EV% by default
   const pool = getCandidatePoolForFilters(
@@ -754,7 +761,9 @@ export function getQualifyingCandidates(
     propTypeFilter,
     undefined,
     selectedTeam,
-    customHitRate
+    customHitRate,
+    selectedSport,
+    selectedStats
   );
 
   return pool.sort((a, b) => {
@@ -786,6 +795,8 @@ export function matchTrendParlay({
   customHitRate,
   selectedGames,
   selectedMarket,
+  selectedSport = null,
+  selectedStats,
   propTypeFilter = 'all',
   selectedTeam = null,
   lockedLegs = [],
@@ -801,6 +812,8 @@ export function matchTrendParlay({
   customHitRate?: CustomHitRate;
   selectedGames: string[];
   selectedMarket: MarketFilter;
+  selectedSport?: ActivePropSport | null;
+  selectedStats?: string[];
   propTypeFilter?: PropTypeFilter;
   selectedTeam?: string | null;
   lockedLegs?: ParlayCandidate[];
@@ -820,7 +833,9 @@ export function matchTrendParlay({
     propTypeFilter,
     EV_THRESHOLD_GOOD,
     selectedTeam,
-    customHitRate
+    customHitRate,
+    selectedSport,
+    selectedStats
   );
   const nonPoorPool = getCandidatePoolForFilters(
     candidates,
@@ -830,7 +845,9 @@ export function matchTrendParlay({
     propTypeFilter,
     EV_THRESHOLD_FAIR_FLOOR,
     selectedTeam,
-    customHitRate
+    customHitRate,
+    selectedSport,
+    selectedStats
   );
   const fullPool = getCandidatePoolForFilters(
     candidates,
@@ -840,7 +857,9 @@ export function matchTrendParlay({
     propTypeFilter,
     undefined,
     selectedTeam,
-    customHitRate
+    customHitRate,
+    selectedSport,
+    selectedStats
   );
 
   const runWithPool = (activePool: ParlayCandidate[]) => {
@@ -1064,6 +1083,8 @@ export function swapSingleLeg({
   customHitRate,
   selectedGames,
   selectedMarket,
+  selectedSport = null,
+  selectedStats,
   propTypeFilter = 'all',
   selectedTeam = null,
   recentlySeenIds,
@@ -1078,6 +1099,8 @@ export function swapSingleLeg({
   customHitRate?: CustomHitRate;
   selectedGames: string[];
   selectedMarket: MarketFilter;
+  selectedSport?: ActivePropSport | null;
+  selectedStats?: string[];
   propTypeFilter?: PropTypeFilter;
   selectedTeam?: string | null;
   recentlySeenIds?: Set<string>;
@@ -1096,9 +1119,11 @@ export function swapSingleLeg({
     propTypeFilter,
     EV_THRESHOLD_FAIR_FLOOR,
     selectedTeam,
-    customHitRate
+    customHitRate,
+    selectedSport,
+    selectedStats
   );
-  const allPool = getCandidatePoolForFilters(candidates, hitRateFilter, selectedGames, selectedMarket, propTypeFilter, undefined, selectedTeam, customHitRate);
+  const allPool = getCandidatePoolForFilters(candidates, hitRateFilter, selectedGames, selectedMarket, propTypeFilter, undefined, selectedTeam, customHitRate, selectedSport, selectedStats);
   // In `swapSingleLeg`, include allPool (alt lines) when needed so swaps can hit target multiplier
   const pool =
     nonPoorPool.length >= currentLegs.length * 2
