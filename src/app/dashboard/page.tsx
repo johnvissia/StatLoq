@@ -20,7 +20,7 @@ import {
 } from 'firebase/firestore';
 import type { Game, UserBet, UserProfile } from '@/lib/types';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Loader, Activity, Star, RefreshCw } from 'lucide-react';
+import { Loader, Activity, Star, RefreshCw, LayoutGrid } from 'lucide-react';
 import { GameDetailModal, type GameLiveUpdate } from '@/components/dashboard/GameDetailModal';
 import { useRouter } from 'next/navigation';
 
@@ -837,51 +837,34 @@ export default function DashboardPage() {
     <>
       <div className="flex flex-col gap-6 w-full">
         {/* Single Clean Toolbar: Sport Tabs (Left) + Inline Date Switcher (Right) */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-slate-800/80 min-w-0">
-          <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar bg-slate-900/80 p-1 border border-slate-800 rounded-lg w-full sm:w-fit max-w-full">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-white/[0.08] min-w-0">
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar bg-[#0d1220]/90 p-1.5 border border-white/[0.08] rounded-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-md w-full sm:w-fit max-w-full">
             {['All', 'Favorites', 'NBA', 'NCAAM', 'MLB', 'NHL', 'NFL', 'Soccer'].map(sport => {
-              const isFav = isLeagueFavorited(sport);
               const isSelected = selectedCategory === sport;
-              const isSpecial = sport === 'All' || sport === 'Favorites';
 
               return (
-                <div key={sport} className="group relative inline-flex items-center shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCategory(sport)}
-                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 ${
-                      !isSpecial ? (isFav ? 'pr-6' : 'group-hover:pr-6') : ''
-                    } ${
-                      isSelected
-                        ? 'bg-indigo-600 text-white'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-                    }`}
-                  >
-                    <span>{sport}</span>
-                  </button>
-                  {!isSpecial && (
-                    <button
-                      type="button"
-                      title={isFav ? `Remove ${sport} from favorites` : `Favorite ${sport}`}
-                      onClick={e => handleToggleFavoriteLeague(sport, e)}
-                      className={`absolute right-1 top-1/2 -translate-y-1/2 p-0.5 transition-opacity ${
-                        isFav ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                      }`}
-                    >
-                      <Star
-                        className={`w-3 h-3 transition-colors ${
-                          isFav
-                            ? isSelected
-                              ? 'fill-indigo-200 text-indigo-200'
-                              : 'fill-amber-400 text-amber-400'
-                            : isSelected
-                              ? 'text-indigo-200 hover:text-white'
-                              : 'text-slate-500 hover:text-amber-400'
-                        }`}
-                      />
-                    </button>
+                <button
+                  key={sport}
+                  type="button"
+                  onClick={() => setSelectedCategory(sport)}
+                  className={`shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-semibold tracking-[0.01em] transition-all duration-150 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                    isSelected
+                      ? 'bg-gradient-to-b from-indigo-500 to-indigo-600 text-white shadow-[0_2px_12px_rgba(99,102,241,0.38),inset_0_1px_0_rgba(255,255,255,0.22)] ring-1 ring-indigo-400/40'
+                      : 'text-slate-300/80 hover:text-white hover:bg-white/[0.06]'
+                  }`}
+                >
+                  {sport === 'All' && (
+                    <LayoutGrid className={`w-3.5 h-3.5 ${isSelected ? 'text-indigo-100' : 'text-slate-400'}`} />
                   )}
-                </div>
+                  {sport === 'Favorites' && (
+                    <Star
+                      className={`w-3.5 h-3.5 ${
+                        isSelected ? 'fill-amber-300 text-amber-300' : 'text-amber-400/80'
+                      }`}
+                    />
+                  )}
+                  <span>{sport}</span>
+                </button>
               );
             })}
           </div>
@@ -896,16 +879,16 @@ export default function DashboardPage() {
                 Lines {formatRelativeAge(serverCachedAt)}
               </span>
             )}
-            <div className="inline-flex items-center gap-0.5 overflow-x-auto no-scrollbar bg-slate-900/80 p-1 border border-slate-800 rounded-lg max-w-full shrink-0">
+            <div className="inline-flex items-center gap-0.5 overflow-x-auto no-scrollbar bg-[#0d1220]/90 p-1 border border-white/[0.08] rounded-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] max-w-full shrink-0">
               {dateOptions.map(opt => (
                 <button
                   key={opt.offset}
                   type="button"
                   onClick={() => setSelectedDateOffset(opt.offset)}
-                  className={`px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap tabular-nums ${
+                  className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap tabular-nums cursor-pointer ${
                     selectedDateOffset === opt.offset
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                      ? 'bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] ring-1 ring-white/[0.12]'
+                      : 'text-slate-400 hover:text-slate-100 hover:bg-white/[0.05]'
                   }`}
                 >
                   {opt.label}
@@ -916,16 +899,16 @@ export default function DashboardPage() {
         </div>
 
         {selectedCategory === 'NCAAM' && (
-          <div className="inline-flex items-center gap-0.5 overflow-x-auto no-scrollbar bg-slate-900/80 p-1 border border-slate-800 rounded-lg w-fit max-w-full">
+          <div className="inline-flex items-center gap-1 overflow-x-auto no-scrollbar bg-[#0d1220]/90 p-1 border border-white/[0.08] rounded-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] w-fit max-w-full">
             {['All', 'ACC', 'Big 10', 'Big 12', 'SEC'].map(conf => (
               <button
                 key={conf}
                 type="button"
                 onClick={() => setSelectedConference(conf)}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                   selectedConference === conf
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                    ? 'bg-gradient-to-b from-indigo-500 to-indigo-600 text-white shadow-[0_2px_10px_rgba(99,102,241,0.3)] ring-1 ring-indigo-400/35'
+                    : 'text-slate-400 hover:text-white hover:bg-white/[0.05]'
                 }`}
               >
                 {conf}
@@ -935,48 +918,22 @@ export default function DashboardPage() {
         )}
 
         {selectedCategory === 'Soccer' && (
-          <div className="inline-flex items-center gap-0.5 overflow-x-auto no-scrollbar bg-slate-900/80 p-1 border border-slate-800 rounded-lg w-fit max-w-full">
+          <div className="inline-flex items-center gap-1 overflow-x-auto no-scrollbar bg-[#0d1220]/90 p-1 border border-white/[0.08] rounded-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] w-fit max-w-full">
             {['All', 'EPL', 'MLS', 'UCL'].map(league => {
-              const isFav = isLeagueFavorited(league);
               const isSelected = selectedSoccerLeague === league;
               return (
-                <div key={league} className="group relative inline-flex items-center shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedSoccerLeague(league)}
-                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                      league !== 'All' ? (isFav ? 'pr-6' : 'group-hover:pr-6') : ''
-                    } ${
-                      isSelected
-                        ? 'bg-indigo-600 text-white'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-                    }`}
-                  >
-                    {league}
-                  </button>
-                  {league !== 'All' && (
-                    <button
-                      type="button"
-                      title={isFav ? `Remove ${league} from favorites` : `Favorite ${league}`}
-                      onClick={e => handleToggleFavoriteLeague(league, e)}
-                      className={`absolute right-1 top-1/2 -translate-y-1/2 p-0.5 transition-opacity ${
-                        isFav ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                      }`}
-                    >
-                      <Star
-                        className={`w-3 h-3 transition-colors ${
-                          isFav
-                            ? isSelected
-                              ? 'fill-indigo-200 text-indigo-200'
-                              : 'fill-amber-400 text-amber-400'
-                            : isSelected
-                              ? 'text-indigo-200 hover:text-white'
-                              : 'text-slate-500 hover:text-amber-400'
-                        }`}
-                      />
-                    </button>
-                  )}
-                </div>
+                <button
+                  key={league}
+                  type="button"
+                  onClick={() => setSelectedSoccerLeague(league)}
+                  className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                    isSelected
+                      ? 'bg-gradient-to-b from-indigo-500 to-indigo-600 text-white shadow-[0_2px_10px_rgba(99,102,241,0.3)] ring-1 ring-indigo-400/35'
+                      : 'text-slate-400 hover:text-white hover:bg-white/[0.05]'
+                  }`}
+                >
+                  {league}
+                </button>
               );
             })}
           </div>

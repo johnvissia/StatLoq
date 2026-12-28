@@ -487,13 +487,10 @@ export default function MyPicksPage() {
   if (loading || !selectedDate) {
     return (
       <div className="px-0 py-1 sm:p-4 md:p-8">
-        <header className="mb-8">
+        <header className="mb-6">
           <h1 className="text-3xl font-bold tracking-tight text-foreground flex items-center gap-2">
             <Ticket className="h-8 w-8 text-primary"/> My Picks
           </h1>
-          <p className="text-muted-foreground">
-            Track your active and settled bets here.
-          </p>
         </header>
         <div className="flex items-center justify-center gap-4 mb-8">
             <Skeleton className="h-10 w-10" />
@@ -513,15 +510,10 @@ export default function MyPicksPage() {
 
   return (
     <div className="px-0 py-1 sm:p-4 md:p-8">
-      <header className="mb-8 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight text-foreground flex items-center gap-2">
-              <Ticket className="h-8 w-8 text-primary"/> My Picks
-          </h1>
-          <p className="text-muted-foreground">
-            Track your active and settled bets here. Picks settle automatically after games finish.
-          </p>
-        </div>
+      <header className="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <h1 className="text-3xl font-bold tracking-tight text-foreground flex items-center gap-2">
+            <Ticket className="h-8 w-8 text-primary"/> My Picks
+        </h1>
         <div className="flex items-center gap-2 flex-wrap">
           {hasMaturePendingBet && (
             <Button
@@ -587,7 +579,7 @@ export default function MyPicksPage() {
         </Button>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4 md:gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
         {filteredBets.length === 0 ? (
             <Card className="col-span-full">
                 <CardContent className="p-6 text-center text-muted-foreground">

@@ -1471,41 +1471,42 @@ export default function PlayerPropsPage() {
             <PopoverTrigger asChild>
               <button
                 type="button"
-                className="flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-lg hover:bg-slate-900/90 border border-transparent hover:border-slate-800 transition-colors min-w-0 max-w-full"
+                className="flex items-center gap-2 px-3 py-2.5 min-h-[44px] rounded-xl bg-white/[0.03] hover:bg-slate-900/90 border border-slate-800/80 hover:border-slate-700 transition-colors min-w-0 max-w-full"
               >
                 <TeamLogoImg src={getTeamLogo(selectedGame.awayTeam, selectedGame.sport, findTeamLogo(selectedGame.awayTeam, logoIndex))} name={selectedGame.awayTeam} size="sm" />
-                <span className="text-xs sm:text-base font-semibold text-white truncate">
+                <span className="text-sm sm:text-base font-semibold text-white truncate">
                   {selectedGame.awayTeam}
                   <span className="text-slate-500 font-normal mx-1.5">@</span>
                   {selectedGame.homeTeam}
                 </span>
                 <TeamLogoImg src={getTeamLogo(selectedGame.homeTeam, selectedGame.sport, findTeamLogo(selectedGame.homeTeam, logoIndex))} name={selectedGame.homeTeam} size="sm" />
-                <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
               </button>
             </PopoverTrigger>
             <PopoverContent
               align="center"
-              className="w-80 p-0 max-h-[65vh] overflow-hidden bg-[#0f131f] border-slate-800 text-slate-200 shadow-2xl"
+              sideOffset={8}
+              className="w-[min(92vw,368px)] p-0 max-h-[70vh] overflow-hidden bg-[#0f131f] border-slate-800 text-slate-200 shadow-2xl rounded-xl"
             >
-              <div className="px-3 py-2 border-b border-slate-800/80 flex items-center justify-between gap-2">
+              <div className="px-4 py-3 border-b border-slate-800/80 flex items-center justify-between gap-2">
                 {switcherLeague ? (
                   <button
                     type="button"
                     onClick={() => setSwitcherLeague(null)}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-300 hover:text-white transition-colors"
+                    className="inline-flex items-center gap-1.5 py-1 text-xs font-medium text-slate-300 hover:text-white transition-colors"
                   >
-                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <ChevronLeft className="w-4 h-4" />
                     <span>Leagues</span>
                     <span className="text-slate-600 mx-0.5">/</span>
                     <span className="text-white font-semibold">{switcherLeague}</span>
                   </button>
                 ) : (
-                  <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                  <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
                     Select League
                   </span>
                 )}
               </div>
-              <div className="max-h-[55vh] overflow-y-auto p-1.5 space-y-0.5">
+              <div className="max-h-[58vh] overflow-y-auto p-2 space-y-1">
                 {!switcherLeague ? (
                   allGroupedForSwitcher.map(group => {
                     const isCurrentLeague = group.sport === selectedGame.sport;
@@ -1514,19 +1515,19 @@ export default function PlayerPropsPage() {
                         key={group.sport}
                         type="button"
                         onClick={() => setSwitcherLeague(group.sport)}
-                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-md hover:bg-slate-800/70 transition-colors text-left"
+                        className="w-full min-h-[48px] flex items-center justify-between gap-3 px-3.5 py-3 rounded-lg hover:bg-slate-800/70 active:bg-slate-800 transition-colors text-left"
                       >
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-semibold text-white">{group.sport}</span>
+                        <div className="flex items-center gap-2.5">
+                          <span className="text-sm font-semibold text-white">{group.sport}</span>
                           {isCurrentLeague && (
-                            <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" aria-label="Current league" />
+                            <span className="h-2 w-2 rounded-full bg-indigo-400" aria-label="Current league" />
                           )}
                         </div>
-                        <div className="flex items-center gap-1.5 text-[11px] text-slate-500 tabular-nums">
+                        <div className="flex items-center gap-2 text-xs text-slate-400 tabular-nums">
                           <span>
                             {group.games.length} {group.games.length === 1 ? 'game' : 'games'}
                           </span>
-                          <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
+                          <ChevronRight className="w-4 h-4 text-slate-500" />
                         </div>
                       </button>
                     );
@@ -1543,19 +1544,23 @@ export default function PlayerPropsPage() {
                           setSwitcherOpen(false);
                           setSwitcherLeague(null);
                         }}
-                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md cursor-pointer hover:bg-slate-800/70 transition-colors text-left"
+                        className={`w-full min-h-[52px] flex items-center justify-between gap-3 px-3.5 py-3 rounded-lg cursor-pointer transition-colors text-left ${
+                          isCurrent
+                            ? 'bg-indigo-600/15 border border-indigo-500/30'
+                            : 'hover:bg-slate-800/70 active:bg-slate-800 border border-transparent'
+                        }`}
                       >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <TeamLogoImg src={getTeamLogo(g.awayTeam, g.sport, findTeamLogo(g.awayTeam, logoIndex))} name={g.awayTeam} size="xs" />
-                          <span className={`text-xs truncate ${isCurrent ? 'text-white font-semibold' : 'text-slate-300'}`}>
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <TeamLogoImg src={getTeamLogo(g.awayTeam, g.sport, findTeamLogo(g.awayTeam, logoIndex))} name={g.awayTeam} size="sm" />
+                          <span className={`text-sm truncate ${isCurrent ? 'text-white font-semibold' : 'text-slate-200'}`}>
                             {g.awayTeam} @ {g.homeTeam}
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <span className="text-[10px] text-slate-500 tabular-nums">
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-[11px] text-slate-400 tabular-nums">
                             {formatCompactDateTime(g.commenceTime)}
                           </span>
-                          {isCurrent && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                          {isCurrent && <Check className="w-4 h-4 text-indigo-400" />}
                         </div>
                       </button>
                     );
@@ -1596,13 +1601,13 @@ export default function PlayerPropsPage() {
           <div className="space-y-4">
             {/* Clean Market Filter Tabs + Search Player */}
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-              {/* Mobile: Segmented mode switcher + wrapped stat/alt chip grids (no hidden horizontal scroll!) */}
-              <div className="lg:hidden space-y-2.5">
-                <div className="grid grid-flow-col auto-cols-fr gap-1 rounded-lg bg-[#0f121b] border border-slate-800 p-1">
+              {/* Mobile: Clean segmented mode switcher; show uniform grid only when Stats or Alts is selected */}
+              <div className="lg:hidden space-y-2">
+                <div className="grid grid-flow-col auto-cols-fr gap-1 rounded-xl bg-[#0d1220] border border-white/[0.08] p-1">
                   <button
                     type="button"
                     onClick={() => setActiveMarketFilter('ALL')}
-                    className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                    className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                       activeMarketFilter === 'ALL'
                         ? 'bg-indigo-600 text-white shadow-sm'
                         : 'text-slate-400 hover:text-white'
@@ -1613,27 +1618,27 @@ export default function PlayerPropsPage() {
                   <button
                     type="button"
                     onClick={() => setActiveMarketFilter('MAIN_ONLY')}
-                    className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                    className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                       activeMarketFilter === 'MAIN_ONLY' ||
                       mainMarketSections.some(s => s.marketKey === activeMarketFilter)
                         ? 'bg-indigo-600 text-white shadow-sm'
                         : 'text-slate-400 hover:text-white'
                     }`}
                   >
-                    Stats <span className="opacity-70 font-mono text-[10px]">{mainMarketSections.length}</span>
+                    Stats
                   </button>
                   {altMarketSections.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setActiveMarketFilter('ALT_ONLY')}
-                      className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                         activeMarketFilter === 'ALT_ONLY' ||
                         altMarketSections.some(s => s.marketKey === activeMarketFilter)
                           ? 'bg-indigo-600 text-white shadow-sm'
                           : 'text-slate-400 hover:text-white'
                       }`}
                     >
-                      Alts <span className="opacity-70 font-mono text-[10px]">{altMarketSections.length}</span>
+                      Alts
                     </button>
                   )}
                   <button
@@ -1644,104 +1649,84 @@ export default function PlayerPropsPage() {
                         setSelectedPlayerName(playersDirectory[0].playerName);
                       }
                     }}
-                    className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                    className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                       activeMarketFilter === 'BY_PLAYER'
                         ? 'bg-indigo-600 text-white shadow-sm'
                         : 'text-slate-400 hover:text-white'
                     }`}
                   >
-                    Player <span className="opacity-70 font-mono text-[10px]">{playersDirectory.length}</span>
+                    Player
                   </button>
                 </div>
 
-                {activeMarketFilter !== 'BY_PLAYER' && (
-                  <div className="space-y-2">
-                    {(activeMarketFilter === 'ALL' ||
-                      activeMarketFilter === 'MAIN_ONLY' ||
-                      mainMarketSections.some(s => s.marketKey === activeMarketFilter)) &&
-                      mainMarketSections.length > 0 && (
-                        <div className="space-y-1">
-                          {activeMarketFilter === 'ALL' && altMarketSections.length > 0 && (
-                            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 px-0.5">
-                              Stats
-                            </div>
-                          )}
-                          <div className="flex flex-wrap gap-1.5">
-                            {mainMarketSections.map(s => {
-                              const active = activeMarketFilter === s.marketKey;
-                              const shortLabel = s.meta.label
-                                .replace('3-Pointers', '3PT')
-                                .replace('Passing Yards', 'Pass Yds')
-                                .replace('Rushing Yards', 'Rush Yds')
-                                .replace('Receiving Yards', 'Rec Yds')
-                                .replace('Shots on Target', 'SOT')
-                                .replace('Anytime Goal Scorer', 'Goal Scorer');
-                              return (
-                                <button
-                                  key={s.marketKey}
-                                  type="button"
-                                  onClick={() => setActiveMarketFilter(active ? 'MAIN_ONLY' : s.marketKey)}
-                                  className={`px-2.5 py-1.5 rounded-md text-[11px] font-medium whitespace-nowrap border transition-colors inline-flex items-center gap-1 ${
-                                    active
-                                      ? 'bg-indigo-600 text-white border-indigo-500'
-                                      : 'bg-[#0f121b] text-slate-300 border-slate-800 hover:text-white hover:border-slate-700'
-                                  }`}
-                                >
-                                  <span>{shortLabel}</span>
-                                  <span className={`text-[10px] font-mono tabular-nums ${active ? 'text-indigo-200' : 'text-slate-500'}`}>
-                                    {s.rows.length}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
+                {(activeMarketFilter === 'MAIN_ONLY' ||
+                  mainMarketSections.some(s => s.marketKey === activeMarketFilter)) &&
+                  mainMarketSections.length > 0 && (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                      {mainMarketSections.map(s => {
+                        const active = activeMarketFilter === s.marketKey;
+                        const shortLabel = s.meta.label
+                          .replace('3-Pointers', '3PT')
+                          .replace('Passing Yards', 'Pass Yds')
+                          .replace('Rushing Yards', 'Rush Yds')
+                          .replace('Receiving Yards', 'Rec Yds')
+                          .replace('Shots on Target', 'SOT')
+                          .replace('Anytime Goal Scorer', 'Goal Scorer');
+                        return (
+                          <button
+                            key={s.marketKey}
+                            type="button"
+                            onClick={() => setActiveMarketFilter(active ? 'MAIN_ONLY' : s.marketKey)}
+                            className={`px-3 py-2 rounded-lg text-xs font-medium border transition-colors flex items-center justify-between gap-1.5 min-w-0 ${
+                              active
+                                ? 'bg-indigo-600 text-white border-indigo-500'
+                                : 'bg-[#0f121b] text-slate-300 border-slate-800 hover:text-white hover:border-slate-700'
+                            }`}
+                          >
+                            <span className="truncate">{shortLabel}</span>
+                            <span className={`text-[10px] font-mono tabular-nums shrink-0 ${active ? 'text-indigo-200' : 'text-slate-500'}`}>
+                              {s.rows.length}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
 
-                    {(activeMarketFilter === 'ALL' ||
-                      activeMarketFilter === 'ALT_ONLY' ||
-                      altMarketSections.some(s => s.marketKey === activeMarketFilter)) &&
-                      altMarketSections.length > 0 && (
-                        <div className="space-y-1">
-                          {activeMarketFilter === 'ALL' && (
-                            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 px-0.5">
-                              Alternates
-                            </div>
-                          )}
-                          <div className="flex flex-wrap gap-1.5">
-                            {altMarketSections.map(s => {
-                              const active = activeMarketFilter === s.marketKey;
-                              const shortLabel = s.meta.label
-                                .replace(/^Alt\s+/i, '')
-                                .replace('3-Pointers', '3PT')
-                                .replace('Passing Yards', 'Pass Yds')
-                                .replace('Rushing Yards', 'Rush Yds')
-                                .replace('Receiving Yards', 'Rec Yds')
-                                .replace('Shots on Target', 'SOT')
-                                .replace('Anytime Goal Scorer', 'Goal Scorer');
-                              return (
-                                <button
-                                  key={s.marketKey}
-                                  type="button"
-                                  onClick={() => setActiveMarketFilter(active ? 'ALT_ONLY' : s.marketKey)}
-                                  className={`px-2.5 py-1.5 rounded-md text-[11px] font-medium whitespace-nowrap border transition-colors inline-flex items-center gap-1 ${
-                                    active
-                                      ? 'bg-indigo-600 text-white border-indigo-500'
-                                      : 'bg-white/[0.02] text-slate-300 border-slate-800/90 hover:text-white hover:border-slate-700'
-                                  }`}
-                                >
-                                  <span>{shortLabel}</span>
-                                  <span className={`text-[10px] font-mono tabular-nums ${active ? 'text-indigo-200' : 'text-slate-500'}`}>
-                                    {s.rows.length}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-                  </div>
-                )}
+                {(activeMarketFilter === 'ALT_ONLY' ||
+                  altMarketSections.some(s => s.marketKey === activeMarketFilter)) &&
+                  altMarketSections.length > 0 && (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                      {altMarketSections.map(s => {
+                        const active = activeMarketFilter === s.marketKey;
+                        const shortLabel = s.meta.label
+                          .replace(/^Alt\s+/i, '')
+                          .replace('3-Pointers', '3PT')
+                          .replace('Passing Yards', 'Pass Yds')
+                          .replace('Rushing Yards', 'Rush Yds')
+                          .replace('Receiving Yards', 'Rec Yds')
+                          .replace('Shots on Target', 'SOT')
+                          .replace('Anytime Goal Scorer', 'Goal Scorer');
+                        return (
+                          <button
+                            key={s.marketKey}
+                            type="button"
+                            onClick={() => setActiveMarketFilter(active ? 'ALT_ONLY' : s.marketKey)}
+                            className={`px-3 py-2 rounded-lg text-xs font-medium border transition-colors flex items-center justify-between gap-1.5 min-w-0 ${
+                              active
+                                ? 'bg-indigo-600 text-white border-indigo-500'
+                                : 'bg-[#0f121b] text-slate-300 border-slate-800 hover:text-white hover:border-slate-700'
+                            }`}
+                          >
+                            <span className="truncate">{shortLabel}</span>
+                            <span className={`text-[10px] font-mono tabular-nums shrink-0 ${active ? 'text-indigo-200' : 'text-slate-500'}`}>
+                              {s.rows.length}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
               </div>
 
               {/* Desktop: Single sleek horizontal market strip */}

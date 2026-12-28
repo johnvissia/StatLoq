@@ -153,6 +153,9 @@ export interface UserBet {
   sportsbook?: string;
   profitBoostPercent?: number;
   originalOdds?: number;
+  // TODO: Save `followedModel` (true = agreed with model, false = faded model) in `/api/bets/place/route.ts`
+  // when a bet is placed on a game with an active model pick so "With vs. Against the Model" populates automatically.
+  followedModel?: boolean;
 };
 
 export interface DailyGame {

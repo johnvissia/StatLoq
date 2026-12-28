@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import type { Game, UserProfile, Team } from '@/lib/types';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { Heart, Loader2, ChevronDown, BarChart3, Lock, Crown, Trophy } from 'lucide-react';
+import { Heart, Loader2, ChevronDown, BarChart3, Lock, Crown, Trophy, ClipboardList } from 'lucide-react';
 import Image from 'next/image';
 import { sportIconMap } from '@/lib/team-logos';
 import { nbaTeamNameToAbbreviation } from '@/lib/nba-data';
@@ -69,7 +69,79 @@ interface SoccerGoalItem {
   isPenalty?: boolean;
 }
 
+interface PlayerBoxScoreItem {
+  id: string;
+  name: string;
+  shortName: string;
+  jersey?: string;
+  position?: string;
+  starter: boolean;
+  onCourt: boolean;
+  didNotPlay: boolean;
+  reason?: string;
+  min: string;
+  pts: string;
+  ptsNum: number;
+  reb: string;
+  ast: string;
+  stl: string;
+  blk: string;
+  to: string;
+  fg: string;
+  threePt: string;
+  ft: string;
+  pf: string;
+  plusMinus: string;
+}
+
+interface TeamPlayerBoxScore {
+  teamId: string;
+  teamName: string;
+  teamAbbr: string;
+  teamLogo?: string;
+  players: PlayerBoxScoreItem[];
+  totals?: {
+    pts: string;
+    reb: string;
+    ast: string;
+    stl: string;
+    blk: string;
+    to: string;
+    fg: string;
+    threePt: string;
+    ft: string;
+    pf: string;
+  };
+}
+
+interface NflBoxScorePlayer {
+  id: string;
+  name: string;
+  shortName: string;
+  jersey?: string;
+  position?: string;
+  stats: string[];
+  sortValue: number;
+}
+
+interface NflBoxScoreGroup {
+  key: string;
+  label: string;
+  labels: string[];
+  highlightIdx: number;
+  players: NflBoxScorePlayer[];
+}
+
+interface TeamNflBoxScore {
+  teamId: string;
+  teamName: string;
+  teamAbbr: string;
+  teamLogo?: string;
+  groups: NflBoxScoreGroup[];
+}
+
 interface BoxScoreData {
+  statusState?: string;
   statusDetail: string;
   awayScore: string;
   homeScore: string;
@@ -82,6 +154,10 @@ interface BoxScoreData {
   homeLeaders: TeamLeaderItem[];
   awayGoals: SoccerGoalItem[];
   homeGoals: SoccerGoalItem[];
+  awayBoxScore?: TeamPlayerBoxScore;
+  homeBoxScore?: TeamPlayerBoxScore;
+  awayNflBoxScore?: TeamNflBoxScore;
+  homeNflBoxScore?: TeamNflBoxScore;
 }
 
 interface AltSpreadRow {
@@ -701,11 +777,11 @@ function BasketballFinalSummary({
           </div>
         </div>
 
-        {/* What Covered / Live Pace Strip */}
-        {hasCovered && (
+        {/* What Covered Strip (hidden while live — removes Live Pace strip) */}
+        {hasCovered && game.statusState !== 'in' && (
           <div className="mt-5 pt-4 border-t border-white/[0.06] flex flex-wrap items-center justify-center gap-2">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 mr-1">
-              {game.statusState === 'in' ? 'Live Pace' : 'Covered'}
+              Covered
             </span>
             {covered.winner && (
               <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-300 tabular-nums">
@@ -740,7 +816,8 @@ function BasketballFinalSummary({
         )}
       </div>
 
-      {/* Side-by-Side Team Leaders with Jersey Badges */}
+      {/* Side-by-Side Team Leaders (hidden for all NFL games and live NBA games where Box Score is shown instead) */}
+      {!(game.sport.toUpperCase() === 'NFL' || (game.sport.toUpperCase() === 'NBA' && game.statusState === 'in')) && (
       <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3 sm:p-5">
         <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 pb-3 border-b border-white/[0.06]">
           Team Leaders
@@ -830,6 +907,762 @@ function BasketballFinalSummary({
           </div>
         )}
       </div>
+      )}
+    </div>
+  );
+}
+
+function parseMinutesForSort(raw: string): number {
+  if (!raw || raw === '-') return -1;
+  if (raw.includes(':')) {
+    const [m, s] = raw.split(':').map(Number);
+    if (Number.isFinite(m) && Number.isFinite(s)) return m + s / 60;
+    return -1;
+  }
+  const n = parseFloat(raw);
+  return Number.isFinite(n) ? n : -1;
+}
+
+type BoxSortKey = 'pts' | 'reb' | 'ast' | 'min';
+
+function parseShootingPct(raw: string): string | null {
+  if (!raw || !raw.includes('-')) return null;
+  const [made, att] = raw.split('-').map(Number);
+  if (!Number.isFinite(made) || !Number.isFinite(att) || att <= 0) return null;
+  return `${((made / att) * 100).toFixed(1)}%`;
+}
+
+function getPlayerSortValue(p: PlayerBoxScoreItem, key: BoxSortKey): number {
+  if (key === 'pts') return p.ptsNum;
+  if (key === 'reb') {
+    const n = parseFloat(p.reb);
+    return Number.isFinite(n) ? n : -1;
+  }
+  if (key === 'ast') {
+    const n = parseFloat(p.ast);
+    return Number.isFinite(n) ? n : -1;
+  }
+  return parseMinutesForSort(p.min);
+}
+
+function normalizeTeamHex(raw?: string): string | null {
+  const clean = (raw || '').replace('#', '').trim();
+  return /^[0-9a-fA-F]{6}$/.test(clean) ? clean : null;
+}
+
+function hexToRgba(raw: string | undefined, alpha: number, fallback = `rgba(93, 118, 169, ${alpha})`): string {
+  const hex = normalizeTeamHex(raw);
+  if (!hex) return fallback;
+  const r = parseInt(hex.slice(0, 2), 16);
+  const g = parseInt(hex.slice(2, 4), 16);
+  const b = parseInt(hex.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+const BOX_SORT_OPTIONS: Array<{ key: BoxSortKey; label: string }> = [
+  { key: 'pts', label: 'PTS' },
+  { key: 'reb', label: 'REB' },
+  { key: 'ast', label: 'AST' },
+  { key: 'min', label: 'MIN' },
+];
+
+function NbaBoxScoreSection({
+  game,
+  awayBoxScore,
+  homeBoxScore,
+  awayColor,
+  awayAltColor,
+  homeColor,
+  homeAltColor,
+  statusDetail,
+  loading,
+  isLive,
+}: {
+  game: Game;
+  awayBoxScore?: TeamPlayerBoxScore;
+  homeBoxScore?: TeamPlayerBoxScore;
+  awayColor?: string;
+  awayAltColor?: string;
+  homeColor?: string;
+  homeAltColor?: string;
+  statusDetail?: string;
+  loading: boolean;
+  isLive: boolean;
+}) {
+  const [isOpen, setIsOpen] = useState(isLive);
+  const [selectedSide, setSelectedSide] = useState<'away' | 'home'>('away');
+  const [sortBy, setSortBy] = useState<BoxSortKey>('pts');
+
+  useEffect(() => {
+    setIsOpen(isLive);
+    setSelectedSide('away');
+    setSortBy('pts');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [game.id]);
+
+  const comparePlayers = (a: PlayerBoxScoreItem, b: PlayerBoxScoreItem): number => {
+    const diff = getPlayerSortValue(b, sortBy) - getPlayerSortValue(a, sortBy);
+    if (diff !== 0) return diff;
+    if (sortBy !== 'pts' && b.ptsNum !== a.ptsNum) return b.ptsNum - a.ptsNum;
+    const minDiff = parseMinutesForSort(b.min) - parseMinutesForSort(a.min);
+    if (minDiff !== 0) return minDiff;
+    return a.name.localeCompare(b.name);
+  };
+
+  const activeBox = selectedSide === 'away' ? awayBoxScore : homeBoxScore;
+  const activeTeam = selectedSide === 'away' ? game.awayTeam : game.homeTeam;
+  const activeColor = selectedSide === 'away' ? awayColor : homeColor;
+  const activeAltColor = selectedSide === 'away' ? awayAltColor : homeAltColor;
+  const awayCode = getShortTeamCode(game.awayTeam.name);
+  const homeCode = getShortTeamCode(game.homeTeam.name);
+
+  const players = activeBox?.players || [];
+  const played = players.filter(p => !p.didNotPlay);
+  const dnp = players.filter(p => p.didNotPlay).sort((a, b) => a.name.localeCompare(b.name));
+  const useOnCourtGrouping = isLive;
+  const onCourtPlayers = useOnCourtGrouping ? played.filter(p => p.onCourt).sort(comparePlayers) : [];
+  const benchPlayers = useOnCourtGrouping ? played.filter(p => !p.onCourt).sort(comparePlayers) : [];
+  const flatSortedPlayers = !useOnCourtGrouping ? [...played].sort(comparePlayers) : [];
+  const hasAnyBox = Boolean((awayBoxScore?.players?.length || 0) > 0 || (homeBoxScore?.players?.length || 0) > 0);
+
+  // Highlight top 3 positive values in the active sort column with subtle warm gold accent
+  const topIds = new Set(
+    [...played]
+      .sort(comparePlayers)
+      .slice(0, 3)
+      .filter(p => getPlayerSortValue(p, sortBy) > 0)
+      .map(p => p.id)
+  );
+
+  const activeClockLabel = (statusDetail || game.statusDetail || (isLive ? 'Live' : 'Final'))
+    .replace(/\s*-\s*1st\s+Quarter/i, ' · Q1')
+    .replace(/\s*-\s*2nd\s+Quarter/i, ' · Q2')
+    .replace(/\s*-\s*3rd\s+Quarter/i, ' · Q3')
+    .replace(/\s*-\s*4th\s+Quarter/i, ' · Q4')
+    .replace(/\s*-\s*Overtime/i, ' · OT')
+    .replace(/\bHalftime\b/i, 'HT');
+
+  const renderStatCell = (key: BoxSortKey | 'other', value: string, isTop: boolean) => {
+    const isActiveCol = key !== 'other' && key === sortBy;
+    return (
+      <td
+        className={cn(
+          'px-2.5 py-2.5 text-center font-mono tabular-nums whitespace-nowrap',
+          isActiveCol
+            ? isTop
+              ? 'bg-slate-800/45 font-bold text-amber-300'
+              : 'bg-slate-800/45 font-bold text-white'
+            : key === 'pts'
+              ? 'font-semibold text-white'
+              : 'text-slate-300'
+        )}
+      >
+        {value}
+      </td>
+    );
+  };
+
+  const renderPlayerRow = (p: PlayerBoxScoreItem, highlightOnCourt: boolean) => {
+    const isTop = topIds.has(p.id);
+    const pmNum = parseFloat(p.plusMinus);
+    const pmBadgeClass =
+      !p.didNotPlay && Number.isFinite(pmNum)
+        ? pmNum > 0
+          ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+          : pmNum < 0
+            ? 'bg-rose-500/15 border-rose-500/35 text-rose-300'
+            : 'bg-white/[0.06] border-white/10 text-slate-300'
+        : 'bg-white/[0.04] border-white/10 text-slate-500';
+    const subParts = [p.position, p.jersey ? `#${p.jersey}` : ''].filter(Boolean).join(' · ');
+
+    return (
+      <tr
+        key={p.id}
+        className={cn(
+          'border-t border-white/[0.05] text-xs transition-colors',
+          highlightOnCourt ? 'bg-emerald-500/[0.035] hover:bg-emerald-500/[0.06]' : 'hover:bg-white/[0.025]',
+          p.didNotPlay && 'opacity-55'
+        )}
+      >
+        <td
+          className={cn(
+            'sticky left-0 z-10 pl-3 pr-2.5 py-1.5 whitespace-nowrap border-r border-white/[0.05]',
+            highlightOnCourt ? 'bg-[#0e171c]' : 'bg-[#0c111b]'
+          )}
+        >
+          <div className="flex items-center gap-2 min-w-0 max-w-[168px] sm:max-w-[220px]">
+            <div className="shrink-0 scale-[0.78] -mx-1 -my-1 origin-center">
+              <JerseyBadge
+                meta={{
+                  athleteId: p.id,
+                  jersey: p.jersey || '',
+                  position: p.position || '',
+                  teamAbbr: activeBox?.teamAbbr || '',
+                  teamName: activeTeam.name,
+                  teamColor: activeColor,
+                  teamAltColor: activeAltColor,
+                  teamLogo: activeTeam.logo || null,
+                }}
+                fallbackLogo={activeTeam.logo || null}
+              />
+            </div>
+            <div className="min-w-0 flex-1 leading-tight">
+              <div className="font-semibold text-slate-100 truncate text-[12px] sm:text-[13px]">
+                <span className="sm:hidden">{p.shortName}</span>
+                <span className="hidden sm:inline">{p.name}</span>
+              </div>
+              {subParts && (
+                <div className="text-[10px] text-slate-400 font-medium tabular-nums mt-0.5 truncate">
+                  {subParts}
+                </div>
+              )}
+            </div>
+          </div>
+        </td>
+        {p.didNotPlay ? (
+          <td colSpan={12} className="px-3 py-2.5 text-[11px] text-slate-400 italic tracking-wide uppercase">
+            DNP{p.reason ? ` — ${p.reason}` : ''}
+          </td>
+        ) : (
+          <>
+            {renderStatCell('min', p.min, isTop)}
+            {renderStatCell('pts', p.pts, isTop)}
+            {renderStatCell('reb', p.reb, isTop)}
+            {renderStatCell('ast', p.ast, isTop)}
+            {renderStatCell('other', p.fg, false)}
+            {renderStatCell('other', p.threePt, false)}
+            {renderStatCell('other', p.ft, false)}
+            {renderStatCell('other', p.stl, false)}
+            {renderStatCell('other', p.blk, false)}
+            {renderStatCell('other', p.to, false)}
+            {renderStatCell('other', p.pf, false)}
+            <td className="pl-2 pr-3 py-2 text-center whitespace-nowrap">
+              <span
+                className={cn(
+                  'inline-flex min-w-[34px] justify-center rounded-full border px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums leading-none',
+                  pmBadgeClass
+                )}
+              >
+                {p.plusMinus}
+              </span>
+            </td>
+          </>
+        )}
+      </tr>
+    );
+  };
+
+  const renderSortHeader = (key: BoxSortKey, label: string) => {
+    const active = sortBy === key;
+    return (
+      <th
+        className={cn(
+          'px-2.5 py-2.5 text-center whitespace-nowrap transition-colors',
+          active ? 'bg-slate-800/60 text-white' : 'text-slate-400 hover:text-slate-200'
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => setSortBy(key)}
+          className="inline-flex items-center justify-center gap-0.5 uppercase tracking-wider font-semibold cursor-pointer"
+        >
+          <span>{label}</span>
+          {active && <span className="text-[10px] leading-none text-slate-300">↓</span>}
+        </button>
+      </th>
+    );
+  };
+
+  const fgPct = activeBox?.totals ? parseShootingPct(activeBox.totals.fg) : null;
+  const threePct = activeBox?.totals ? parseShootingPct(activeBox.totals.threePt) : null;
+  const ftPct = activeBox?.totals ? parseShootingPct(activeBox.totals.ft) : null;
+
+  return (
+    <div className="rounded-xl border border-white/10 bg-[#0c111b] overflow-hidden shadow-lg">
+      {/* Top Header Bar */}
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen(prev => !prev)}
+        onKeyDown={e => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setIsOpen(prev => !prev);
+          }
+        }}
+        className="w-full flex flex-wrap items-center justify-between gap-2 bg-[#101624] hover:bg-[#131b2c] px-3.5 sm:px-4 py-3 cursor-pointer transition-colors"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <ClipboardList className="h-4 w-4 text-slate-300 shrink-0" />
+          <h3 className="text-xs sm:text-sm font-bold uppercase tracking-[0.06em] text-white shrink-0">
+            Box Score
+          </h3>
+        </div>
+
+        <ChevronDown
+          className={cn(
+            'h-4 w-4 text-slate-400 transition-transform duration-150 shrink-0 ml-auto',
+            isOpen && 'rotate-180 text-white'
+          )}
+        />
+      </div>
+
+      {isOpen && (
+        loading ? (
+          <div className="flex items-center justify-center gap-2 border-t border-white/10 py-10 text-sm text-slate-400">
+            <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+            <span>Loading NBA box score...</span>
+          </div>
+        ) : !hasAnyBox ? (
+          <div className="border-t border-white/10 py-8 text-center text-sm text-slate-400">
+            Player box score is not available yet.
+          </div>
+        ) : (
+          <div className="border-t border-white/10">
+            {/* Team Switcher Score Strip */}
+            <div className="grid grid-cols-2 items-center gap-2 sm:gap-3 px-2.5 sm:px-3.5 py-2.5 bg-[#0e1421] border-b border-white/10">
+              {([
+                {
+                  side: 'away' as const,
+                  team: game.awayTeam,
+                  code: awayCode,
+                  score: game.liveScore?.away,
+                  color: awayColor,
+                },
+                {
+                  side: 'home' as const,
+                  team: game.homeTeam,
+                  code: homeCode,
+                  score: game.liveScore?.home,
+                  color: homeColor,
+                },
+              ]).map((tab) => {
+                const active = selectedSide === tab.side;
+                return (
+                  <button
+                    key={tab.side}
+                    type="button"
+                    onClick={() => setSelectedSide(tab.side)}
+                    style={
+                      active
+                        ? {
+                            background: `linear-gradient(90deg, ${hexToRgba(tab.color, 0.34)} 0%, ${hexToRgba(tab.color, 0.16)} 100%)`,
+                            borderColor: hexToRgba(tab.color, 0.72),
+                          }
+                        : undefined
+                    }
+                    className={cn(
+                      'flex items-center justify-between gap-2 rounded-lg border px-2.5 sm:px-3.5 py-2 transition-colors min-w-0 cursor-pointer',
+                      active
+                        ? 'text-white shadow-md'
+                        : 'bg-[#121826]/70 border-white/[0.08] text-slate-400 hover:text-slate-200 hover:border-white/20'
+                    )}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {tab.team.logo && (
+                        <Image
+                          src={tab.team.logo}
+                          alt={tab.team.name}
+                          width={24}
+                          height={24}
+                          unoptimized
+                          className="h-5 w-5 sm:h-6 sm:w-6 object-contain shrink-0"
+                        />
+                      )}
+                      <span className="truncate font-bold uppercase tracking-wide text-xs sm:text-[13px] sm:hidden">
+                        {tab.code}
+                      </span>
+                      <span className="truncate font-bold uppercase tracking-wide text-xs sm:text-[13px] hidden sm:inline">
+                        {tab.team.name}
+                      </span>
+                    </div>
+                    {typeof tab.score === 'number' && (
+                      <span
+                        className={cn(
+                          'font-mono text-base sm:text-xl font-bold tabular-nums leading-none shrink-0',
+                          active ? 'text-white' : 'text-slate-300'
+                        )}
+                      >
+                        {tab.score}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Scrollable Stats Table with Sticky Player Column */}
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left">
+                <thead>
+                  <tr className="border-b border-white/10 bg-[#101624] text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    <th className="sticky left-0 z-10 bg-[#101624] pl-3 pr-2.5 py-2.5 border-r border-white/[0.05] whitespace-nowrap">
+                      Player
+                    </th>
+                    {renderSortHeader('min', 'MIN')}
+                    {renderSortHeader('pts', 'PTS')}
+                    {renderSortHeader('reb', 'REB')}
+                    {renderSortHeader('ast', 'AST')}
+                    <th className="px-2.5 py-2.5 text-center whitespace-nowrap">FG</th>
+                    <th className="px-2.5 py-2.5 text-center whitespace-nowrap">3PT</th>
+                    <th className="px-2.5 py-2.5 text-center whitespace-nowrap">FT</th>
+                    <th className="px-2.5 py-2.5 text-center whitespace-nowrap">STL</th>
+                    <th className="px-2.5 py-2.5 text-center whitespace-nowrap">BLK</th>
+                    <th className="px-2.5 py-2.5 text-center whitespace-nowrap">TO</th>
+                    <th className="px-2.5 py-2.5 text-center whitespace-nowrap">PF</th>
+                    <th className="pl-2 pr-3 py-2.5 text-center whitespace-nowrap">+/-</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {useOnCourtGrouping ? (
+                    <>
+                      {onCourtPlayers.length > 0 && (
+                        <>
+                          <tr className="bg-emerald-500/[0.09] border-t border-emerald-500/20">
+                            <td colSpan={13} className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-emerald-300">
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                                On Court ({onCourtPlayers.length})
+                              </span>
+                            </td>
+                          </tr>
+                          {onCourtPlayers.map(p => renderPlayerRow(p, true))}
+                        </>
+                      )}
+                      {benchPlayers.length > 0 && (
+                        <>
+                          <tr className="bg-white/[0.04] border-t border-white/[0.08]">
+                            <td colSpan={13} className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-300">
+                              Bench ({benchPlayers.length})
+                            </td>
+                          </tr>
+                          {benchPlayers.map(p => renderPlayerRow(p, false))}
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    flatSortedPlayers.map(p => renderPlayerRow(p, isLive && p.onCourt))
+                  )}
+
+                  {dnp.length > 0 && (
+                    <>
+                      <tr className="bg-white/[0.025] border-t border-white/[0.08]">
+                        <td colSpan={13} className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">
+                          Did Not Play ({dnp.length})
+                        </td>
+                      </tr>
+                      {dnp.map(p => renderPlayerRow(p, false))}
+                    </>
+                  )}
+                </tbody>
+                {activeBox?.totals && (
+                  <tfoot>
+                    <tr className="border-t border-white/15 bg-[#121928] text-xs font-bold text-white">
+                      <td className="sticky left-0 z-10 bg-[#121928] pl-3 pr-2.5 py-2.5 border-r border-white/[0.05] uppercase text-[11px] tracking-[0.08em] text-slate-200">
+                        Totals
+                      </td>
+                      <td className="px-2.5 py-2.5 text-center font-mono text-slate-500">-</td>
+                      <td className="px-2.5 py-2.5 text-center font-mono tabular-nums text-[13px]">{activeBox.totals.pts}</td>
+                      <td className="px-2.5 py-2.5 text-center font-mono tabular-nums">{activeBox.totals.reb}</td>
+                      <td className="px-2.5 py-2.5 text-center font-mono tabular-nums">{activeBox.totals.ast}</td>
+                      <td className="px-2.5 py-2 text-center font-mono tabular-nums leading-tight">
+                        <div>{activeBox.totals.fg}</div>
+                        {fgPct && <div className="text-[10px] font-normal text-slate-400 mt-0.5">{fgPct}</div>}
+                      </td>
+                      <td className="px-2.5 py-2 text-center font-mono tabular-nums leading-tight">
+                        <div>{activeBox.totals.threePt}</div>
+                        {threePct && <div className="text-[10px] font-normal text-slate-400 mt-0.5">{threePct}</div>}
+                      </td>
+                      <td className="px-2.5 py-2 text-center font-mono tabular-nums leading-tight">
+                        <div>{activeBox.totals.ft}</div>
+                        {ftPct && <div className="text-[10px] font-normal text-slate-400 mt-0.5">{ftPct}</div>}
+                      </td>
+                      <td className="px-2.5 py-2.5 text-center font-mono tabular-nums">{activeBox.totals.stl}</td>
+                      <td className="px-2.5 py-2.5 text-center font-mono tabular-nums">{activeBox.totals.blk}</td>
+                      <td className="px-2.5 py-2.5 text-center font-mono tabular-nums">{activeBox.totals.to}</td>
+                      <td className="px-2.5 py-2.5 text-center font-mono tabular-nums">{activeBox.totals.pf}</td>
+                      <td className="pl-2 pr-3 py-2.5 text-center font-mono text-slate-500">-</td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+          </div>
+        )
+      )}
+    </div>
+  );
+}
+
+function NflBoxScoreSection({
+  game,
+  awayNflBoxScore,
+  homeNflBoxScore,
+  awayColor,
+  awayAltColor,
+  homeColor,
+  homeAltColor,
+  loading,
+  isLive,
+}: {
+  game: Game;
+  awayNflBoxScore?: TeamNflBoxScore;
+  homeNflBoxScore?: TeamNflBoxScore;
+  awayColor?: string;
+  awayAltColor?: string;
+  homeColor?: string;
+  homeAltColor?: string;
+  loading: boolean;
+  isLive: boolean;
+}) {
+  const [isOpen, setIsOpen] = useState(isLive);
+  const [selectedSide, setSelectedSide] = useState<'away' | 'home'>('away');
+
+  useEffect(() => {
+    setIsOpen(isLive);
+    setSelectedSide('away');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [game.id]);
+
+  const activeBox = selectedSide === 'away' ? awayNflBoxScore : homeNflBoxScore;
+  const activeTeam = selectedSide === 'away' ? game.awayTeam : game.homeTeam;
+  const activeColor = selectedSide === 'away' ? awayColor : homeColor;
+  const activeAltColor = selectedSide === 'away' ? awayAltColor : homeAltColor;
+  const awayCode = getShortTeamCode(game.awayTeam.name);
+  const homeCode = getShortTeamCode(game.homeTeam.name);
+  const hasAnyBox = Boolean(
+    (awayNflBoxScore?.groups?.length || 0) > 0 || (homeNflBoxScore?.groups?.length || 0) > 0
+  );
+
+  return (
+    <div className="rounded-xl border border-white/10 bg-[#0c111b] overflow-hidden shadow-lg">
+      {/* Top Header Bar */}
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen(prev => !prev)}
+        onKeyDown={e => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setIsOpen(prev => !prev);
+          }
+        }}
+        className="w-full flex items-center justify-between gap-2 bg-[#101624] hover:bg-[#131b2c] px-3.5 sm:px-4 py-3 cursor-pointer transition-colors"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <ClipboardList className="h-4 w-4 text-slate-300 shrink-0" />
+          <h3 className="text-xs sm:text-sm font-bold uppercase tracking-[0.06em] text-white shrink-0">
+            Box Score
+          </h3>
+        </div>
+        <ChevronDown
+          className={cn(
+            'h-4 w-4 text-slate-400 transition-transform duration-150 shrink-0 ml-auto',
+            isOpen && 'rotate-180 text-white'
+          )}
+        />
+      </div>
+
+      {isOpen && (
+        loading ? (
+          <div className="flex items-center justify-center gap-2 border-t border-white/10 py-10 text-sm text-slate-400">
+            <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+            <span>Loading NFL box score...</span>
+          </div>
+        ) : !hasAnyBox ? (
+          <div className="border-t border-white/10 py-8 text-center text-sm text-slate-400">
+            Player box score is not available yet.
+          </div>
+        ) : (
+          <div className="border-t border-white/10">
+            {/* Team Switcher Score Strip */}
+            <div className="grid grid-cols-2 items-center gap-2 sm:gap-3 px-2.5 sm:px-3.5 py-2.5 bg-[#0e1421] border-b border-white/10">
+              {([
+                {
+                  side: 'away' as const,
+                  team: game.awayTeam,
+                  code: awayCode,
+                  score: game.liveScore?.away,
+                  color: awayColor,
+                },
+                {
+                  side: 'home' as const,
+                  team: game.homeTeam,
+                  code: homeCode,
+                  score: game.liveScore?.home,
+                  color: homeColor,
+                },
+              ]).map((tab) => {
+                const active = selectedSide === tab.side;
+                return (
+                  <button
+                    key={tab.side}
+                    type="button"
+                    onClick={() => setSelectedSide(tab.side)}
+                    style={
+                      active
+                        ? {
+                            background: `linear-gradient(90deg, ${hexToRgba(tab.color, 0.34)} 0%, ${hexToRgba(tab.color, 0.16)} 100%)`,
+                            borderColor: hexToRgba(tab.color, 0.72),
+                          }
+                        : undefined
+                    }
+                    className={cn(
+                      'flex items-center justify-between gap-2 rounded-lg border px-2.5 sm:px-3.5 py-2 transition-colors min-w-0 cursor-pointer',
+                      active
+                        ? 'text-white shadow-md'
+                        : 'bg-[#121826]/70 border-white/[0.08] text-slate-400 hover:text-slate-200 hover:border-white/20'
+                    )}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {tab.team.logo && (
+                        <Image
+                          src={tab.team.logo}
+                          alt={tab.team.name}
+                          width={24}
+                          height={24}
+                          unoptimized
+                          className="h-5 w-5 sm:h-6 sm:w-6 object-contain shrink-0"
+                        />
+                      )}
+                      <span className="truncate font-bold uppercase tracking-wide text-xs sm:text-[13px] sm:hidden">
+                        {tab.code}
+                      </span>
+                      <span className="truncate font-bold uppercase tracking-wide text-xs sm:text-[13px] hidden sm:inline">
+                        {tab.team.name}
+                      </span>
+                    </div>
+                    {typeof tab.score === 'number' && (
+                      <span
+                        className={cn(
+                          'font-mono text-base sm:text-xl font-bold tabular-nums leading-none shrink-0',
+                          active ? 'text-white' : 'text-slate-300'
+                        )}
+                      >
+                        {tab.score}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Category Groups: Passing, Rushing, Receiving, Defense, Kicking */}
+            <div className="divide-y divide-white/[0.08]">
+              {(() => {
+                const groups = activeBox?.groups || [];
+                const maxCols = Math.max(8, ...groups.map(g => g.labels.length));
+                const padIndices = (len: number) => Array.from({ length: Math.max(0, maxCols - len) });
+
+                return groups.map(group => {
+                  const topLeaderId = group.players[0]?.sortValue > 0 ? group.players[0]?.id : null;
+                  return (
+                    <div key={group.key}>
+                      <div className="bg-white/[0.04] px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-300 border-b border-white/[0.05]">
+                        {group.label} ({group.players.length})
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full min-w-[760px] table-fixed border-collapse text-left">
+                          <colgroup>
+                            <col className="w-[176px] sm:w-[220px]" />
+                            {Array.from({ length: maxCols }).map((_, i) => (
+                              <col key={`${group.key}-col-${i}`} />
+                            ))}
+                          </colgroup>
+                          <thead>
+                            <tr className="border-b border-white/[0.06] bg-[#101624] text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                              <th className="sticky left-0 z-10 bg-[#101624] pl-3 pr-2.5 py-2 border-r border-white/[0.05] whitespace-nowrap">
+                                Player
+                              </th>
+                              {group.labels.map((lbl, i) => (
+                                <th
+                                  key={`${group.key}-${lbl}`}
+                                  className={cn(
+                                    'px-2 py-2 text-center whitespace-nowrap',
+                                    i === group.highlightIdx ? 'bg-slate-800/60 text-white' : 'text-slate-400'
+                                  )}
+                                >
+                                  {lbl}
+                                </th>
+                              ))}
+                              {padIndices(group.labels.length).map((_, i) => (
+                                <th key={`${group.key}-pad-h-${i}`} className="px-2 py-2" aria-hidden="true" />
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {group.players.map(p => {
+                              const isTop = p.id === topLeaderId;
+                              const subParts = [p.position, p.jersey ? `#${p.jersey}` : ''].filter(Boolean).join(' · ');
+                              return (
+                                <tr
+                                  key={p.id}
+                                  className="border-t border-white/[0.05] text-xs hover:bg-white/[0.025] transition-colors"
+                                >
+                                  <td className="sticky left-0 z-10 bg-[#0c111b] pl-3 pr-2.5 py-1.5 whitespace-nowrap border-r border-white/[0.05]">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <div className="shrink-0 scale-[0.78] -mx-1 -my-1 origin-center">
+                                        <JerseyBadge
+                                          meta={{
+                                            athleteId: p.id,
+                                            jersey: p.jersey || '',
+                                            position: p.position || '',
+                                            teamAbbr: activeBox?.teamAbbr || '',
+                                            teamName: activeTeam.name,
+                                            teamColor: activeColor,
+                                            teamAltColor: activeAltColor,
+                                            teamLogo: activeTeam.logo || null,
+                                          }}
+                                          fallbackLogo={activeTeam.logo || null}
+                                        />
+                                      </div>
+                                      <div className="min-w-0 flex-1 leading-tight">
+                                        <div className="font-semibold text-slate-100 truncate text-[12px] sm:text-[13px]">
+                                          <span className="sm:hidden">{p.shortName}</span>
+                                          <span className="hidden sm:inline">{p.name}</span>
+                                        </div>
+                                        {subParts && (
+                                          <div className="text-[10px] text-slate-400 font-medium tabular-nums mt-0.5 truncate">
+                                            {subParts}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </td>
+                                  {p.stats.map((val, i) => (
+                                    <td
+                                      key={`${p.id}-${i}`}
+                                      className={cn(
+                                        'px-2 py-2.5 text-center font-mono tabular-nums whitespace-nowrap',
+                                        i === group.highlightIdx
+                                          ? isTop
+                                            ? 'bg-slate-800/45 font-bold text-amber-300'
+                                            : 'bg-slate-800/45 font-bold text-white'
+                                          : 'text-slate-300'
+                                      )}
+                                    >
+                                      {val}
+                                    </td>
+                                  ))}
+                                  {padIndices(p.stats.length).map((_, i) => (
+                                    <td key={`${p.id}-pad-d-${i}`} className="px-2 py-2.5" aria-hidden="true" />
+                                  ))}
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          </div>
+        )
+      )}
     </div>
   );
 }
@@ -856,6 +1689,9 @@ function LiveBoxScoreSection({
   const isLive = game.statusState === 'in';
   const onLiveUpdateRef = useRef(onLiveUpdate);
   onLiveUpdateRef.current = onLiveUpdate;
+  const gameRef = useRef(game);
+  gameRef.current = game;
+  const loadedKeyRef = useRef<string>('');
 
   useEffect(() => {
     setIsOpen(!defaultCollapsed);
@@ -863,19 +1699,24 @@ function LiveBoxScoreSection({
 
   useEffect(() => {
     let active = true;
+    const key = `${game.sport}:${game.id}`;
+    const isInitialLoad = loadedKeyRef.current !== key;
 
-    const load = () => {
+    const load = (showSpinner: boolean) => {
       if (!/^\d+$/.test(String(game.id))) {
         setLoading(false);
         return;
       }
+      if (showSpinner) setLoading(true);
       fetch(`/api/game-boxscore?sport=${encodeURIComponent(game.sport)}&eventId=${encodeURIComponent(game.id)}`)
         .then(r => r.json())
         .then(j => {
           if (!active) return;
           if (j?.success) {
+            const curGame = gameRef.current;
             setData({
-              statusDetail: j.statusDetail || game.statusDetail,
+              statusState: j.statusState || curGame.statusState,
+              statusDetail: j.statusDetail || curGame.statusDetail,
               awayScore: j.awayScore ?? '',
               homeScore: j.homeScore ?? '',
               awayColor: j.awayColor,
@@ -887,24 +1728,29 @@ function LiveBoxScoreSection({
               homeLeaders: Array.isArray(j.homeLeaders) ? j.homeLeaders : [],
               awayGoals: Array.isArray(j.awayGoals) ? j.awayGoals : [],
               homeGoals: Array.isArray(j.homeGoals) ? j.homeGoals : [],
+              awayBoxScore: j.awayBoxScore,
+              homeBoxScore: j.homeBoxScore,
+              awayNflBoxScore: j.awayNflBoxScore,
+              homeNflBoxScore: j.homeNflBoxScore,
             });
             setError(null);
+            loadedKeyRef.current = key;
             // Propagate fresher live score/status directly to the dashboard card behind the modal
             const awayNum = parseInt(String(j.awayScore ?? ''), 10);
             const homeNum = parseInt(String(j.homeScore ?? ''), 10);
-            const nextState = (j.statusState || game.statusState) as Game['statusState'];
-            const nextDetail = j.statusDetail || game.statusDetail;
+            const nextState = (j.statusState || curGame.statusState) as Game['statusState'];
+            const nextDetail = j.statusDetail || curGame.statusDetail;
             if (
               onLiveUpdateRef.current &&
               Number.isFinite(awayNum) &&
               Number.isFinite(homeNum) &&
-              (nextState !== game.statusState ||
-                nextDetail !== game.statusDetail ||
-                awayNum !== game.liveScore?.away ||
-                homeNum !== game.liveScore?.home)
+              (nextState !== curGame.statusState ||
+                nextDetail !== curGame.statusDetail ||
+                awayNum !== curGame.liveScore?.away ||
+                homeNum !== curGame.liveScore?.home)
             ) {
               onLiveUpdateRef.current({
-                id: game.id,
+                id: curGame.id,
                 statusState: nextState,
                 statusDetail: nextDetail,
                 completed: nextState === 'post',
@@ -919,20 +1765,19 @@ function LiveBoxScoreSection({
           if (active) setError('Could not load live game stats.');
         })
         .finally(() => {
-          if (active) setLoading(false);
+          if (active && showSpinner) setLoading(false);
         });
     };
 
-    setLoading(true);
-    load();
+    load(isInitialLoad);
 
-    // Auto-refresh every 30s while game is in progress
-    const timer = isLive ? setInterval(load, 30_000) : null;
+    // Silent background refresh every 30s while live (no spinner flash)
+    const timer = isLive ? setInterval(() => load(false), 30_000) : null;
     return () => {
       active = false;
       if (timer) clearInterval(timer);
     };
-  }, [game.id, game.sport, game.statusDetail, isLive]);
+  }, [game.id, game.sport, isLive]);
 
   const awayCode = getShortTeamCode(game.awayTeam.name);
   const homeCode = getShortTeamCode(game.homeTeam.name);
@@ -957,6 +1802,35 @@ function LiveBoxScoreSection({
           data={data}
           loading={loading}
           onTeamClick={onTeamClick}
+        />
+      )}
+
+      {game.sport.toUpperCase() === 'NBA' && (
+        <NbaBoxScoreSection
+          game={game}
+          awayBoxScore={data?.awayBoxScore}
+          homeBoxScore={data?.homeBoxScore}
+          awayColor={data?.awayColor}
+          awayAltColor={data?.awayAltColor}
+          homeColor={data?.homeColor}
+          homeAltColor={data?.homeAltColor}
+          statusDetail={data?.statusDetail || game.statusDetail}
+          loading={loading}
+          isLive={(data?.statusState || game.statusState) === 'in'}
+        />
+      )}
+
+      {game.sport.toUpperCase() === 'NFL' && (
+        <NflBoxScoreSection
+          game={game}
+          awayNflBoxScore={data?.awayNflBoxScore}
+          homeNflBoxScore={data?.homeNflBoxScore}
+          awayColor={data?.awayColor}
+          awayAltColor={data?.awayAltColor}
+          homeColor={data?.homeColor}
+          homeAltColor={data?.homeAltColor}
+          loading={loading}
+          isLive={(data?.statusState || game.statusState) === 'in'}
         />
       )}
 
