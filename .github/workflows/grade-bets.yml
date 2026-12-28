@@ -2,9 +2,10 @@ name: Grade Pending Bets
 
 on:
   schedule:
-    # Every 30 min during active sports hours (11:00 AM - 2:00 AM ET / 16:00-06:59 UTC)
+    # Off-:00/:30 minutes (17, 47) to avoid peak GitHub Actions cron queue drops.
+    # Runs during active sports hours (11:00 AM - 2:00 AM ET / 16:00-06:59 UTC)
     # Stays safely under GitHub Actions' 2,000 free min/month on private repos (~900 min/mo)
-    - cron: '*/30 0-6,16-23 * * *'
+    - cron: '17,47 0-6,16-23 * * *'
   workflow_dispatch:
 
 jobs:

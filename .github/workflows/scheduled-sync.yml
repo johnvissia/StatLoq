@@ -2,8 +2,10 @@ name: Master Daily Sync & Grading
 
 on:
   schedule:
-    # 14:00 UTC (9:00 AM EST) morning lines + 21:00 UTC (4:00 PM EST) pre-evening tip-off refresh & snapshot publish
-    - cron: '0 14,21 * * *'
+    # Off-:00 minute (:23) + 4x/day to absorb GitHub Actions' chronic 3–5h queue delays
+    # while staying well under PropLine (1,000 req/day) and Actions free-tier limits.
+    # 11:23, 15:23, 19:23, 23:23 UTC = 6:23 AM, 10:23 AM, 2:23 PM, 6:23 PM EST
+    - cron: '23 11,15,19,23 * * *'
   # Allows triggering manually anytime from the GitHub Actions tab
   workflow_dispatch:
 

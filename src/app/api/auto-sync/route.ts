@@ -50,6 +50,7 @@ export async function GET(request: NextRequest) {
                 headers,
                 body: body ? JSON.stringify(body) : undefined,
                 cache: 'no-store',
+                signal: AbortSignal.timeout(45_000),
             });
             const data = await res.json().catch(() => ({ status: res.status }));
             report.steps[stepName] = { ok: res.ok, status: res.status, data };
@@ -65,8 +66,10 @@ export async function GET(request: NextRequest) {
 
     console.log('[auto-sync] === STARTING MASTER DAILY AUTOMATED PIPELINE ===');
 
-    // 1. Sync Game Odds Lines
+    // 1. Sync Game Odds Lines & immediately publish dashboard snapshot so lines are live
+    //    even if a slower downstream step times out on serverless hosts.
     await runStep('syncOddsLines', `${baseUrl}/api/force-sync`);
+    await runStep('publishDashboardEarly', `${baseUrl}/api/publish-snapshots?target=dashboard`, 'POST');
 
     // 2. Sync Player Props (NBA, NFL, EPL)
     await runStep('syncNbaProps', `${baseUrl}/api/sync-player-props?sport=nba`, 'POST');
@@ -99,9 +102,16 @@ export async function GET(request: NextRequest) {
     console.log('[auto-sync] === MASTER DAILY AUTOMATED PIPELINE COMPLETE ===');
 
     const success = report.errors.length === 0;
-    return NextResponse.json({
-        success,
-        summary: `Pipeline finished with ${report.errors.length} error(s)`,
-        report,
-    });
+    return NextResponse.json(
+        {
+            success,
+            summary: `Pipeline finished with ${report.errors.length} error(s)`,
+            report,
+        },
+        { status: success ? 200 : 207 }
+    );
+}
+
+export async function POST(request: NextRequest) {
+    return GET(request);
 }
