@@ -385,12 +385,12 @@ function RadialUnitRing({
 
   return (
     <div
-      className="relative mx-auto flex h-[152px] w-[152px] items-center justify-center rounded-full"
+      className="relative mx-auto flex h-[108px] w-[108px] sm:h-[152px] sm:w-[152px] items-center justify-center rounded-full"
       style={{
         background: `radial-gradient(circle, rgba(${haloRgb}, 0.18) 0%, rgba(${haloRgb}, 0.04) 55%, transparent 72%)`,
       }}
     >
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
+      <svg viewBox={`0 0 ${size} ${size}`} className="w-full h-full -rotate-90">
         <circle
           cx={size / 2}
           cy={size / 2}
@@ -411,22 +411,22 @@ function RadialUnitRing({
           strokeDashoffset={dashOffset}
         />
       </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-3">
-        <span className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-300/80">
+      <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-2 sm:px-3">
+        <span className="text-[7.5px] sm:text-[9px] font-semibold uppercase tracking-[0.1em] sm:tracking-[0.14em] text-slate-300/80 leading-tight">
           {label}
         </span>
-        <div className="mt-0.5 flex items-baseline justify-center gap-1 tabular-nums leading-none">
-          <span className="text-[28px] font-bold tracking-tight text-white">
+        <div className="mt-0.5 flex items-baseline justify-center gap-0.5 sm:gap-1 tabular-nums leading-none">
+          <span className="text-[20px] sm:text-[28px] font-bold tracking-tight text-white">
             {value}
           </span>
           {unit && (
-            <span className="text-[11px] font-medium text-slate-300/85">
+            <span className="text-[9px] sm:text-[11px] font-medium text-slate-300/85">
               {unit}
             </span>
           )}
         </div>
         {subText && (
-          <span className="mt-1 text-[11px] font-medium text-slate-200/85">
+          <span className="mt-0.5 sm:mt-1 text-[9.5px] sm:text-[11px] font-medium text-slate-200/85">
             {subText}
           </span>
         )}
@@ -478,14 +478,14 @@ function MetricBarRow({
   }
 
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2 text-[12px]">
-        <span className="text-slate-200/85 font-medium truncate">{item.label}</span>
-        <div className="flex items-center gap-2 shrink-0 tabular-nums">
+    <div className="space-y-1 sm:space-y-1.5">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2 text-[11px] sm:text-[12px]">
+        <span className="text-slate-200/85 font-medium truncate leading-tight">{item.label}</span>
+        <div className="flex items-center justify-between sm:justify-end gap-1.5 sm:gap-2 shrink-0 tabular-nums">
           <span className="font-semibold text-white">
             {item.value}
             {item.unit && (
-              <span className="ml-0.5 text-[11px] font-normal text-slate-300/75">
+              <span className="ml-0.5 text-[10px] sm:text-[11px] font-normal text-slate-300/75">
                 {item.unit}
               </span>
             )}
@@ -1003,16 +1003,16 @@ export function TeamDetailModal({
 
             {/* ── 3. Main Content Body ── */}
             {activeTab === 'overview' && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              <div className="grid grid-cols-2 gap-2 sm:gap-3.5">
                 {/* LEFT CARD: OFFENSE */}
-                <section className="rounded-2xl border p-4 sm:p-5" style={cardSurface('offense')}>
-                  <div className="flex flex-col gap-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-xs font-bold uppercase tracking-[0.12em] text-slate-100">
+                <section className="rounded-2xl border p-2.5 sm:p-5 min-w-0" style={cardSurface('offense')}>
+                  <div className="flex flex-col gap-2.5 sm:gap-4">
+                    <div className="flex flex-wrap items-center justify-between gap-1 sm:gap-2">
+                      <h3 className="text-[10px] sm:text-xs font-bold uppercase tracking-[0.08em] sm:tracking-[0.12em] text-slate-100">
                         Offense
                       </h3>
                       <span
-                        className="rounded-full border px-2.5 py-0.5 text-[10px] font-semibold"
+                        className="rounded-full border px-1.5 sm:px-2.5 py-0.5 text-[9px] sm:text-[10px] font-semibold truncate max-w-full"
                         style={{
                           backgroundColor: `rgba(${theme.rgb}, 0.24)`,
                           borderColor: `rgba(${theme.softRgb}, 0.45)`,
@@ -1034,7 +1034,7 @@ export function TeamDetailModal({
                       trackColor={`rgba(${theme.rgb}, 0.22)`}
                     />
 
-                    <div className="space-y-3.5 pt-1">
+                    <div className="space-y-2.5 sm:space-y-3.5 pt-0.5 sm:pt-1">
                       {offMetrics.map(m => (
                         <MetricBarRow
                           key={m.label}
@@ -1049,13 +1049,13 @@ export function TeamDetailModal({
                 </section>
 
                 {/* RIGHT CARD: DEFENSE */}
-                <section className="rounded-2xl border p-4 sm:p-5" style={cardSurface('defense')}>
-                  <div className="flex flex-col gap-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-xs font-bold uppercase tracking-[0.12em] text-slate-100">
+                <section className="rounded-2xl border p-2.5 sm:p-5 min-w-0" style={cardSurface('defense')}>
+                  <div className="flex flex-col gap-2.5 sm:gap-4">
+                    <div className="flex flex-wrap items-center justify-between gap-1 sm:gap-2">
+                      <h3 className="text-[10px] sm:text-xs font-bold uppercase tracking-[0.08em] sm:tracking-[0.12em] text-slate-100">
                         Defense
                       </h3>
-                      <span className="rounded-full border border-white/25 bg-white/[0.1] px-2.5 py-0.5 text-[10px] font-semibold text-slate-100">
+                      <span className="rounded-full border border-white/25 bg-white/[0.1] px-1.5 sm:px-2.5 py-0.5 text-[9px] sm:text-[10px] font-semibold text-slate-100 truncate max-w-full">
                         {defBadge}
                       </span>
                     </div>
@@ -1071,7 +1071,7 @@ export function TeamDetailModal({
                       trackColor="rgba(255, 255, 255, 0.14)"
                     />
 
-                    <div className="space-y-3 pt-1">
+                    <div className="space-y-2.5 sm:space-y-3 pt-0.5 sm:pt-1">
                       {defMetrics.map(m => (
                         <MetricBarRow
                           key={m.label}

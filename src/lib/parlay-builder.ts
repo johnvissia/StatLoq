@@ -256,31 +256,48 @@ export function buildCandidatePool({
     if (!game) continue;
     const matchup = `${game.awayTeam} @ ${game.homeTeam}`;
 
-    // Group by player + normalized base market so we can run selectCleanAltMilestones cleanly
-    const byMarketPlayer = new Map<string, { marketKey: string; playerId: string; playerName: string; lines: LoadedProp[] }>();
+    // Group by canonical player (prefer ESPN athleteId to merge aliases like "Cam" / "Cameron Skattebo") + base market
+    const byMarketPlayer = new Map<
+      string,
+      { marketKey: string; playerId: string; playerName: string; canonicalKey: string; rawNameKey: string; lines: LoadedProp[] }
+    >();
     for (const p of props) {
       const marketKey = normalizeBaseMarketKey(p.market || p.marketKey || '');
-      const pKey = normalizePlayerName(p.playerName);
-      const groupKey = `${marketKey}::${pKey}`;
+      const rawNameKey = normalizePlayerName(p.playerName);
+      const pMeta = rosterMap[`${game.sport}:${rawNameKey}`] || rosterMap[rawNameKey];
+      const canonicalKey = pMeta?.athleteId ? `id:${pMeta.athleteId}` : rawNameKey;
+      const groupKey = `${marketKey}::${canonicalKey}`;
       if (!byMarketPlayer.has(groupKey)) {
         byMarketPlayer.set(groupKey, {
           marketKey,
-          playerId: p.playerId || p.playerName.replace(/\s+/g, '_'),
+          playerId: pMeta?.athleteId || p.playerId || p.playerName.replace(/\s+/g, '_'),
           playerName: p.playerName,
+          canonicalKey,
+          rawNameKey,
           lines: [],
         });
       }
       const rawKey = (p.marketKey || '').toLowerCase();
       const isAlt = Boolean(p.isAlt) || rawKey.endsWith('_alternate') || rawKey === 'player_tds_over';
-      byMarketPlayer.get(groupKey)!.lines.push({ ...p, market: marketKey, isAlt });
+      const entry = byMarketPlayer.get(groupKey)!;
+      // Deduplicate identical (line, isAlt) entries across player-name aliases, keeping the best overOdds
+      const existingIdx = entry.lines.findIndex(l => l.line === p.line && Boolean(l.isAlt) === isAlt);
+      if (existingIdx !== -1) {
+        const existing = entry.lines[existingIdx];
+        if ((p.overOdds ?? -Infinity) > (existing.overOdds ?? -Infinity)) {
+          entry.lines[existingIdx] = { ...p, market: marketKey, isAlt };
+        }
+      } else {
+        entry.lines.push({ ...p, market: marketKey, isAlt });
+      }
     }
 
     for (const group of byMarketPlayer.values()) {
-      const { marketKey, playerId, playerName, lines } = group;
-      const playerKey = normalizePlayerName(playerName);
-      const meta = rosterMap[`${game.sport}:${playerKey}`] || rosterMap[playerKey];
-      const logKey = `${game.sport}:${meta?.athleteId || playerKey}`;
-      const games = gamelogMap.get(logKey) || gamelogMap.get(`${game.sport}:${playerKey}`) || [];
+      const { marketKey, playerId, playerName, canonicalKey, rawNameKey, lines } = group;
+      const playerKey = canonicalKey;
+      const meta = rosterMap[`${game.sport}:${rawNameKey}`] || rosterMap[rawNameKey];
+      const logKey = `${game.sport}:${meta?.athleteId || rawNameKey}`;
+      const games = gamelogMap.get(logKey) || gamelogMap.get(`${game.sport}:${rawNameKey}`) || [];
       if (games.length === 0) continue;
 
       const l5Games = games.slice(-5);
@@ -311,7 +328,7 @@ export function buildCandidatePool({
         const decimalOdds = americanToDecimal(odds);
         if (!Number.isFinite(decimalOdds) || decimalOdds <= 1.02) return;
 
-        const id = `${gameId}_${playerId}_${marketKey}_${line}_${side}_${isAlt ? 'alt' : 'main'}`;
+        const id = `${gameId}_${playerKey}_${marketKey}_${line}_${side}_${isAlt ? 'alt' : 'main'}`;
         if (seenIds.has(id)) return;
         seenIds.add(id);
 

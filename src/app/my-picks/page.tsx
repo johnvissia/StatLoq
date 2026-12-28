@@ -12,12 +12,34 @@ import { Ticket, ChevronLeft, ChevronRight, Loader, RefreshCw } from 'lucide-rea
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { format, isSameDay, addDays, subDays, startOfDay, endOfDay, isBefore } from 'date-fns';
-import { BetTicket, type TicketLiveProgress } from '@/components/bets/bet-ticket';
+import { BetTicket, type TicketLiveProgress, type TicketLiveGameScore } from '@/components/bets/bet-ticket';
+import type { Game } from '@/lib/types';
+import { normalizeTeamName } from '@/lib/team-names';
 import { useToast } from '@/hooks/use-toast';
 
 import { cn } from '@/lib/utils';
 import { useRouter } from 'next/navigation';
 
+
+function normMatchKey(name?: string): string {
+  return normalizeTeamName(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function getShortScoreTeamLabel(fullName: string): string {
+  const cleaned = (fullName || '').trim();
+  if (!cleaned) return '';
+  if (/trail blazers/i.test(cleaned)) return 'Blazers';
+  if (/white sox/i.test(cleaned)) return 'White Sox';
+  if (/red sox/i.test(cleaned)) return 'Red Sox';
+  if (/blue jays/i.test(cleaned)) return 'Blue Jays';
+  if (/golden knights/i.test(cleaned)) return 'Knights';
+  if (/timberwolves/i.test(cleaned)) return 'Wolves';
+  if (/76ers/i.test(cleaned)) return '76ers';
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  return parts[parts.length - 1] || cleaned;
+}
 
 export default function MyPicksPage() {
   const { user, isUserLoading } = useUser();
@@ -29,6 +51,7 @@ export default function MyPicksPage() {
   const [deletingBetId, setDeletingBetId] = useState<string | null>(null);
   const [isCheckingResults, setIsCheckingResults] = useState(false);
   const [liveProgress, setLiveProgress] = useState<Record<string, TicketLiveProgress>>({});
+  const [liveScores, setLiveScores] = useState<Record<string, TicketLiveGameScore>>({});
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // Periodically refresh current time so the delete button disappears automatically at kickoff/tipoff
@@ -256,6 +279,126 @@ export default function MyPicksPage() {
     [livePropItems]
   );
 
+  // Pending non-prop legs (moneyline / spread / total) whose games have started
+  const liveGameItems = useMemo(() => {
+    if (!bets || bets.length === 0) return [];
+    const items: Array<{
+      key: string;
+      gameId?: string;
+      espnEventId?: string;
+      sport?: string;
+      matchup?: string;
+    }> = [];
+
+    for (const bet of bets) {
+      if (bet.status !== 'pending') continue;
+      if (bet.betType === 'parlay' && Array.isArray(bet.legs)) {
+        bet.legs.forEach((leg, idx) => {
+          const st = leg.legStatus || leg.status || 'pending';
+          if (st !== 'pending' || leg.betType === 'player_prop' || !leg.commenceTime) return;
+          const ms = new Date(leg.commenceTime).getTime();
+          if (!Number.isFinite(ms) || nowMs < ms) return;
+          items.push({
+            key: `${bet.id}:${idx}`,
+            gameId: leg.gameId,
+            espnEventId: leg.espnEventId,
+            sport: leg.sport || bet.sport,
+            matchup: leg.matchup,
+          });
+        });
+      } else if (bet.betType !== 'player_prop' && bet.commenceTime) {
+        const ms = new Date(bet.commenceTime).getTime();
+        if (!Number.isFinite(ms) || nowMs < ms) continue;
+        items.push({
+          key: `${bet.id}:0`,
+          gameId: bet.gameId,
+          espnEventId: bet.espnEventId,
+          sport: bet.sport,
+          matchup: bet.matchup,
+        });
+      }
+    }
+
+    return items;
+  }, [bets, nowMs]);
+
+  const liveGameKeysSig = useMemo(
+    () => liveGameItems.map(i => i.key).sort().join('|'),
+    [liveGameItems]
+  );
+
+  // Poll /api/dashboard every 30s for live scores on started pending game picks (0 Firestore reads)
+  useEffect(() => {
+    if (!liveGameKeysSig || liveGameItems.length === 0) {
+      setLiveScores({});
+      return;
+    }
+
+    let active = true;
+    const loadScores = () => {
+      if (!active || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) return;
+      fetch('/api/dashboard', { cache: 'no-store' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(d => {
+          if (!active || !Array.isArray(d?.games)) return;
+          const games: Game[] = d.games;
+          const next: Record<string, TicketLiveGameScore> = {};
+
+          for (const item of liveGameItems) {
+            let match = games.find(
+              g =>
+                (item.espnEventId && g.id === item.espnEventId) ||
+                (item.gameId && (g.id === item.gameId || g.oddsApiId === item.gameId))
+            );
+            if (!match && item.matchup) {
+              const parts = item.matchup.split(/\s+@\s+|\s+vs\.?\s+/i);
+              if (parts.length === 2) {
+                const aKey = normMatchKey(parts[0]);
+                const hKey = normMatchKey(parts[1]);
+                match = games.find(g => {
+                  if (item.sport && g.sport.toUpperCase() !== item.sport.toUpperCase()) return false;
+                  const ga = normMatchKey(g.awayTeam?.name);
+                  const gh = normMatchKey(g.homeTeam?.name);
+                  return (
+                    (ga === aKey && gh === hKey) ||
+                    ((ga.includes(aKey) || aKey.includes(ga)) && (gh.includes(hKey) || hKey.includes(gh)))
+                  );
+                });
+              }
+            }
+
+            if (!match || !match.liveScore) continue;
+            const isLive = match.statusState === 'in';
+            const isFinal = match.statusState === 'post' || Boolean(match.completed);
+            if (!isLive && !isFinal) continue;
+
+            next[item.key] = {
+              awayName: match.awayTeam.name,
+              homeName: match.homeTeam.name,
+              awayLabel: getShortScoreTeamLabel(match.awayTeam.name),
+              homeLabel: getShortScoreTeamLabel(match.homeTeam.name),
+              awayScore: match.liveScore.away,
+              homeScore: match.liveScore.home,
+              statusDetail: match.statusDetail || (isLive ? 'Live' : 'Final'),
+              isLive,
+              isFinal,
+            };
+          }
+
+          setLiveScores(next);
+        })
+        .catch(() => {});
+    };
+
+    loadScores();
+    const timer = setInterval(loadScores, 30_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveGameKeysSig]);
+
   // Poll live ESPN stat progress every 30s for started pending player props (0 Firestore reads)
   useEffect(() => {
     if (!livePropKeysSig || livePropItems.length === 0) {
@@ -343,7 +486,7 @@ export default function MyPicksPage() {
   
   if (loading || !selectedDate) {
     return (
-      <div className="p-4 md:p-8">
+      <div className="px-0 py-1 sm:p-4 md:p-8">
         <header className="mb-8">
           <h1 className="text-3xl font-bold tracking-tight text-foreground flex items-center gap-2">
             <Ticket className="h-8 w-8 text-primary"/> My Picks
@@ -369,7 +512,7 @@ export default function MyPicksPage() {
   }
 
   return (
-    <div className="p-4 md:p-8">
+    <div className="px-0 py-1 sm:p-4 md:p-8">
       <header className="mb-8 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight text-foreground flex items-center gap-2">
@@ -444,7 +587,7 @@ export default function MyPicksPage() {
         </Button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4 md:gap-6">
         {filteredBets.length === 0 ? (
             <Card className="col-span-full">
                 <CardContent className="p-6 text-center text-muted-foreground">
@@ -462,6 +605,7 @@ export default function MyPicksPage() {
                   canDelete={!isRealMoneyMode && canDeleteSimBet(bet, nowMs)}
                   isDeleting={deletingBetId === bet.id}
                   liveProgress={liveProgress}
+                  liveScores={liveScores}
                   onDelete={handleDeleteBet}
                 />
             ))

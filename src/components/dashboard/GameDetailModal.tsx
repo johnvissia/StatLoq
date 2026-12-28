@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import type { Game, UserProfile, Team } from '@/lib/types';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Heart, Loader2, ChevronDown, BarChart3, Lock, Crown, Trophy } from 'lucide-react';
@@ -21,10 +21,19 @@ import { useOddsFormat } from '@/context/OddsFormatContext';
 import { doc, updateDoc, arrayUnion, arrayRemove } from 'firebase/firestore';
 import { cn } from '@/lib/utils';
 
+export interface GameLiveUpdate {
+  id: string;
+  statusState?: Game['statusState'];
+  statusDetail?: string;
+  completed?: boolean;
+  liveScore: { home: number; away: number };
+}
+
 interface GameDetailModalProps {
   game: Game | null;
   isOpen: boolean;
   onClose: () => void;
+  onLiveUpdate?: (patch: GameLiveUpdate) => void;
 }
 
 interface TrendGame {
@@ -380,6 +389,7 @@ function SoccerGoalSummary({
   loading,
   statusLabel,
   isLive,
+  onTeamClick,
 }: {
   game: Game;
   awayGoals: SoccerGoalItem[];
@@ -387,6 +397,7 @@ function SoccerGoalSummary({
   loading: boolean;
   statusLabel?: string;
   isLive?: boolean;
+  onTeamClick?: (teamName: string) => void;
 }) {
   const awayScore = game.liveScore?.away ?? 0;
   const homeScore = game.liveScore?.home ?? 0;
@@ -399,9 +410,20 @@ function SoccerGoalSummary({
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 sm:gap-6">
         {/* Away Team (Right-aligned toward score) */}
         <div className="flex items-center justify-end gap-2.5 sm:gap-3 min-w-0">
-          <span className="text-sm sm:text-lg font-medium text-white text-right leading-tight truncate">
-            {game.awayTeam.name}
-          </span>
+          {onTeamClick ? (
+            <button
+              type="button"
+              onClick={() => onTeamClick(game.awayTeam.name)}
+              title={`View ${game.awayTeam.name} roster`}
+              className="text-sm sm:text-lg font-medium text-white hover:underline decoration-white/40 underline-offset-4 text-right leading-tight truncate cursor-pointer"
+            >
+              {game.awayTeam.name}
+            </button>
+          ) : (
+            <span className="text-sm sm:text-lg font-medium text-white text-right leading-tight truncate">
+              {game.awayTeam.name}
+            </span>
+          )}
           {game.awayTeam.logo ? (
             <Image
               src={game.awayTeam.logo}
@@ -447,9 +469,20 @@ function SoccerGoalSummary({
           ) : (
             <FallbackIcon className="h-7 w-7 text-slate-400 shrink-0" />
           )}
-          <span className="text-sm sm:text-lg font-medium text-white text-left leading-tight truncate">
-            {game.homeTeam.name}
-          </span>
+          {onTeamClick ? (
+            <button
+              type="button"
+              onClick={() => onTeamClick(game.homeTeam.name)}
+              title={`View ${game.homeTeam.name} roster`}
+              className="text-sm sm:text-lg font-medium text-white hover:underline decoration-white/40 underline-offset-4 text-left leading-tight truncate cursor-pointer"
+            >
+              {game.homeTeam.name}
+            </button>
+          ) : (
+            <span className="text-sm sm:text-lg font-medium text-white text-left leading-tight truncate">
+              {game.homeTeam.name}
+            </span>
+          )}
         </div>
       </div>
 
@@ -555,10 +588,12 @@ function BasketballFinalSummary({
   game,
   data,
   loading,
+  onTeamClick,
 }: {
   game: Game;
   data: BoxScoreData | null;
   loading: boolean;
+  onTeamClick?: (teamName: string) => void;
 }) {
   const awayScore = game.liveScore?.away ?? 0;
   const homeScore = game.liveScore?.home ?? 0;
@@ -592,9 +627,20 @@ function BasketballFinalSummary({
         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 sm:gap-6">
           {/* Away Team */}
           <div className="flex items-center justify-end gap-2.5 sm:gap-3 min-w-0">
-            <span className="text-sm sm:text-lg font-medium text-white text-right leading-tight truncate">
-              {game.awayTeam.name}
-            </span>
+            {onTeamClick ? (
+              <button
+                type="button"
+                onClick={() => onTeamClick(game.awayTeam.name)}
+                title={`View ${game.awayTeam.name} roster`}
+                className="text-sm sm:text-lg font-medium text-white hover:underline decoration-white/40 underline-offset-4 text-right leading-tight truncate cursor-pointer"
+              >
+                {game.awayTeam.name}
+              </button>
+            ) : (
+              <span className="text-sm sm:text-lg font-medium text-white text-right leading-tight truncate">
+                {game.awayTeam.name}
+              </span>
+            )}
             {game.awayTeam.logo ? (
               <Image
                 src={game.awayTeam.logo}
@@ -638,9 +684,20 @@ function BasketballFinalSummary({
             ) : (
               <FallbackIcon className="h-7 w-7 text-slate-400 shrink-0" />
             )}
-            <span className="text-sm sm:text-lg font-medium text-white text-left leading-tight truncate">
-              {game.homeTeam.name}
-            </span>
+            {onTeamClick ? (
+              <button
+                type="button"
+                onClick={() => onTeamClick(game.homeTeam.name)}
+                title={`View ${game.homeTeam.name} roster`}
+                className="text-sm sm:text-lg font-medium text-white hover:underline decoration-white/40 underline-offset-4 text-left leading-tight truncate cursor-pointer"
+              >
+                {game.homeTeam.name}
+              </button>
+            ) : (
+              <span className="text-sm sm:text-lg font-medium text-white text-left leading-tight truncate">
+                {game.homeTeam.name}
+              </span>
+            )}
           </div>
         </div>
 
@@ -684,7 +741,7 @@ function BasketballFinalSummary({
       </div>
 
       {/* Side-by-Side Team Leaders with Jersey Badges */}
-      <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4 sm:p-5">
+      <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3 sm:p-5">
         <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 pb-3 border-b border-white/[0.06]">
           Team Leaders
         </div>
@@ -698,10 +755,10 @@ function BasketballFinalSummary({
             Player leaders are not posted yet.
           </p>
         ) : (
-          <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
+          <div className="mt-3.5 grid grid-cols-2 gap-2.5 sm:gap-6">
             {leaderTeams.map(({ team, code, color, altColor, leaders }) => (
-              <div key={code} className="space-y-2.5 min-w-0">
-                <div className="flex items-center gap-2 text-xs font-semibold text-white">
+              <div key={code} className="space-y-2 sm:space-y-2.5 min-w-0">
+                <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-semibold text-white">
                   {team.logo && (
                     <Image
                       src={team.logo}
@@ -709,49 +766,58 @@ function BasketballFinalSummary({
                       width={18}
                       height={18}
                       unoptimized
-                      className="h-4 w-4 object-contain shrink-0"
+                      className="h-3.5 w-3.5 sm:h-4 sm:w-4 object-contain shrink-0"
                     />
                   )}
                   <span className="truncate">{team.name}</span>
                 </div>
-                <div className="space-y-2">
+                <div className="space-y-1.5 sm:space-y-2">
                   {leaders.map(item => {
                     const isLongStat = item.value.length > 6;
                     return (
                       <div
                         key={`${code}-${item.category}`}
-                        className="flex items-center justify-between gap-3 rounded-lg bg-white/[0.03] border border-white/[0.06] px-3 py-2"
+                        className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-3 rounded-lg bg-white/[0.03] border border-white/[0.06] px-2 py-2 sm:px-3 sm:py-2"
                       >
-                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          <JerseyBadge
-                            meta={{
-                              athleteId: '',
-                              jersey: item.jersey || '',
-                              position: '',
-                              teamAbbr: code,
-                              teamName: team.name,
-                              teamColor: color,
-                              teamAltColor: altColor,
-                              teamLogo: team.logo || null,
-                            }}
-                            fallbackLogo={team.logo || null}
-                          />
+                        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
+                          <div className="shrink-0 scale-[0.8] -m-1 sm:scale-100 sm:m-0 origin-center">
+                            <JerseyBadge
+                              meta={{
+                                athleteId: '',
+                                jersey: item.jersey || '',
+                                position: '',
+                                teamAbbr: code,
+                                teamName: team.name,
+                                teamColor: color,
+                                teamAltColor: altColor,
+                                teamLogo: team.logo || null,
+                              }}
+                              fallbackLogo={team.logo || null}
+                            />
+                          </div>
                           <div className="min-w-0 flex-1">
-                            <div className="text-xs font-semibold text-white truncate">
+                            <div className="text-[11px] sm:text-xs font-semibold text-white truncate">
                               {item.player}
                             </div>
-                            <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
-                              {item.category}
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-[9px] sm:text-[10px] font-medium uppercase tracking-wider text-slate-400 truncate">
+                                {item.category}
+                              </span>
+                              {!isLongStat && (
+                                <span className="sm:hidden font-mono text-xs font-bold text-white tabular-nums shrink-0">
+                                  {item.value}
+                                </span>
+                              )}
                             </div>
                             {isLongStat && (
-                              <div className="mt-0.5 font-mono text-[11px] font-semibold text-slate-200 tabular-nums leading-snug">
+                              <div className="mt-0.5 font-mono text-[10px] sm:text-[11px] font-semibold text-slate-200 tabular-nums leading-snug">
                                 {item.value}
                               </div>
                             )}
                           </div>
                         </div>
                         {!isLongStat && (
-                          <span className="font-mono text-base font-bold text-white tabular-nums shrink-0">
+                          <span className="hidden sm:inline font-mono text-base font-bold text-white tabular-nums shrink-0">
                             {item.value}
                           </span>
                         )}
@@ -773,17 +839,23 @@ function LiveBoxScoreSection({
   defaultCollapsed = false,
   showGoalSummary = false,
   showBasketballFinal = false,
+  onLiveUpdate,
+  onTeamClick,
 }: {
   game: Game;
   defaultCollapsed?: boolean;
   showGoalSummary?: boolean;
   showBasketballFinal?: boolean;
+  onLiveUpdate?: (patch: GameLiveUpdate) => void;
+  onTeamClick?: (teamName: string) => void;
 }) {
   const [data, setData] = useState<BoxScoreData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isOpen, setIsOpen] = useState(!defaultCollapsed);
   const isLive = game.statusState === 'in';
+  const onLiveUpdateRef = useRef(onLiveUpdate);
+  onLiveUpdateRef.current = onLiveUpdate;
 
   useEffect(() => {
     setIsOpen(!defaultCollapsed);
@@ -817,6 +889,28 @@ function LiveBoxScoreSection({
               homeGoals: Array.isArray(j.homeGoals) ? j.homeGoals : [],
             });
             setError(null);
+            // Propagate fresher live score/status directly to the dashboard card behind the modal
+            const awayNum = parseInt(String(j.awayScore ?? ''), 10);
+            const homeNum = parseInt(String(j.homeScore ?? ''), 10);
+            const nextState = (j.statusState || game.statusState) as Game['statusState'];
+            const nextDetail = j.statusDetail || game.statusDetail;
+            if (
+              onLiveUpdateRef.current &&
+              Number.isFinite(awayNum) &&
+              Number.isFinite(homeNum) &&
+              (nextState !== game.statusState ||
+                nextDetail !== game.statusDetail ||
+                awayNum !== game.liveScore?.away ||
+                homeNum !== game.liveScore?.home)
+            ) {
+              onLiveUpdateRef.current({
+                id: game.id,
+                statusState: nextState,
+                statusDetail: nextDetail,
+                completed: nextState === 'post',
+                liveScore: { home: homeNum, away: awayNum },
+              });
+            }
           } else {
             setError(j?.error || 'Live stats unavailable right now.');
           }
@@ -853,6 +947,7 @@ function LiveBoxScoreSection({
           loading={loading}
           statusLabel={data?.statusDetail || game.statusDetail}
           isLive={isLive}
+          onTeamClick={onTeamClick}
         />
       )}
 
@@ -861,6 +956,7 @@ function LiveBoxScoreSection({
           game={game}
           data={data}
           loading={loading}
+          onTeamClick={onTeamClick}
         />
       )}
 
@@ -993,27 +1089,27 @@ function LiveBoxScoreSection({
             {data.awayLeaders.length === 0 && data.homeLeaders.length === 0 ? (
               <p className="text-xs text-slate-400">Player leaders will appear once stats update.</p>
             ) : (
-              <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-2.5 sm:gap-4">
                 {[
                   { team: game.awayTeam, code: awayCode, leaders: data.awayLeaders },
                   { team: game.homeTeam, code: homeCode, leaders: data.homeLeaders },
                 ].map(({ team, code, leaders }) => (
-                  <div key={code} className="space-y-2">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                  <div key={code} className="space-y-2 min-w-0">
+                    <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-semibold text-slate-200">
                       {team.logo && (
-                        <Image src={team.logo} alt={team.name} width={16} height={16} unoptimized className="h-4 w-4 object-contain" />
+                        <Image src={team.logo} alt={team.name} width={16} height={16} unoptimized className="h-3.5 w-3.5 sm:h-4 sm:w-4 object-contain shrink-0" />
                       )}
-                      <span>{team.name}</span>
+                      <span className="truncate">{team.name}</span>
                     </div>
                     <div className="space-y-1.5">
                       {leaders.map(item => (
                         <div
                           key={`${code}-${item.category}`}
-                          className="flex items-center justify-between gap-2 rounded-md bg-white/[0.03] px-2.5 py-1.5 text-xs"
+                          className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2 rounded-md bg-white/[0.03] px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs"
                         >
                           <div className="min-w-0">
                             <span className="text-slate-400 mr-1.5 font-medium">{item.category}</span>
-                            <span className="text-slate-100 font-semibold truncate">{item.player}</span>
+                            <span className="text-slate-100 font-semibold block sm:inline truncate">{item.player}</span>
                           </div>
                           <span className="font-mono font-bold text-indigo-300 tabular-nums shrink-0">
                             {item.value}
@@ -1513,7 +1609,7 @@ function TeamRecentGamesCard({
   );
 }
 
-export function GameDetailModal({ game, isOpen, onClose }: GameDetailModalProps) {
+export function GameDetailModal({ game, isOpen, onClose, onLiveUpdate }: GameDetailModalProps) {
   const [isUpdatingFavorite, setIsUpdatingFavorite] = useState(false);
   const [trendCount, setTrendCount] = useState<5 | 10>(5);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
@@ -1594,57 +1690,9 @@ export function GameDetailModal({ game, isOpen, onClose }: GameDetailModalProps)
           Game lines, alternate lines, live game stats, model projection, and last 5 or last 10 games trends.
         </DialogDescription>
 
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-white/10 pl-5 sm:pl-6 pr-12 sm:pr-14 py-4">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              {game.awayTeam.logo ? (
-                <Image
-                  src={game.awayTeam.logo}
-                  alt={game.awayTeam.name}
-                  width={26}
-                  height={26}
-                  unoptimized
-                  className="h-6 w-6 object-contain shrink-0"
-                />
-              ) : (
-                <FallbackIcon className="h-5 w-5 text-slate-400 shrink-0" />
-              )}
-              <button
-                type="button"
-                onClick={() => setRosterTarget({ name: game.awayTeam.name })}
-                title={`View ${game.awayTeam.name} roster`}
-                className="truncate text-base sm:text-lg font-bold text-white hover:underline decoration-white/30 underline-offset-4 cursor-pointer text-left"
-              >
-                {game.awayTeam.name}
-              </button>
-            </div>
-
-            <span className="text-sm font-normal text-slate-400">@</span>
-
-            <div className="flex items-center gap-2 min-w-0">
-              {game.homeTeam.logo ? (
-                <Image
-                  src={game.homeTeam.logo}
-                  alt={game.homeTeam.name}
-                  width={26}
-                  height={26}
-                  unoptimized
-                  className="h-6 w-6 object-contain shrink-0"
-                />
-              ) : (
-                <FallbackIcon className="h-5 w-5 text-slate-400 shrink-0" />
-              )}
-              <button
-                type="button"
-                onClick={() => setRosterTarget({ name: game.homeTeam.name })}
-                title={`View ${game.homeTeam.name} roster`}
-                className="truncate text-base sm:text-lg font-bold text-white hover:underline decoration-white/30 underline-offset-4 cursor-pointer text-left"
-              >
-                {game.homeTeam.name}
-              </button>
-            </div>
-          </div>
+        {/* Header — omit duplicate matchup names since the card below shows clickable team names */}
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-white/10 pl-5 sm:pl-6 pr-12 sm:pr-14 py-3">
+          <div className="min-w-0" />
 
           <div className="flex items-center gap-2.5 text-sm text-slate-300 tabular-nums shrink-0">
             <span className="rounded border border-white/15 bg-white/[0.05] px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-slate-200">
@@ -1661,9 +1709,14 @@ export function GameDetailModal({ game, isOpen, onClose }: GameDetailModalProps)
               <div className="rounded-xl border border-white/10 bg-white/[0.02] px-4 py-5 sm:px-6">
                 <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 sm:gap-6">
                   <div className="flex items-center justify-end gap-2.5 sm:gap-3 min-w-0">
-                    <span className="text-sm sm:text-lg font-medium text-white text-right leading-tight truncate">
+                    <button
+                      type="button"
+                      onClick={() => setRosterTarget({ name: game.awayTeam.name })}
+                      title={`View ${game.awayTeam.name} roster`}
+                      className="text-sm sm:text-lg font-semibold text-white hover:underline decoration-white/40 underline-offset-4 text-right leading-tight truncate cursor-pointer"
+                    >
                       {game.awayTeam.name}
-                    </span>
+                    </button>
                     {game.awayTeam.logo ? (
                       <Image
                         src={game.awayTeam.logo}
@@ -1700,9 +1753,14 @@ export function GameDetailModal({ game, isOpen, onClose }: GameDetailModalProps)
                     ) : (
                       <FallbackIcon className="h-7 w-7 text-slate-400 shrink-0" />
                     )}
-                    <span className="text-sm sm:text-lg font-medium text-white text-left leading-tight truncate">
+                    <button
+                      type="button"
+                      onClick={() => setRosterTarget({ name: game.homeTeam.name })}
+                      title={`View ${game.homeTeam.name} roster`}
+                      className="text-sm sm:text-lg font-semibold text-white hover:underline decoration-white/40 underline-offset-4 text-left leading-tight truncate cursor-pointer"
+                    >
                       {game.homeTeam.name}
-                    </span>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -1717,6 +1775,7 @@ export function GameDetailModal({ game, isOpen, onClose }: GameDetailModalProps)
 
           {game.sport === 'NBA' && !isFinalRecap && (
             <TeamOpportunityStrip
+              gameId={game.oddsApiId || game.id}
               awayTeam={game.awayTeam.name}
               homeTeam={game.homeTeam.name}
               awayLogo={game.awayTeam.logo}
@@ -1732,6 +1791,8 @@ export function GameDetailModal({ game, isOpen, onClose }: GameDetailModalProps)
               defaultCollapsed={isCleanFinalView}
               showGoalSummary={isFinalSoccer}
               showBasketballFinal={isFinalRecap}
+              onLiveUpdate={onLiveUpdate}
+              onTeamClick={(name) => setRosterTarget({ name })}
             />
           )}
 

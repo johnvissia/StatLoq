@@ -392,10 +392,10 @@ function HorizontalOddsStrip({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="relative flex-1 min-w-0 group/strip">
+    <div className="relative w-full sm:w-auto sm:flex-1 min-w-0 group/strip">
       {canLeft && (
         <>
-          <div className="pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-[#0f121b] via-[#0f121b]/80 to-transparent z-10" />
+          <div className="hidden sm:block pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-[#0f121b] via-[#0f121b]/80 to-transparent z-10" />
           <button
             type="button"
             aria-label="Scroll odds left"
@@ -407,19 +407,20 @@ function HorizontalOddsStrip({ children }: { children: React.ReactNode }) {
         </>
       )}
 
+      {/* Mobile: 4-column wrap grid (zero horizontal thumb-scrolling). Desktop: smooth horizontal ladder strip. */}
       <div
         ref={scrollRef}
         onScroll={checkScroll}
-        className="overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="sm:overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        <div className="flex items-center gap-2 sm:justify-end min-w-max py-0.5">
+        <div className="grid grid-cols-4 gap-1.5 sm:flex sm:items-center sm:gap-2 sm:justify-end sm:min-w-max py-0.5">
           {children}
         </div>
       </div>
 
       {canRight && (
         <>
-          <div className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[#0f121b] via-[#0f121b]/80 to-transparent z-10" />
+          <div className="hidden sm:block pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[#0f121b] via-[#0f121b]/80 to-transparent z-10" />
           <button
             type="button"
             aria-label="Scroll odds right"
@@ -621,6 +622,7 @@ export default function PlayerPropsPage() {
   const [propsError, setPropsError] = useState<string | null>(null);
   const [propsSource, setPropsSource] = useState<'cache' | 'live' | null>(null);
   const [activeMarketFilter, setActiveMarketFilter] = useState<string>('ALL');
+  const [selectedPlayerName, setSelectedPlayerName] = useState<string | null>(null);
   const [collapsedMarkets, setCollapsedMarkets] = useState<Record<string, boolean>>({});
   const [playerSearch, setPlayerSearch] = useState('');
   const [expandedRowKey, setExpandedRowKey] = useState<string | null>(null);
@@ -630,6 +632,7 @@ export default function PlayerPropsPage() {
   const [logoIndex, setLogoIndex] = useState<Map<string, string>>(new Map());
   const cachedSlatePropsRef = useRef<LoadedProp[] | null>(null);
   const slatePropsPromiseRef = useRef<Promise<LoadedProp[]> | null>(null);
+  const handledDeepLinkRef = useRef(false);
 
   const loadCachedSlateProps = useCallback(async (): Promise<LoadedProp[]> => {
     if (cachedSlatePropsRef.current) return cachedSlatePropsRef.current;
@@ -908,7 +911,11 @@ export default function PlayerPropsPage() {
   );
 
   const loadPropsForGame = useCallback(
-    async (game: GameTile, forceRefresh = false) => {
+    async (
+      game: GameTile,
+      forceRefresh = false,
+      options?: { initialPlayer?: string | null }
+    ) => {
       if (isGameStarted(game.commenceTime, Date.now())) {
         toast({
           title: 'Game has started',
@@ -920,13 +927,15 @@ export default function PlayerPropsPage() {
         return;
       }
 
+      const targetPlayer = options?.initialPlayer?.trim() || null;
       setSelectedGame(game);
       setPropsLoading(true);
       setPropsError(null);
       setLoadedProps([]);
       setExpandedRowKey(null);
       setPlayerSearch('');
-      setActiveMarketFilter('ALL');
+      setActiveMarketFilter(targetPlayer ? 'BY_PLAYER' : 'ALL');
+      setSelectedPlayerName(targetPlayer);
       setCollapsedMarkets({});
       setRosterMap({});
 
@@ -1266,16 +1275,128 @@ export default function PlayerPropsPage() {
     return sections;
   }, [loadedProps, selectedGame]);
 
+  // Handle deep links like /player-props?sport=NBA&gameId=...&awayTeam=...&homeTeam=...&player=Jalen+Pickett
+  useEffect(() => {
+    if (handledDeepLinkRef.current || gamesLoading || upcomingGameTiles.length === 0) return;
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const paramGameId = params.get('gameId')?.trim() || '';
+    const paramAway = params.get('awayTeam')?.trim() || '';
+    const paramHome = params.get('homeTeam')?.trim() || '';
+    const paramSport = params.get('sport')?.trim().toUpperCase() || '';
+    const paramPlayer = params.get('player')?.trim() || '';
+
+    if (!paramGameId && (!paramAway || !paramHome)) return;
+    handledDeepLinkRef.current = true;
+
+    let match = paramGameId ? upcomingGameTiles.find(g => g.id === paramGameId) : undefined;
+    if (!match && paramAway && paramHome) {
+      const aNorm = normalizeLogoKey(normalizeTeamName(paramAway));
+      const hNorm = normalizeLogoKey(normalizeTeamName(paramHome));
+      match = upcomingGameTiles.find(g => {
+        if (paramSport && g.sport !== paramSport) return false;
+        const ga = normalizeLogoKey(normalizeTeamName(g.awayTeam));
+        const gh = normalizeLogoKey(normalizeTeamName(g.homeTeam));
+        return (
+          (ga === aNorm && gh === hNorm) ||
+          ((ga.includes(aNorm) || aNorm.includes(ga)) && (gh.includes(hNorm) || hNorm.includes(gh)))
+        );
+      });
+    }
+
+    if (match) {
+      loadPropsForGame(match, false, { initialPlayer: paramPlayer || null });
+    } else if (paramAway && paramHome) {
+      toast({
+        title: 'Game unavailable',
+        description: `${paramAway} @ ${paramHome} props are closed or not posted yet.`,
+      });
+    }
+  }, [gamesLoading, upcomingGameTiles, loadPropsForGame, toast]);
+
   const visibleSections = useMemo(() => {
     const q = playerSearch.trim().toLowerCase();
     return marketSections
-      .filter(s => activeMarketFilter === 'ALL' || s.marketKey === activeMarketFilter)
+      .filter(s => {
+        if (activeMarketFilter === 'ALL') return true;
+        if (activeMarketFilter === 'MAIN_ONLY') return !s.isAltSection;
+        if (activeMarketFilter === 'ALT_ONLY') return s.isAltSection;
+        return s.marketKey === activeMarketFilter;
+      })
       .map(s => ({
         ...s,
         rows: q ? s.rows.filter(r => r.playerName.toLowerCase().includes(q)) : s.rows,
       }))
       .filter(s => s.rows.length > 0);
   }, [marketSections, activeMarketFilter, playerSearch]);
+
+  const mainMarketSections = useMemo(
+    () => marketSections.filter(s => !s.isAltSection),
+    [marketSections]
+  );
+  const altMarketSections = useMemo(
+    () => marketSections.filter(s => s.isAltSection),
+    [marketSections]
+  );
+
+  // Unique players in the active game with all their prop rows grouped for the "Player" tab
+  const playersDirectory = useMemo(() => {
+    const byNorm = new Map<
+      string,
+      {
+        playerName: string;
+        playerId: string;
+        marketCount: number;
+        entries: Array<{
+          section: (typeof marketSections)[number];
+          row: GroupedPlayerRow;
+        }>;
+      }
+    >();
+
+    for (const section of marketSections) {
+      for (const row of section.rows) {
+        const key = normalizePlayerKey(row.playerName);
+        if (!byNorm.has(key)) {
+          byNorm.set(key, {
+            playerName: row.playerName,
+            playerId: row.playerId,
+            marketCount: 0,
+            entries: [],
+          });
+        }
+        const entry = byNorm.get(key)!;
+        entry.marketCount += 1;
+        entry.entries.push({ section, row });
+      }
+    }
+
+    return Array.from(byNorm.values()).sort((a, b) => {
+      if (b.marketCount !== a.marketCount) return b.marketCount - a.marketCount;
+      return a.playerName.localeCompare(b.playerName);
+    });
+  }, [marketSections]);
+
+  const resolvedSelectedPlayer = useMemo(() => {
+    if (!selectedPlayerName || playersDirectory.length === 0) return null;
+    const targetNorm = normalizePlayerKey(selectedPlayerName);
+    const targetNoSuffix = stripNameSuffix(targetNorm);
+    return (
+      playersDirectory.find(p => normalizePlayerKey(p.playerName) === targetNorm) ||
+      playersDirectory.find(p => stripNameSuffix(normalizePlayerKey(p.playerName)) === targetNoSuffix) ||
+      playersDirectory.find(p => {
+        const k = normalizePlayerKey(p.playerName);
+        return k.includes(targetNorm) || targetNorm.includes(k);
+      }) ||
+      null
+    );
+  }, [selectedPlayerName, playersDirectory]);
+
+  const filteredPlayersDirectory = useMemo(() => {
+    const q = playerSearch.trim().toLowerCase();
+    if (!q) return playersDirectory;
+    return playersDirectory.filter(p => p.playerName.toLowerCase().includes(q));
+  }, [playersDirectory, playerSearch]);
 
   const isTileSelected = (tile: LadderTile): boolean => {
     const found = picks.find(p => p.marketId === tile.marketId);
@@ -1324,7 +1445,7 @@ export default function PlayerPropsPage() {
   // ───────────────────────────────────────────────────────────────────────────
   if (selectedGame) {
     return (
-      <div className="container mx-auto p-4 md:p-6 max-w-6xl space-y-5">
+      <div className="container mx-auto px-0 py-1 sm:p-4 md:p-6 max-w-6xl space-y-5">
         {/* Single Compact Header Row */}
         <header className="flex items-center justify-between gap-2 sm:gap-3 pb-4 border-b border-slate-800/80">
           <button
@@ -1475,7 +1596,156 @@ export default function PlayerPropsPage() {
           <div className="space-y-4">
             {/* Clean Market Filter Tabs + Search Player */}
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-              <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-w-0">
+              {/* Mobile: Segmented mode switcher + wrapped stat/alt chip grids (no hidden horizontal scroll!) */}
+              <div className="lg:hidden space-y-2.5">
+                <div className="grid grid-flow-col auto-cols-fr gap-1 rounded-lg bg-[#0f121b] border border-slate-800 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveMarketFilter('ALL')}
+                    className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      activeMarketFilter === 'ALL'
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveMarketFilter('MAIN_ONLY')}
+                    className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      activeMarketFilter === 'MAIN_ONLY' ||
+                      mainMarketSections.some(s => s.marketKey === activeMarketFilter)
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Stats <span className="opacity-70 font-mono text-[10px]">{mainMarketSections.length}</span>
+                  </button>
+                  {altMarketSections.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveMarketFilter('ALT_ONLY')}
+                      className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                        activeMarketFilter === 'ALT_ONLY' ||
+                        altMarketSections.some(s => s.marketKey === activeMarketFilter)
+                          ? 'bg-indigo-600 text-white shadow-sm'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Alts <span className="opacity-70 font-mono text-[10px]">{altMarketSections.length}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveMarketFilter('BY_PLAYER');
+                      if (!selectedPlayerName && playersDirectory.length > 0) {
+                        setSelectedPlayerName(playersDirectory[0].playerName);
+                      }
+                    }}
+                    className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      activeMarketFilter === 'BY_PLAYER'
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Player <span className="opacity-70 font-mono text-[10px]">{playersDirectory.length}</span>
+                  </button>
+                </div>
+
+                {activeMarketFilter !== 'BY_PLAYER' && (
+                  <div className="space-y-2">
+                    {(activeMarketFilter === 'ALL' ||
+                      activeMarketFilter === 'MAIN_ONLY' ||
+                      mainMarketSections.some(s => s.marketKey === activeMarketFilter)) &&
+                      mainMarketSections.length > 0 && (
+                        <div className="space-y-1">
+                          {activeMarketFilter === 'ALL' && altMarketSections.length > 0 && (
+                            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 px-0.5">
+                              Stats
+                            </div>
+                          )}
+                          <div className="flex flex-wrap gap-1.5">
+                            {mainMarketSections.map(s => {
+                              const active = activeMarketFilter === s.marketKey;
+                              const shortLabel = s.meta.label
+                                .replace('3-Pointers', '3PT')
+                                .replace('Passing Yards', 'Pass Yds')
+                                .replace('Rushing Yards', 'Rush Yds')
+                                .replace('Receiving Yards', 'Rec Yds')
+                                .replace('Shots on Target', 'SOT')
+                                .replace('Anytime Goal Scorer', 'Goal Scorer');
+                              return (
+                                <button
+                                  key={s.marketKey}
+                                  type="button"
+                                  onClick={() => setActiveMarketFilter(active ? 'MAIN_ONLY' : s.marketKey)}
+                                  className={`px-2.5 py-1.5 rounded-md text-[11px] font-medium whitespace-nowrap border transition-colors inline-flex items-center gap-1 ${
+                                    active
+                                      ? 'bg-indigo-600 text-white border-indigo-500'
+                                      : 'bg-[#0f121b] text-slate-300 border-slate-800 hover:text-white hover:border-slate-700'
+                                  }`}
+                                >
+                                  <span>{shortLabel}</span>
+                                  <span className={`text-[10px] font-mono tabular-nums ${active ? 'text-indigo-200' : 'text-slate-500'}`}>
+                                    {s.rows.length}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                    {(activeMarketFilter === 'ALL' ||
+                      activeMarketFilter === 'ALT_ONLY' ||
+                      altMarketSections.some(s => s.marketKey === activeMarketFilter)) &&
+                      altMarketSections.length > 0 && (
+                        <div className="space-y-1">
+                          {activeMarketFilter === 'ALL' && (
+                            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 px-0.5">
+                              Alternates
+                            </div>
+                          )}
+                          <div className="flex flex-wrap gap-1.5">
+                            {altMarketSections.map(s => {
+                              const active = activeMarketFilter === s.marketKey;
+                              const shortLabel = s.meta.label
+                                .replace(/^Alt\s+/i, '')
+                                .replace('3-Pointers', '3PT')
+                                .replace('Passing Yards', 'Pass Yds')
+                                .replace('Rushing Yards', 'Rush Yds')
+                                .replace('Receiving Yards', 'Rec Yds')
+                                .replace('Shots on Target', 'SOT')
+                                .replace('Anytime Goal Scorer', 'Goal Scorer');
+                              return (
+                                <button
+                                  key={s.marketKey}
+                                  type="button"
+                                  onClick={() => setActiveMarketFilter(active ? 'ALT_ONLY' : s.marketKey)}
+                                  className={`px-2.5 py-1.5 rounded-md text-[11px] font-medium whitespace-nowrap border transition-colors inline-flex items-center gap-1 ${
+                                    active
+                                      ? 'bg-indigo-600 text-white border-indigo-500'
+                                      : 'bg-white/[0.02] text-slate-300 border-slate-800/90 hover:text-white hover:border-slate-700'
+                                  }`}
+                                >
+                                  <span>{shortLabel}</span>
+                                  <span className={`text-[10px] font-mono tabular-nums ${active ? 'text-indigo-200' : 'text-slate-500'}`}>
+                                    {s.rows.length}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                  </div>
+                )}
+              </div>
+
+              {/* Desktop: Single sleek horizontal market strip */}
+              <div className="hidden lg:flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-w-0">
                 <button
                   type="button"
                   onClick={() => setActiveMarketFilter('ALL')}
@@ -1487,6 +1757,26 @@ export default function PlayerPropsPage() {
                 >
                   All
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveMarketFilter('BY_PLAYER');
+                    if (!selectedPlayerName && playersDirectory.length > 0) {
+                      setSelectedPlayerName(playersDirectory[0].playerName);
+                    }
+                  }}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap border transition-colors inline-flex items-center gap-1 shrink-0 ${
+                    activeMarketFilter === 'BY_PLAYER'
+                      ? 'bg-indigo-600 text-white border-indigo-500'
+                      : 'bg-transparent text-slate-400 border-slate-800 hover:text-slate-200 hover:border-slate-700'
+                  }`}
+                >
+                  <span>Player</span>
+                  <span className={`text-[10px] font-mono tabular-nums ${activeMarketFilter === 'BY_PLAYER' ? 'text-indigo-200' : 'text-slate-600'}`}>
+                    {playersDirectory.length}
+                  </span>
+                </button>
+                <div className="h-4 w-px bg-white/15 mx-0.5 shrink-0" aria-hidden="true" />
                 {marketSections.map((s, idx) => {
                   const active = activeMarketFilter === s.marketKey;
                   const showAltDivider = s.isAltSection && idx > 0 && !marketSections[idx - 1].isAltSection;
@@ -1543,7 +1833,248 @@ export default function PlayerPropsPage() {
               </div>
             </div>
 
-            {/* Collapsible FanDuel-Style Category Sections */}
+            {/* Player View (single player's complete prop slate for this game) */}
+            {activeMarketFilter === 'BY_PLAYER' ? (
+              <div className="space-y-4">
+                {/* Horizontal Player Selector Pills */}
+                <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pb-0.5">
+                  {filteredPlayersDirectory.map(p => {
+                    const isActive =
+                      resolvedSelectedPlayer?.playerName === p.playerName ||
+                      (!resolvedSelectedPlayer && selectedPlayerName === p.playerName);
+                    return (
+                      <button
+                        key={p.playerName}
+                        type="button"
+                        onClick={() => {
+                          setSelectedPlayerName(p.playerName);
+                          setExpandedRowKey(null);
+                          setExpandedOppRowKey(null);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors inline-flex items-center gap-1.5 shrink-0 ${
+                          isActive
+                            ? 'bg-white/[0.1] text-white border-indigo-500/70'
+                            : 'bg-[#0f121b] text-slate-400 border-slate-800 hover:text-slate-200 hover:border-slate-700'
+                        }`}
+                      >
+                        <span>{p.playerName}</span>
+                        <span className="text-[10px] font-mono tabular-nums text-slate-500">
+                          {p.marketCount}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {resolvedSelectedPlayer ? (
+                  (() => {
+                    const pMeta = findMetaForPlayer(resolvedSelectedPlayer.playerName);
+                    const pSub = [pMeta?.position, pMeta?.teamAbbr].filter(Boolean).join(' • ');
+                    const mainEntries = resolvedSelectedPlayer.entries.filter(e => !e.section.isAltSection);
+                    const altEntries = resolvedSelectedPlayer.entries.filter(e => e.section.isAltSection);
+                    const orderedEntries = [...mainEntries, ...altEntries];
+
+                    return (
+                      <div className="rounded-xl border border-slate-800/90 bg-[#0f121b] overflow-hidden">
+                        {/* Player Card Header */}
+                        <div className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 bg-[#121622] border-b border-slate-800/80">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <JerseyBadge meta={pMeta} />
+                            <div className="min-w-0">
+                              <div className="text-base font-semibold text-white truncate leading-tight">
+                                {resolvedSelectedPlayer.playerName}
+                              </div>
+                              <div className="text-xs text-slate-400 mt-0.5 tabular-nums">
+                                {pSub ? `${pSub} • ` : ''}
+                                {resolvedSelectedPlayer.marketCount}{' '}
+                                {resolvedSelectedPlayer.marketCount === 1 ? 'market' : 'markets'} posted
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setActiveMarketFilter('ALL')}
+                            className="text-xs font-medium text-slate-400 hover:text-white shrink-0 transition-colors"
+                          >
+                            All markets
+                          </button>
+                        </div>
+
+                        {/* All Props for This Player */}
+                        <div className="divide-y divide-slate-800/70">
+                          {orderedEntries.map(({ section, row }) => {
+                            const rawOpp =
+                              selectedGame?.sport === 'NBA'
+                                ? opportunityMap[normalizePlayerKey(row.playerName)]
+                                : undefined;
+                            const opp =
+                              rawOpp && doesOpportunityMatchMarket(rawOpp, section.baseMarketKey)
+                                ? rawOpp
+                                : undefined;
+                            const rowKey = `player_${section.marketKey}_${row.playerId}`;
+                            const isExpanded = expandedRowKey === rowKey;
+                            const isOppExpanded = expandedOppRowKey === rowKey;
+                            const isCompactRow = row.tiles.length <= 2;
+
+                            return (
+                              <div key={rowKey}>
+                                <div
+                                  className={
+                                    isCompactRow
+                                      ? 'flex flex-row items-center justify-between gap-2.5 sm:gap-3 px-3.5 sm:px-5 py-3 hover:bg-slate-900/30 transition-colors'
+                                      : 'flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 px-3.5 sm:px-5 py-3 hover:bg-slate-900/30 transition-colors'
+                                  }
+                                >
+                                  <div
+                                    className={
+                                      isCompactRow
+                                        ? 'flex flex-col gap-1.5 min-w-0 flex-1 sm:flex-none sm:w-56 md:w-64 sm:shrink-0'
+                                        : 'flex flex-col gap-1.5 min-w-0 sm:w-56 md:w-64 shrink-0'
+                                    }
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => setExpandedRowKey(isExpanded ? null : rowKey)}
+                                      className="flex items-center gap-2 min-w-0 text-left group"
+                                    >
+                                      <span className="text-sm font-semibold text-slate-100 group-hover:text-white truncate leading-tight">
+                                        {section.meta.label}
+                                      </span>
+                                      <BarChart3
+                                        className={`w-3.5 h-3.5 shrink-0 transition-colors ${
+                                          isExpanded
+                                            ? 'text-indigo-400'
+                                            : 'text-slate-600 group-hover:text-indigo-400'
+                                        }`}
+                                      />
+                                    </button>
+                                    {opp && (
+                                      <div>
+                                        <OpportunityBadge
+                                          opp={opp}
+                                          marketKey={section.baseMarketKey}
+                                          line={row.primaryLine ?? undefined}
+                                          isOpen={isOppExpanded}
+                                          onToggle={e => {
+                                            e.stopPropagation();
+                                            setExpandedOppRowKey(isOppExpanded ? null : rowKey);
+                                          }}
+                                        />
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  {isCompactRow ? (
+                                    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 justify-end">
+                                      {row.tiles.map(tile => {
+                                        const selected = isTileSelected(tile);
+                                        return (
+                                          <button
+                                            key={tile.id}
+                                            type="button"
+                                            onClick={() => handleTileClick(row, section.baseLabel, tile)}
+                                            className={`shrink-0 ${row.tiles.length === 1 ? 'w-[86px] sm:w-[92px]' : 'w-[70px] sm:w-[92px]'} h-[56px] sm:h-[62px] rounded-lg border flex flex-col items-center justify-center px-1.5 sm:px-2 py-1.5 transition-all ${
+                                              selected
+                                                ? 'bg-indigo-600/20 border-indigo-500 text-white'
+                                                : 'bg-[#141824] border-slate-700/60 hover:border-indigo-500/80 hover:bg-indigo-500/10'
+                                            }`}
+                                          >
+                                            <span className="text-[11px] sm:text-[12px] font-semibold text-white leading-tight tabular-nums whitespace-nowrap">
+                                              {tile.label}
+                                            </span>
+                                            <span
+                                              className={`text-[11px] sm:text-[12px] font-semibold font-mono tabular-nums mt-1 leading-tight ${
+                                                selected ? 'text-indigo-200' : 'text-indigo-400'
+                                              }`}
+                                            >
+                                              {formatOdds(tile.odds)}
+                                            </span>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  ) : (
+                                    <HorizontalOddsStrip>
+                                      {row.tiles.map(tile => {
+                                        const selected = isTileSelected(tile);
+                                        return (
+                                          <button
+                                            key={tile.id}
+                                            type="button"
+                                            onClick={() => handleTileClick(row, section.baseLabel, tile)}
+                                            className={`shrink-0 w-full sm:w-[92px] h-[54px] sm:h-[62px] rounded-lg border flex flex-col items-center justify-center px-1.5 sm:px-2 py-1.5 transition-all ${
+                                              selected
+                                                ? 'bg-indigo-600/20 border-indigo-500 text-white'
+                                                : 'bg-[#141824] border-slate-700/60 hover:border-indigo-500/80 hover:bg-indigo-500/10'
+                                            }`}
+                                          >
+                                            <span className="text-[11px] sm:text-[12px] font-semibold text-white leading-tight tabular-nums whitespace-nowrap">
+                                              {tile.label}
+                                            </span>
+                                            <span
+                                              className={`text-[11px] sm:text-[12px] font-semibold font-mono tabular-nums mt-1 leading-tight ${
+                                                selected ? 'text-indigo-200' : 'text-indigo-400'
+                                              }`}
+                                            >
+                                              {formatOdds(tile.odds)}
+                                            </span>
+                                          </button>
+                                        );
+                                      })}
+                                    </HorizontalOddsStrip>
+                                  )}
+                                </div>
+
+                                {opp && isOppExpanded && (
+                                  <div className="px-4 sm:px-5 pb-3">
+                                    <OpportunityBreakdownCard
+                                      opp={opp}
+                                      marketKey={section.baseMarketKey}
+                                      line={row.primaryLine ?? undefined}
+                                      onClose={() => setExpandedOppRowKey(null)}
+                                    />
+                                  </div>
+                                )}
+
+                                {isExpanded && (
+                                  <PlayerTrendPanel
+                                    athleteId={pMeta?.athleteId}
+                                    playerName={row.playerName}
+                                    matchup={`${selectedGame.awayTeam} @ ${selectedGame.homeTeam}`}
+                                    sport={selectedGame.sport}
+                                    marketKey={section.baseMarketKey}
+                                    line={row.primaryLine}
+                                  />
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()
+                ) : (
+                  <div className="rounded-xl border border-slate-800/90 bg-[#0f121b] p-10 text-center space-y-3">
+                    <p className="text-sm font-medium text-slate-200">
+                      No props posted yet for {selectedPlayerName || 'this player'} in this game.
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      Pick another player above or browse all posted markets for this matchup.
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setActiveMarketFilter('ALL')}
+                      className="border-slate-700 text-slate-200 hover:bg-slate-800"
+                    >
+                      View all markets
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ) : (
+            /* Collapsible FanDuel-Style Category Sections */
             <div className="space-y-4">
               {visibleSections.map(section => {
                 const isCollapsed = Boolean(collapsedMarkets[section.marketKey]);
@@ -1592,16 +2123,29 @@ export default function PlayerPropsPage() {
                           const isOppExpanded = expandedOppRowKey === rowKey;
                           const subParts = [meta?.position, meta?.teamAbbr].filter(Boolean);
                           const metaSub = subParts.join(' • ');
+                          const isCompactRow = row.tiles.length <= 2;
 
                           return (
                             <div key={rowKey}>
-                              <div className="flex flex-col sm:flex-row sm:items-center gap-3 px-4 sm:px-5 py-3 hover:bg-slate-900/30 transition-colors">
+                              <div
+                                className={
+                                  isCompactRow
+                                    ? 'flex flex-row items-center justify-between gap-2.5 sm:gap-3 px-3 sm:px-5 py-3 hover:bg-slate-900/30 transition-colors'
+                                    : 'flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 px-3 sm:px-5 py-3 hover:bg-slate-900/30 transition-colors'
+                                }
+                              >
                                 {/* Left: Jersey SVG + Overlapping Mini Logo + Player Name + Trend Toggle */}
-                                <div className="flex flex-col gap-1.5 min-w-0 sm:w-56 md:w-64 shrink-0">
+                                <div
+                                  className={
+                                    isCompactRow
+                                      ? 'flex flex-col gap-1.5 min-w-0 flex-1 sm:flex-none sm:w-56 md:w-64 sm:shrink-0'
+                                      : 'flex flex-col gap-1.5 min-w-0 sm:w-56 md:w-64 shrink-0'
+                                  }
+                                >
                                   <button
                                     type="button"
                                     onClick={() => setExpandedRowKey(isExpanded ? null : rowKey)}
-                                    className="flex items-center gap-3 min-w-0 text-left group"
+                                    className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-left group"
                                   >
                                     <JerseyBadge meta={meta} />
                                     <div className="min-w-0 flex-1">
@@ -1625,7 +2169,7 @@ export default function PlayerPropsPage() {
                                     </div>
                                   </button>
                                   {opp && (
-                                    <div className="pl-[52px]">
+                                    <div className="pl-[50px] sm:pl-[52px]">
                                       <OpportunityBadge
                                         opp={opp}
                                         marketKey={section.baseMarketKey}
@@ -1641,34 +2185,65 @@ export default function PlayerPropsPage() {
                                 </div>
 
                                 {/* Right: Odds Tiles */}
-                                <HorizontalOddsStrip>
-                                  {row.tiles.map(tile => {
-                                    const selected = isTileSelected(tile);
-                                    return (
-                                      <button
-                                        key={tile.id}
-                                        type="button"
-                                        onClick={() => handleTileClick(row, section.baseLabel, tile)}
-                                        className={`shrink-0 w-[92px] h-[62px] rounded-lg border flex flex-col items-center justify-center px-2 py-1.5 transition-all ${
-                                          selected
-                                            ? 'bg-indigo-600/20 border-indigo-500 text-white'
-                                            : 'bg-[#141824] border-slate-700/60 hover:border-indigo-500/80 hover:bg-indigo-500/10'
-                                        }`}
-                                      >
-                                        <span className="text-[12px] font-semibold text-white leading-tight tabular-nums whitespace-nowrap">
-                                          {tile.label}
-                                        </span>
-                                        <span
-                                          className={`text-[12px] font-semibold font-mono tabular-nums mt-1 leading-tight ${
-                                            selected ? 'text-indigo-200' : 'text-indigo-400'
+                                {isCompactRow ? (
+                                  <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 justify-end">
+                                    {row.tiles.map(tile => {
+                                      const selected = isTileSelected(tile);
+                                      return (
+                                        <button
+                                          key={tile.id}
+                                          type="button"
+                                          onClick={() => handleTileClick(row, section.baseLabel, tile)}
+                                          className={`shrink-0 ${row.tiles.length === 1 ? 'w-[86px] sm:w-[92px]' : 'w-[70px] sm:w-[92px]'} h-[56px] sm:h-[62px] rounded-lg border flex flex-col items-center justify-center px-1.5 sm:px-2 py-1.5 transition-all ${
+                                            selected
+                                              ? 'bg-indigo-600/20 border-indigo-500 text-white'
+                                              : 'bg-[#141824] border-slate-700/60 hover:border-indigo-500/80 hover:bg-indigo-500/10'
                                           }`}
                                         >
-                                          {formatOdds(tile.odds)}
-                                        </span>
-                                      </button>
-                                    );
-                                  })}
-                                </HorizontalOddsStrip>
+                                          <span className="text-[11px] sm:text-[12px] font-semibold text-white leading-tight tabular-nums whitespace-nowrap">
+                                            {tile.label}
+                                          </span>
+                                          <span
+                                            className={`text-[11px] sm:text-[12px] font-semibold font-mono tabular-nums mt-1 leading-tight ${
+                                              selected ? 'text-indigo-200' : 'text-indigo-400'
+                                            }`}
+                                          >
+                                            {formatOdds(tile.odds)}
+                                          </span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                ) : (
+                                  <HorizontalOddsStrip>
+                                    {row.tiles.map(tile => {
+                                      const selected = isTileSelected(tile);
+                                      return (
+                                        <button
+                                          key={tile.id}
+                                          type="button"
+                                          onClick={() => handleTileClick(row, section.baseLabel, tile)}
+                                          className={`shrink-0 w-full sm:w-[92px] h-[54px] sm:h-[62px] rounded-lg border flex flex-col items-center justify-center px-1.5 sm:px-2 py-1.5 transition-all ${
+                                            selected
+                                              ? 'bg-indigo-600/20 border-indigo-500 text-white'
+                                              : 'bg-[#141824] border-slate-700/60 hover:border-indigo-500/80 hover:bg-indigo-500/10'
+                                          }`}
+                                        >
+                                          <span className="text-[11px] sm:text-[12px] font-semibold text-white leading-tight tabular-nums whitespace-nowrap">
+                                            {tile.label}
+                                          </span>
+                                          <span
+                                            className={`text-[11px] sm:text-[12px] font-semibold font-mono tabular-nums mt-1 leading-tight ${
+                                              selected ? 'text-indigo-200' : 'text-indigo-400'
+                                            }`}
+                                          >
+                                            {formatOdds(tile.odds)}
+                                          </span>
+                                        </button>
+                                      );
+                                    })}
+                                  </HorizontalOddsStrip>
+                                )}
                               </div>
 
                               {/* Expandable NBA Opportunity Breakdown */}
@@ -1703,6 +2278,7 @@ export default function PlayerPropsPage() {
                 );
               })}
             </div>
+            )}
           </div>
         )}
       </div>

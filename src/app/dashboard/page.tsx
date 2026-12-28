@@ -7,6 +7,7 @@ import { useFirestore, useUser } from '@/firebase';
 import { useProAccess } from '@/hooks/use-pro-access';
 import { useRetroLogos } from '@/context/RetroLogosContext';
 import { getConference } from '@/lib/ncaa-conferences';
+import { isLiveStateRegression } from '@/lib/live-score-guard';
 import {
   collection,
   doc,
@@ -20,7 +21,7 @@ import {
 import type { Game, UserBet, UserProfile } from '@/lib/types';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Loader, Activity, Star, RefreshCw } from 'lucide-react';
-import { GameDetailModal } from '@/components/dashboard/GameDetailModal';
+import { GameDetailModal, type GameLiveUpdate } from '@/components/dashboard/GameDetailModal';
 import { useRouter } from 'next/navigation';
 
 const CLIENT_CACHE_TTL_MS = 5 * 60_000; // 5 minutes (server snapshot read is cached & 1 read)
@@ -162,28 +163,72 @@ function mergeAndLockGameLines(incoming: Game[]): Game[] {
   return merged;
 }
 
+function mergeMonotonicLiveState(existingGames: Game[], incomingGames: Game[]): Game[] {
+  if (existingGames.length === 0) return incomingGames;
+  const byId = new Map<string, Game>();
+  for (const g of existingGames) {
+    if (g.id) byId.set(g.id, g);
+  }
+  return incomingGames.map(next => {
+    const prev = next.id ? byId.get(next.id) : undefined;
+    if (!prev || !isLiveStateRegression(prev, next)) return next;
+    return {
+      ...next,
+      liveScore: prev.liveScore,
+      statusDetail: prev.statusDetail,
+      statusState: prev.statusState,
+      completed: prev.completed,
+    };
+  });
+}
+
+function stripModelPredictionsForStorage(games: Game[]): Game[] {
+  return games.map(g => {
+    if (!('modelPrediction' in g) || g.modelPrediction === undefined) return g;
+    const { modelPrediction: _hidden, ...rest } = g;
+    return rest;
+  });
+}
+
 function readPersistedDashboardCache(): ClientDashboardCache | null {
   clearLegacyDashboardStorage();
-  if (clientDashboardCache) return clientDashboardCache;
-  if (typeof window === 'undefined') return null;
+  if (typeof window === 'undefined') return clientDashboardCache;
   try {
     const raw = window.localStorage.getItem(DASHBOARD_SLATE_STORAGE_KEY);
-    if (!raw) return null;
+    if (!raw) return clientDashboardCache;
     const parsed = JSON.parse(raw) as Partial<ClientDashboardCache>;
-    if (!Array.isArray(parsed?.games) || typeof parsed?.fetchedAt !== 'number') return null;
-    const games = mergeAndLockGameLines(parsed.games);
-    clientDashboardCache = { games, fetchedAt: parsed.fetchedAt, serverCachedAt: parsed.serverCachedAt };
+    if (!Array.isArray(parsed?.games) || typeof parsed?.fetchedAt !== 'number') {
+      return clientDashboardCache;
+    }
+    const storedGames = mergeAndLockGameLines(parsed.games);
+    if (clientDashboardCache) {
+      // Never let an older localStorage snapshot overwrite newer in-memory scores
+      const merged = mergeMonotonicLiveState(storedGames, clientDashboardCache.games);
+      clientDashboardCache = { ...clientDashboardCache, games: merged };
+      return clientDashboardCache;
+    }
+    clientDashboardCache = { games: storedGames, fetchedAt: parsed.fetchedAt, serverCachedAt: parsed.serverCachedAt };
     return clientDashboardCache;
   } catch {
-    return null;
+    return clientDashboardCache;
   }
 }
 
 function persistDashboardCache(cache: ClientDashboardCache): void {
-  clientDashboardCache = cache;
+  const mergedGames = clientDashboardCache
+    ? mergeMonotonicLiveState(clientDashboardCache.games, cache.games)
+    : cache.games;
+  const nextCache: ClientDashboardCache = { ...cache, games: mergedGames };
+  clientDashboardCache = nextCache;
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(DASHBOARD_SLATE_STORAGE_KEY, JSON.stringify(cache));
+    // Strip Pro modelPrediction before persisting to shared localStorage, while keeping
+    // live scores & game statuses fresh for ALL users (including Pro users).
+    const storageCache: ClientDashboardCache = {
+      ...nextCache,
+      games: stripModelPredictionsForStorage(nextCache.games),
+    };
+    window.localStorage.setItem(DASHBOARD_SLATE_STORAGE_KEY, JSON.stringify(storageCache));
   } catch {
     // Ignore storage quota errors
   }
@@ -239,13 +284,9 @@ async function fetchDashboardGamesCached(idToken?: string | null): Promise<Clien
         fetchedAt: Date.now(),
         serverCachedAt: typeof data?.cachedAt === 'string' ? data.cachedAt : undefined,
       };
-      // Only persist the public (non-Pro) payload in shared browser localStorage
-      if (!idToken) {
-        persistDashboardCache(cache);
-      } else {
-        clientDashboardCache = cache;
-      }
-      return games;
+      // Persist monotonically merged live scores (modelPrediction stripped before writing to disk)
+      persistDashboardCache(cache);
+      return clientDashboardCache?.games || games;
     })
     .finally(() => {
       if (!idToken) clientDashboardInFlight = null;
@@ -317,7 +358,7 @@ export default function DashboardPage() {
 
   const firestore = useFirestore();
   const { user, isUserLoading } = useUser();
-  const { isPro } = useProAccess();
+  const { isPro, isLoading: isProLoading } = useProAccess();
   const { getTeamLogo } = useRetroLogos();
   const router = useRouter();
   const { toast } = useToast();
@@ -381,6 +422,8 @@ export default function DashboardPage() {
     }
 
     if (isFresh) return;
+    // Wait for auth/Pro status so Pro users don't fire a redundant public CDN fetch first
+    if (isUserLoading || isProLoading) return;
 
     if (!persisted) {
       setIsLoadingGames(true);
@@ -391,7 +434,7 @@ export default function DashboardPage() {
       .then(token => fetchDashboardGamesCached(token))
       .then(cache => {
         if (!cancelled) {
-          setMergedGames(cache.games);
+          setMergedGames(prev => mergeMonotonicLiveState(prev, cache.games));
           setServerCachedAt(cache.serverCachedAt);
         }
       })
@@ -407,7 +450,7 @@ export default function DashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [isPro, user]);
+  }, [isPro, isProLoading, isUserLoading, user]);
 
   // If user becomes verified Pro while viewing cached public slate, fetch Pro payload once
   useEffect(() => {
@@ -418,7 +461,7 @@ export default function DashboardPage() {
       .then(token => fetchDashboardGamesCached(token))
       .then(cache => {
         if (!cancelled) {
-          setMergedGames(cache.games);
+          setMergedGames(prev => mergeMonotonicLiveState(prev, cache.games));
           setServerCachedAt(cache.serverCachedAt);
         }
       })
@@ -428,13 +471,88 @@ export default function DashboardPage() {
     };
   }, [isPro, user]);
 
+  const hasLiveWindow = useMemo(() => {
+    const now = Date.now();
+    return mergedGames.some(g => {
+      if (g.completed || g.statusState === 'post') return false;
+      if (g.statusState === 'in') return true;
+      const startMs = new Date(g.startTime || '').getTime();
+      return Number.isFinite(startMs) && startMs <= now + 5 * 60_000 && now - startMs <= 4.5 * 60 * 60_000;
+    });
+  }, [mergedGames]);
+
+  // Auto-poll live scores every 30s while games are active & tab is visible (0 Firestore reads)
+  useEffect(() => {
+    if (isUserLoading || isProLoading || !hasLiveWindow) return;
+
+    let cancelled = false;
+    const poll = () => {
+      if (cancelled || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) return;
+      (isPro && user ? user.getIdToken().catch(() => null) : Promise.resolve(null))
+        .then(token => fetchDashboardGamesCached(token))
+        .then(cache => {
+          if (!cancelled) {
+            setMergedGames(prev => mergeMonotonicLiveState(prev, cache.games));
+            setServerCachedAt(cache.serverCachedAt);
+          }
+        })
+        .catch(() => {});
+    };
+
+    const intervalId = window.setInterval(poll, 30_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        const lastFetched = clientDashboardCache?.fetchedAt ?? 0;
+        if (Date.now() - lastFetched >= 20_000) poll();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [hasLiveWindow, isPro, isProLoading, isUserLoading, user]);
+
+  // Sync fresher live boxscore status/score from an open GameDetailModal straight to its card
+  const handleModalLiveUpdate = (patch: GameLiveUpdate) => {
+    setMergedGames(prev => {
+      let changed = false;
+      const next = prev.map(g => {
+        if (g.id !== patch.id) return g;
+        if (isLiveStateRegression(g, patch)) return g;
+        if (
+          g.statusState === patch.statusState &&
+          g.statusDetail === patch.statusDetail &&
+          g.liveScore?.home === patch.liveScore.home &&
+          g.liveScore?.away === patch.liveScore.away
+        ) {
+          return g;
+        }
+        changed = true;
+        return {
+          ...g,
+          statusState: patch.statusState ?? g.statusState,
+          statusDetail: patch.statusDetail ?? g.statusDetail,
+          completed: patch.completed ?? g.completed,
+          liveScore: patch.liveScore,
+        };
+      });
+      if (changed && clientDashboardCache) {
+        persistDashboardCache({ ...clientDashboardCache, games: next });
+      }
+      return changed ? next : prev;
+    });
+  };
+
   const handleManualRefresh = () => {
     if (isRefreshingGames) return;
     setIsRefreshingGames(true);
     (isPro && user ? user.getIdToken().catch(() => null) : Promise.resolve(null))
       .then(token => fetchDashboardGamesCached(token))
       .then(cache => {
-        setMergedGames(cache.games);
+        setMergedGames(prev => mergeMonotonicLiveState(prev, cache.games));
         setServerCachedAt(cache.serverCachedAt);
       })
       .catch(() => {
@@ -927,6 +1045,7 @@ export default function DashboardPage() {
         game={selectedGame}
         isOpen={!!selectedGame}
         onClose={() => setSelectedGame(null)}
+        onLiveUpdate={handleModalLiveUpdate}
       />
     </>
   );

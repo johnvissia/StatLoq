@@ -160,6 +160,84 @@ const LegProgressBadge = ({ legs }: { legs: ParlayLeg[] }) => {
 };
 
 
+export interface TicketLiveGameScore {
+  awayName?: string;
+  homeName?: string;
+  awayLabel: string;
+  homeLabel: string;
+  awayScore: number;
+  homeScore: number;
+  statusDetail: string;
+  isLive: boolean;
+  isFinal: boolean;
+}
+
+function formatCompactStatus(detail: string, isLive: boolean): string {
+  const raw = (detail || '').trim();
+  if (!raw) return isLive ? 'Live' : 'Final';
+  return raw
+    .replace(/\s*-\s*1st\s+Quarter/i, ' · 1Q')
+    .replace(/\s*-\s*2nd\s+Quarter/i, ' · 2Q')
+    .replace(/\s*-\s*3rd\s+Quarter/i, ' · 3Q')
+    .replace(/\s*-\s*4th\s+Quarter/i, ' · 4Q')
+    .replace(/\s*-\s*Overtime/i, ' · OT')
+    .replace(/\s*-\s*(\d+)\s*OT/i, ' · $1OT')
+    .replace(/\bHalftime\b/i, 'HT');
+}
+
+function evaluatePickStanding(
+  leg: ParlayLeg,
+  score: TicketLiveGameScore
+): { pickedSide: 'away' | 'home' | null; state: 'leading' | 'trailing' | 'neutral'; totalNote?: string } {
+  const norm = (s?: string) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const pickLower = (leg.pick || '').toLowerCase();
+  const pickNorm = norm(leg.pick);
+  const awayNorm = norm(score.awayName);
+  const homeNorm = norm(score.homeName);
+  const awayLabelNorm = norm(score.awayLabel);
+  const homeLabelNorm = norm(score.homeLabel);
+
+  // Total (Over / Under)
+  if (leg.betType === 'total' || /^\s*(over|under)\s+\d/i.test(leg.pick || '')) {
+    const total = score.awayScore + score.homeScore;
+    const lineMatch = (leg.pick || '').match(/(\d+(?:\.\d+)?)/);
+    const line = typeof leg.line === 'number' && Number.isFinite(leg.line)
+      ? leg.line
+      : lineMatch ? parseFloat(lineMatch[1]) : NaN;
+    const isOver = pickLower.includes('over');
+    const isUnder = pickLower.includes('under');
+    if (Number.isFinite(line) && isOver) {
+      return { pickedSide: null, state: total > line ? 'leading' : 'neutral', totalNote: `${total} / ${line}` };
+    }
+    if (Number.isFinite(line) && isUnder) {
+      return { pickedSide: null, state: total > line ? 'trailing' : 'neutral', totalNote: `${total} / ${line}` };
+    }
+    return { pickedSide: null, state: 'neutral', totalNote: `${total} pts` };
+  }
+
+  // Match which side the user bet on (away vs home)
+  let pickedSide: 'away' | 'home' | null = null;
+  if (awayNorm && pickNorm.includes(awayNorm)) pickedSide = 'away';
+  else if (homeNorm && pickNorm.includes(homeNorm)) pickedSide = 'home';
+  else if (awayLabelNorm && pickNorm.includes(awayLabelNorm)) pickedSide = 'away';
+  else if (homeLabelNorm && pickNorm.includes(homeLabelNorm)) pickedSide = 'home';
+
+  if (!pickedSide) return { pickedSide: null, state: 'neutral' };
+
+  const pickedScore = pickedSide === 'away' ? score.awayScore : score.homeScore;
+  const oppScore = pickedSide === 'away' ? score.homeScore : score.awayScore;
+
+  // Spread adjustment if present (e.g. "Detroit Pistons -6.5" or "LA Clippers +9.5")
+  const spreadMatch = (leg.pick || '').match(/([-+]\d+(?:\.\d+)?)\s*$/);
+  const spreadPts = leg.betType === 'spread'
+    ? spreadMatch ? parseFloat(spreadMatch[1]) : (typeof leg.line === 'number' ? leg.line : 0)
+    : 0;
+
+  const margin = pickedScore + spreadPts - oppScore;
+  const state = margin > 0 ? 'leading' : margin < 0 ? 'trailing' : 'neutral';
+  return { pickedSide, state };
+}
+
 export interface TicketLiveProgress {
   current: number;
   target: number;
@@ -206,6 +284,7 @@ export function BetTicket({
   isDeleting = false,
   isRealMoneyMode = false,
   liveProgress,
+  liveScores,
   onDelete,
 }: {
   bet: UserBet;
@@ -213,6 +292,7 @@ export function BetTicket({
   isDeleting?: boolean;
   isRealMoneyMode?: boolean;
   liveProgress?: Record<string, TicketLiveProgress>;
+  liveScores?: Record<string, TicketLiveGameScore>;
   onDelete?: (bet: UserBet) => void;
 }) {
   const isParlay = bet.betType === 'parlay';
@@ -284,7 +364,7 @@ export function BetTicket({
       { 'bg-red-500/10 border-red-500/30': bet.status === 'lost' }
     )}>
       <CardContent className="!p-0">
-        <div className="p-5 space-y-3">
+        <div className="p-2.5 sm:p-5 space-y-2.5 sm:space-y-3">
           {legs.map((leg, index) => {
             const getLegIconDetails = (status: ParlayLeg['status']) => {
               switch (status) {
@@ -307,6 +387,10 @@ export function BetTicket({
               leg.betType === 'player_prop' && leg.status === 'pending'
                 ? liveProgress?.[progressKey]
                 : undefined;
+            const gameScore =
+              leg.betType !== 'player_prop' && leg.status === 'pending'
+                ? liveScores?.[progressKey]
+                : undefined;
             const pct = prog
               ? Math.min(100, Math.max(0, (prog.current / Math.max(0.01, prog.target)) * 100))
               : 0;
@@ -328,9 +412,9 @@ export function BetTicket({
 
             return (
               <div key={index}>
-                <div className="flex items-start gap-3">
+                <div className="flex items-start gap-2 sm:gap-3">
                   {leg.betType === 'player_prop' && prog && (prog.teamColor || prog.jersey || prog.teamLogo) ? (
-                    <div className="shrink-0 mt-0.5">
+                    <div className="shrink-0 mt-0.5 scale-[0.8] -mr-2 -mb-2 sm:scale-100 sm:m-0 origin-top-left">
                       <JerseyBadge
                         meta={{
                           athleteId: leg.playerId || '',
@@ -346,25 +430,86 @@ export function BetTicket({
                       />
                     </div>
                   ) : (
-                    <Icon className={cn("h-5 w-5 flex-shrink-0 mt-0.5", iconColor)} />
+                    <Icon className={cn("h-4 w-4 sm:h-5 sm:w-5 flex-shrink-0 mt-0.5", iconColor)} />
                   )}
                   <div className="flex-grow min-w-0">
-                    <div className="flex justify-between items-start">
+                    <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-0.5 sm:gap-0">
                       <p
                         title={leg.pick}
-                        className="text-base font-black truncate pr-2 leading-tight uppercase tracking-tight text-white"
+                        className="text-[12px] sm:text-base font-black line-clamp-2 sm:truncate sm:pr-2 leading-tight uppercase tracking-tight text-white"
                       >
                         {formatCompactTicketPick(leg)}
                       </p>
-                      <p className="font-mono tabular-nums text-sm font-black text-white pl-2 shrink-0">
+                      <p className="font-mono tabular-nums text-[11px] sm:text-sm font-black text-indigo-300 sm:text-white sm:pl-2 shrink-0">
                         {leg.odds > 0 ? `+${leg.odds}` : leg.odds}
                       </p>
                     </div>
-                    <div className="flex items-center gap-x-1.5 flex-wrap text-[10px] text-slate-500 font-bold uppercase tracking-wider mt-0.5">
-                      <span className="truncate max-w-[140px]">{leg.matchup}</span>
-                      <span className="text-slate-700">•</span>
-                      <span>{gameTime}</span>
+                    <div className="flex items-center gap-x-1 gap-y-0.5 flex-wrap text-[9px] sm:text-[10px] text-slate-500 font-bold uppercase tracking-wider mt-0.5">
+                      <span className="truncate max-w-full sm:max-w-[140px]">{leg.matchup}</span>
+                      <span className="hidden sm:inline text-slate-700">•</span>
+                      <span className="whitespace-nowrap">{gameTime}</span>
                     </div>
+
+                    {gameScore && (() => {
+                      const standing = evaluatePickStanding(leg, gameScore);
+                      const isAwayPicked = standing.pickedSide === 'away';
+                      const isHomePicked = standing.pickedSide === 'home';
+                      const dotClass =
+                        standing.state === 'leading'
+                          ? 'bg-emerald-400'
+                          : standing.state === 'trailing'
+                            ? 'bg-rose-400'
+                            : 'bg-slate-400';
+                      const pickedScoreClass =
+                        standing.state === 'leading'
+                          ? 'text-emerald-400'
+                          : standing.state === 'trailing'
+                            ? 'text-rose-400'
+                            : 'text-white';
+                      const statusText = formatCompactStatus(gameScore.statusDetail, gameScore.isLive);
+
+                      // Always show the team you bet on highlighted first in a simple, borderless line
+                      const pickedLabel = isAwayPicked ? gameScore.awayLabel : isHomePicked ? gameScore.homeLabel : null;
+                      const pickedPts = isAwayPicked ? gameScore.awayScore : isHomePicked ? gameScore.homeScore : null;
+                      const oppLabel = isAwayPicked ? gameScore.homeLabel : isHomePicked ? gameScore.awayLabel : null;
+                      const oppPts = isAwayPicked ? gameScore.homeScore : isHomePicked ? gameScore.awayScore : null;
+
+                      return (
+                        <div className="mt-1.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2 text-[10px] sm:text-[11px] tabular-nums">
+                          <span className="inline-flex items-center gap-1.5 text-slate-400 font-medium whitespace-nowrap">
+                            {gameScore.isLive && (
+                              <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', dotClass)} />
+                            )}
+                            <span>{statusText}</span>
+                          </span>
+
+                          {pickedLabel !== null && oppLabel !== null ? (
+                            <span className="font-mono text-[10px] sm:text-xs whitespace-nowrap">
+                              <span className="font-sans text-[10px] sm:text-[11px] font-semibold text-white mr-1">
+                                {pickedLabel}
+                              </span>
+                              <span className={cn('font-bold', pickedScoreClass)}>{pickedPts}</span>
+                              <span className="text-slate-600 mx-1 sm:mx-1.5">–</span>
+                              <span className="text-slate-400 font-medium">{oppPts}</span>
+                              <span className="font-sans text-[10px] sm:text-[11px] text-slate-500 ml-1">
+                                {oppLabel}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="font-mono text-[10px] sm:text-xs whitespace-nowrap">
+                              <span className="text-slate-400">
+                                {gameScore.awayLabel} {gameScore.awayScore} – {gameScore.homeScore} {gameScore.homeLabel}
+                              </span>
+                              {standing.totalNote && (
+                                <span className={cn('ml-1.5 sm:ml-2 font-semibold', pickedScoreClass)}>
+                                  {standing.totalNote}
+                                </span>
+                              )}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {prog && (
                       <div className="mt-2 space-y-1">
@@ -416,31 +561,34 @@ export function BetTicket({
 
         {/* Ticket Perforation & Notch Circles */}
         <div className="relative py-1">
-          <div className="border-t border-dashed border-slate-700/60 mx-6" />
-          <div className="absolute -left-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-950 border-r border-slate-800/40" />
-          <div className="absolute -right-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-950 border-l border-slate-800/40" />
+          <div className="border-t border-dashed border-slate-700/60 mx-4 sm:mx-6" />
+          <div className="absolute -left-2 sm:-left-3 top-1/2 -translate-y-1/2 w-4 h-4 sm:w-6 sm:h-6 rounded-full bg-slate-950 border-r border-slate-800/40" />
+          <div className="absolute -right-2 sm:-right-3 top-1/2 -translate-y-1/2 w-4 h-4 sm:w-6 sm:h-6 rounded-full bg-slate-950 border-l border-slate-800/40" />
         </div>
 
-        <div className="p-5 bg-slate-950/40">
-          <div className="flex justify-between items-center font-black text-sm uppercase tracking-wider text-slate-400">
-            <div className="flex items-center gap-2 min-w-0">
+        <div className="p-2.5 sm:p-5 bg-slate-950/40">
+          <div className="flex flex-col gap-1.5 sm:flex-row sm:justify-between sm:items-center font-black text-[11px] sm:text-sm uppercase tracking-wider text-slate-400">
+            <div className="flex items-center justify-between sm:justify-start gap-1.5 sm:gap-2 min-w-0">
               <p className="truncate">{ticketLabel}</p>
+              <div className="sm:hidden shrink-0 scale-90 origin-right">
+                {getBetStatusBadge(bet.status)}
+              </div>
               {isRealMoneyMode && bet.sportsbook && (
-                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 normal-case tracking-normal shrink-0">
+                <span className="hidden sm:inline text-[9px] font-bold px-1.5 py-0.5 rounded border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 normal-case tracking-normal shrink-0">
                   {bet.sportsbook}
                 </span>
               )}
               {isRealMoneyMode && bet.profitBoostPercent && bet.profitBoostPercent > 0 && (
-                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded border border-emerald-500/35 bg-emerald-500/15 text-emerald-300 normal-case tracking-normal tabular-nums shrink-0">
+                <span className="hidden sm:inline text-[9px] font-bold px-1.5 py-0.5 rounded border border-emerald-500/35 bg-emerald-500/15 text-emerald-300 normal-case tracking-normal tabular-nums shrink-0">
                   +{bet.profitBoostPercent}% Boost
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-3 shrink-0">
-              <p className="font-black font-mono tabular-nums text-slate-200">{ticketOdds > 0 ? `+${ticketOdds}` : ticketOdds}</p>
-              <div className="flex items-center gap-2">
+            <div className="flex items-center justify-between sm:justify-end gap-2 sm:gap-3 shrink-0">
+              <p className="font-black font-mono tabular-nums text-xs sm:text-sm text-slate-200">{ticketOdds > 0 ? `+${ticketOdds}` : ticketOdds}</p>
+              <div className="flex items-center gap-1.5 sm:gap-2">
                 {isParlay && bet.status !== 'pending' && <LegProgressBadge legs={legs} />}
-                {getBetStatusBadge(bet.status)}
+                <div className="hidden sm:block">{getBetStatusBadge(bet.status)}</div>
                 {canDelete && onDelete && (
                   <AlertDialog>
                     <AlertDialogTrigger asChild>
@@ -489,18 +637,28 @@ export function BetTicket({
               </div>
             </div>
           </div>
-          <div className="flex justify-between items-end mt-4 pt-4 border-t border-slate-800/50">
-            <div className="flex flex-col">
-              <span className="text-[10px] text-slate-500 uppercase font-black tracking-[0.2em]">Risk</span>
-              <span className="text-base font-black text-white font-mono tabular-nums drop-shadow-sm">
-                {isRealMoneyMode ? `$${bet.stake.toFixed(2)}` : `${bet.stake.toFixed(2)} coins`}
+          <div className="flex justify-between items-end gap-1.5 mt-2.5 pt-2.5 sm:mt-4 sm:pt-4 border-t border-slate-800/50">
+            <div className="flex flex-col min-w-0">
+              <span className="text-[9px] sm:text-[10px] text-slate-500 uppercase font-black tracking-[0.12em] sm:tracking-[0.2em]">Risk</span>
+              <span className="text-xs sm:text-base font-black text-white font-mono tabular-nums drop-shadow-sm truncate">
+                {isRealMoneyMode ? `$${bet.stake.toFixed(2)}` : (
+                  <>
+                    {bet.stake.toFixed(2)}
+                    <span className="hidden sm:inline"> coins</span>
+                  </>
+                )}
               </span>
             </div>
 
-            <div className="text-right flex flex-col">
-              <span className="text-[10px] text-slate-500 uppercase font-black tracking-[0.2em]">{toWinLabel}</span>
-              <span className="text-xl font-black text-emerald-400 drop-shadow-[0_0_10px_rgba(52,211,153,0.2)] font-mono tabular-nums italic">
-                {isRealMoneyMode ? `$${toWinAmount.toFixed(2)}` : `${toWinAmount.toFixed(2)} coins`}
+            <div className="text-right flex flex-col min-w-0">
+              <span className="text-[9px] sm:text-[10px] text-slate-500 uppercase font-black tracking-[0.12em] sm:tracking-[0.2em]">{toWinLabel}</span>
+              <span className="text-sm sm:text-xl font-black text-emerald-400 drop-shadow-[0_0_10px_rgba(52,211,153,0.2)] font-mono tabular-nums italic truncate">
+                {isRealMoneyMode ? `$${toWinAmount.toFixed(2)}` : (
+                  <>
+                    {toWinAmount.toFixed(2)}
+                    <span className="hidden sm:inline"> coins</span>
+                  </>
+                )}
               </span>
             </div>
           </div>

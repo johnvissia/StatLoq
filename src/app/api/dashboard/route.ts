@@ -42,11 +42,14 @@ export async function GET(request: NextRequest) {
       },
       {
         headers: {
-          'Cache-Control': hasAuth
-            ? 'private, no-store'
-            : payload.stats.firestoreDegraded || hasLiveWindow
-              ? 'public, s-maxage=60, stale-while-revalidate=120'
-              : CACHE_CONTROL_HEADER,
+          'Cache-Control':
+            hasAuth || payload.liveDegraded
+              ? 'private, no-store'
+              : payload.stats.firestoreDegraded
+                ? 'public, s-maxage=30, stale-while-revalidate=30'
+                : hasLiveWindow
+                  ? 'public, s-maxage=15, stale-while-revalidate=15'
+                  : CACHE_CONTROL_HEADER,
         },
       }
     );

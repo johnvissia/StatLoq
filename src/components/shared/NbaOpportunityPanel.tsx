@@ -1,11 +1,13 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import {
   TrendingUp,
   Clock,
   ChevronDown,
   AlertTriangle,
+  ArrowUpRight,
   Users,
   X,
 } from 'lucide-react';
@@ -120,6 +122,11 @@ function resolveDisplayTier(
     return { tier: 'possible_boost', label: 'Possible Boost' };
   }
 
+  // If historical split over a real sample shows no boost for this stat, don't oversell it
+  if (split && split.gamesWithout >= 3 && split.delta !== null && split.delta <= 0) {
+    return { tier: 'possible_boost', label: 'Possible Boost' };
+  }
+
   if (opp.tier === 'big_boost') {
     return { tier: 'big_boost', label: 'Big Boost' };
   }
@@ -159,20 +166,44 @@ function getTierStyles(tier: 'big_boost' | 'possible_boost' | 'boost' | 'watch')
   };
 }
 
-function getReasonPill(opp: BeneficiaryOpportunity): { label: string; className: string } {
+function getReasonPill(
+  opp: BeneficiaryOpportunity,
+  focusSplit: StatSplit | null
+): { label: string; className: string } {
   if (opp.isWatchOnly) {
     return {
       label: 'Game-Time Watch',
       className: 'bg-amber-500/10 text-amber-300 border-amber-500/25',
     };
   }
-  if (opp.sampleGamesWithout >= 4) {
+  const gamesOut = focusSplit?.gamesWithout ?? opp.sampleGamesWithout;
+  const delta = focusSplit?.delta ?? null;
+
+  if (gamesOut >= 4) {
+    if (delta !== null && delta <= 0) {
+      return {
+        label: 'No Proven Boost',
+        className: 'bg-white/[0.06] text-slate-300 border-white/10',
+      };
+    }
+    if (delta !== null && delta > 0) {
+      return {
+        label: 'Proven Role Bump',
+        className: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25',
+      };
+    }
     return {
-      label: 'Proven Role Bump',
-      className: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25',
+      label: 'Usage Opportunity',
+      className: 'bg-white/[0.06] text-slate-300 border-white/10',
     };
   }
-  if (opp.sampleGamesWithout >= 3) {
+  if (gamesOut >= 3) {
+    if (delta !== null && delta <= 0) {
+      return {
+        label: 'No Proven Boost',
+        className: 'bg-white/[0.06] text-slate-300 border-white/10',
+      };
+    }
     return {
       label: 'Early Split Trend',
       className: 'bg-sky-500/10 text-sky-300 border-sky-500/25',
@@ -200,7 +231,7 @@ export function OpportunityBreakdownCard({
   const resolved = resolveDisplayTier(opp, marketKey, line);
   const styles = getTierStyles(resolved.tier);
   const focusSplit: StatSplit | null = getSplitForMarket(opp, marketKey);
-  const reasonPill = getReasonPill(opp);
+  const reasonPill = getReasonPill(opp, focusSplit);
 
   const gamesOut = opp.sampleGamesWithout;
   const isSmallSample = gamesOut <= 2;
@@ -482,11 +513,13 @@ function formatAbsenceListSentence(opp: BeneficiaryOpportunity): string {
 }
 
 export function TeamOpportunityStrip({
+  gameId,
   awayTeam,
   homeTeam,
   awayLogo,
   homeLogo,
 }: {
+  gameId?: string;
   awayTeam: string;
   homeTeam: string;
   awayLogo?: string;
@@ -699,6 +732,13 @@ export function TeamOpportunityStrip({
                               Number.isFinite(b.minutesSplit.delta);
                             const minDelta = hasMinDelta ? (b.minutesSplit.delta as number) : null;
                             const shortSource = getShortPlayerName(b.splitSourceLabel);
+                            const propsHref = `/player-props?${new URLSearchParams({
+                              sport: 'NBA',
+                              ...(gameId ? { gameId } : {}),
+                              awayTeam,
+                              homeTeam,
+                              player: b.name,
+                            }).toString()}`;
 
                             const compRows = [
                               {
@@ -722,38 +762,63 @@ export function TeamOpportunityStrip({
 
                             return (
                               <div key={b.athleteId}>
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedOpp(isOpen ? null : rowKey)}
-                                  aria-expanded={isOpen}
-                                  className="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:bg-white/[0.02] transition-colors"
-                                >
-                                  <div className="min-w-0 text-sm text-white truncate">
-                                    <span className="font-medium">{b.name}</span>
+                                <div className="group/opp-row w-full py-2.5 flex items-center justify-between gap-3 hover:bg-white/[0.02] transition-colors">
+                                  <div className="min-w-0 flex items-center gap-2 text-sm text-white">
+                                    <Link
+                                      href={propsHref}
+                                      title={`View ${b.name} props for this game`}
+                                      className="inline-flex items-center gap-1 min-w-0 font-medium text-white hover:text-indigo-300 hover:underline underline-offset-2 decoration-indigo-400/70 transition-colors"
+                                    >
+                                      <span className="truncate">{b.name}</span>
+                                      <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-slate-500 group-hover/opp-row:text-indigo-400 transition-colors" />
+                                    </Link>
                                     {b.position && (
-                                      <span className="ml-2 text-xs text-slate-500">
+                                      <span className="text-xs text-slate-500 shrink-0">
                                         {b.position}
                                       </span>
                                     )}
                                   </div>
-                                  {minDelta !== null && (
-                                    <span
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedOpp(isOpen ? null : rowKey)}
+                                    aria-expanded={isOpen}
+                                    aria-label={`Toggle split chart for ${b.name}`}
+                                    className="flex-1 flex items-center justify-end gap-2 text-right min-w-[60px] py-0.5"
+                                  >
+                                    {minDelta !== null && (
+                                      <span
+                                        className={cn(
+                                          'text-sm font-mono font-medium tabular-nums shrink-0',
+                                          minDelta > 0 ? 'text-emerald-400' : 'text-slate-400'
+                                        )}
+                                      >
+                                        {formatDelta(minDelta)} min
+                                      </span>
+                                    )}
+                                    <ChevronDown
                                       className={cn(
-                                        'text-sm font-mono font-medium tabular-nums shrink-0',
-                                        minDelta > 0 ? 'text-emerald-400' : 'text-slate-400'
+                                        'h-3.5 w-3.5 text-slate-500 transition-transform duration-150 shrink-0',
+                                        isOpen && 'rotate-180 text-slate-300'
                                       )}
-                                    >
-                                      {formatDelta(minDelta)} min
-                                    </span>
-                                  )}
-                                </button>
+                                    />
+                                  </button>
+                                </div>
 
                                 {/* Inline In vs. Out Comparison Chart directly under this row */}
                                 {isOpen && (
                                   <div className="pb-3.5 pt-1 space-y-2.5 text-xs text-slate-400 leading-relaxed">
-                                    <p className="text-slate-300">
-                                      {formatAbsenceListSentence(b)}
-                                    </p>
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <p className="text-slate-300">
+                                        {formatAbsenceListSentence(b)}
+                                      </p>
+                                      <Link
+                                        href={propsHref}
+                                        className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-400 hover:text-indigo-300 hover:underline underline-offset-2 shrink-0 transition-colors"
+                                      >
+                                        <span>View props</span>
+                                        <ArrowUpRight className="h-3 w-3" />
+                                      </Link>
+                                    </div>
 
                                     {b.sampleGamesWithout === 0 ? (
                                       <p>

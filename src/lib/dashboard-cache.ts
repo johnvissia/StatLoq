@@ -7,6 +7,7 @@ import { sportNameMapping } from '@/lib/sports';
 import { getConference } from '@/lib/ncaa-conferences';
 import { power4TeamNames } from '@/lib/power-4-teams';
 import { normalizeTeamName } from '@/lib/team-names';
+import { isLiveStateRegression } from '@/lib/live-score-guard';
 
 export const DASHBOARD_CACHE_TAG = 'dashboard-slate-v2';
 export const DASHBOARD_TTL_SECONDS = 900; // 15 minutes (saves ~80% of Firestore reads vs 3m)
@@ -64,6 +65,7 @@ export interface DashboardPayload {
   games: Game[];
   cachedAt: string;
   stale?: boolean;
+  liveDegraded?: boolean;
   stats: {
     totalGames: number;
     espnGames: number;
@@ -96,7 +98,7 @@ const LOGO_SPORTS = [
   'soccer/uefa.champions',
 ];
 
-const LIVE_SCORE_TTL_MS = 60_000; // 60s refresh for live/in-progress games (0 Firestore reads!)
+const LIVE_SCORE_TTL_MS = 20_000; // 20s refresh for live/in-progress games (0 Firestore reads!)
 const STALE_OVERLAY_TTL_MS = 5 * 60_000; // 5m refresh for missing pregame odds / stale statuses (0 Firestore reads!)
 const SOCCER_STANDINGS_TTL_MS = 60 * 60_000; // 1h cache for soccer table positions (0 Firestore reads!)
 const LIVE_SCORE_CACHE_KEY = '__statloqLiveEspnScores__';
@@ -493,6 +495,7 @@ async function overlayLiveEspnScores(payload: DashboardPayload): Promise<Dashboa
 
   const cache = getLiveScoreCache();
   const mergedPatches = new Map<string, LiveScorePatch>();
+  let liveDegraded = false;
 
   await Promise.allSettled(
     Array.from(sportNeeds.entries()).map(async ([sport, need]) => {
@@ -515,9 +518,25 @@ async function overlayLiveEspnScores(payload: DashboardPayload): Promise<Dashboa
             return;
           }
 
+          const applyCachedFallback = () => {
+            if (cached && cached.byId.size > 0) {
+              // Keep last-known-good live scores instead of dropping back to an old snapshot
+              for (const [id, patch] of cached.byId.entries()) mergedPatches.set(id, patch);
+            }
+            if (need.hasLive) {
+              liveDegraded = true;
+            }
+          };
+
           try {
-            const res = await fetch(`${src.url}?dates=${dt}&limit=100`, { cache: 'no-store' });
-            if (!res.ok) return;
+            const res = await fetch(`${src.url}?dates=${dt}&limit=100`, {
+              cache: 'no-store',
+              signal: AbortSignal.timeout(5000),
+            });
+            if (!res.ok) {
+              applyCachedFallback();
+              return;
+            }
             const data = await res.json();
             const byId = new Map<string, LiveScorePatch>();
             for (const ev of data?.events || []) {
@@ -526,6 +545,7 @@ async function overlayLiveEspnScores(payload: DashboardPayload): Promise<Dashboa
               const home = comp.competitors?.find((c: any) => c.homeAway === 'home');
               const away = comp.competitors?.find((c: any) => c.homeAway === 'away');
               if (!home || !away) continue;
+              const id = String(ev.id);
               const espnOddsParsed = parseEspnOdds(comp, home, away);
               const homeRecord = isSoccer
                 ? lookupSoccerPosition(soccerStandings, String(home.team?.id || home.id || ''), String(home.team?.displayName || ''))
@@ -533,7 +553,7 @@ async function overlayLiveEspnScores(payload: DashboardPayload): Promise<Dashboa
               const awayRecord = isSoccer
                 ? lookupSoccerPosition(soccerStandings, String(away.team?.id || away.id || ''), String(away.team?.displayName || ''))
                 : parseEspnTeamRecord(away);
-              const patch: LiveScorePatch = {
+              let patch: LiveScorePatch = {
                 liveScore: {
                   home: isNaN(parseInt(home.score, 10)) ? 0 : parseInt(home.score, 10),
                   away: isNaN(parseInt(away.score, 10)) ? 0 : parseInt(away.score, 10),
@@ -545,31 +565,45 @@ async function overlayLiveEspnScores(payload: DashboardPayload): Promise<Dashboa
                 ...(awayRecord ? { awayRecord } : {}),
                 ...(espnOddsParsed ? { odds: espnOddsParsed.odds, allOdds: espnOddsParsed.allOdds } : {}),
               };
-              byId.set(String(ev.id), patch);
-              mergedPatches.set(String(ev.id), patch);
+              const prevPatch = cached?.byId.get(id);
+              if (prevPatch && isLiveStateRegression(prevPatch, patch)) {
+                patch = {
+                  ...patch,
+                  liveScore: prevPatch.liveScore,
+                  statusDetail: prevPatch.statusDetail,
+                  statusState: prevPatch.statusState,
+                  completed: prevPatch.completed,
+                };
+              }
+              byId.set(id, patch);
+              mergedPatches.set(id, patch);
             }
             cache.set(cacheKey, { expiresAt: now + ttl, byId });
           } catch {
-            // Non-fatal: keep snapshot state if ESPN temporarily fails
+            applyCachedFallback();
           }
         })
       );
     })
   );
 
-  if (mergedPatches.size === 0) return payload;
+  if (mergedPatches.size === 0) {
+    return liveDegraded ? { ...payload, liveDegraded: true } : payload;
+  }
   return {
     ...payload,
+    ...(liveDegraded ? { liveDegraded: true } : {}),
     games: payload.games.map(g => {
       const patch = mergedPatches.get(g.id);
       if (!patch) return g;
 
+      const regressed = isLiveStateRegression(g, patch);
       const updated: Game = {
         ...g,
-        liveScore: patch.liveScore,
-        statusDetail: patch.statusDetail,
-        statusState: patch.statusState,
-        completed: patch.completed,
+        liveScore: regressed ? g.liveScore : patch.liveScore,
+        statusDetail: regressed ? g.statusDetail : patch.statusDetail,
+        statusState: regressed ? g.statusState : patch.statusState,
+        completed: regressed ? g.completed : patch.completed,
         homeTeam: patch.homeRecord ? { ...g.homeTeam, record: patch.homeRecord } : g.homeTeam,
         awayTeam: patch.awayRecord ? { ...g.awayTeam, record: patch.awayRecord } : g.awayTeam,
       };

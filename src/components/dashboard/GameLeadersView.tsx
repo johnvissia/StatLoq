@@ -17,12 +17,12 @@ const LeaderStat = ({ label, value }: { label: string; value?: string; }) => (
 
 export function GameLeadersView({ game }: { game: Game }) {
     return (
-        <div className="p-4 bg-slate-900 rounded-lg">
-             <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6">
+        <div className="p-3 sm:p-4 bg-slate-900 rounded-lg">
+             <div className="grid grid-cols-2 gap-x-3 sm:gap-x-8 gap-y-4 sm:gap-y-6">
                 {/* Away Team Leaders */}
-                <div className="space-y-4">
-                    <h3 className="font-bold text-lg text-center">{game.awayTeam.name}</h3>
-                    <div className="space-y-3">
+                <div className="space-y-3 sm:space-y-4 min-w-0">
+                    <h3 className="font-bold text-sm sm:text-lg text-center truncate">{game.awayTeam.name}</h3>
+                    <div className="space-y-2.5 sm:space-y-3">
                         <LeaderStat 
                             label="Leading Scorer"
                             value={game.awayTeam.leadingScorer}
@@ -39,9 +39,9 @@ export function GameLeadersView({ game }: { game: Game }) {
                 </div>
 
                 {/* Home Team Leaders */}
-                <div className="space-y-4">
-                    <h3 className="font-bold text-lg text-center">{game.homeTeam.name}</h3>
-                     <div className="space-y-3">
+                <div className="space-y-3 sm:space-y-4 min-w-0">
+                    <h3 className="font-bold text-sm sm:text-lg text-center truncate">{game.homeTeam.name}</h3>
+                     <div className="space-y-2.5 sm:space-y-3">
                         <LeaderStat 
                             label="Leading Scorer"
                             value={game.homeTeam.leadingScorer}

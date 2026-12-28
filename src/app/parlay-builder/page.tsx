@@ -370,6 +370,7 @@ export default function ParlayBuilderPage() {
   const [legCount, setLegCount] = useState<number>(3);
   const [customLegInput, setCustomLegInput] = useState<string>('');
   const [hitRateFilter, setHitRateFilter] = useState<HitRateFilter>('5/5');
+  const [selectedDates, setSelectedDates] = useState<string[]>([]);
   const [customMinHits, setCustomMinHits] = useState<number>(7);
   const [customWindowGames, setCustomWindowGames] = useState<number>(10);
   const [selectedGames, setSelectedGames] = useState<string[]>([]);
@@ -381,6 +382,7 @@ export default function ParlayBuilderPage() {
   const [showQualifyingPool, setShowQualifyingPool] = useState<boolean>(false);
   const [poolSort, setPoolSort] = useState<CandidateSortMode>('ev');
   const [gamesOpen, setGamesOpen] = useState(false);
+  const [datesOpen, setDatesOpen] = useState(false);
   const [activeGameLeague, setActiveGameLeague] = useState<ActivePropSport | null>(null);
   const [statMenuOpen, setStatMenuOpen] = useState(false);
   const [statMenuSport, setStatMenuSport] = useState<ActivePropSport | null>(null);
@@ -744,14 +746,60 @@ export default function ParlayBuilderPage() {
 
   const gamesWithPropsCount = rawPropsByGame.size;
 
+  const availableDates = useMemo(() => {
+    const counts = new Map<string, { key: string; label: string; count: number }>();
+    for (const g of activeGameTiles) {
+      const d = new Date(g.commenceTime);
+      if (isNaN(d.getTime())) continue;
+      const key = d.toLocaleDateString('en-CA');
+      const existing = counts.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        const label = d.toLocaleDateString('en-US', {
+          weekday: 'short',
+          month: 'numeric',
+          day: 'numeric',
+        });
+        counts.set(key, { key, label, count: 1 });
+      }
+    }
+    return Array.from(counts.values()).sort((a, b) => a.key.localeCompare(b.key));
+  }, [activeGameTiles]);
+
+  const datesButtonLabel = useMemo(() => {
+    if (selectedDates.length === 0) return 'All Dates';
+    if (selectedDates.length === 1) {
+      return availableDates.find(d => d.key === selectedDates[0])?.label || selectedDates[0];
+    }
+    return `${selectedDates.length} Dates Selected`;
+  }, [selectedDates, availableDates]);
+
+  const dateFilteredGameIds = useMemo(() => {
+    if (selectedDates.length === 0) return null;
+    const dateSet = new Set(selectedDates);
+    return activeGameTiles
+      .filter(g => dateSet.has(new Date(g.commenceTime).toLocaleDateString('en-CA')))
+      .map(g => g.id);
+  }, [activeGameTiles, selectedDates]);
+
+  const effectiveSelectedGames = useMemo(() => {
+    if (selectedGames.length > 0) return selectedGames;
+    if (dateFilteredGameIds === null) return [];
+    return dateFilteredGameIds.length > 0 ? dateFilteredGameIds : ['__no_games_on_date__'];
+  }, [selectedGames, dateFilteredGameIds]);
+
   const groupedGames = useMemo(() => {
+    const allowedIds = dateFilteredGameIds !== null ? new Set(dateFilteredGameIds) : null;
     const groups: Array<{ sport: ActivePropSport; games: GameTile[] }> = [];
     for (const league of LEAGUE_ORDER) {
-      const games = activeGameTiles.filter(g => g.sport === league);
+      const games = activeGameTiles.filter(
+        g => g.sport === league && (!allowedIds || allowedIds.has(g.id))
+      );
       if (games.length > 0) groups.push({ sport: league, games });
     }
     return groups;
-  }, [activeGameTiles]);
+  }, [activeGameTiles, dateFilteredGameIds]);
 
   // Determine unique players across games with props that need server-side roster + gamelog resolution
   const activeGamesWithProps = useMemo(
@@ -1036,7 +1084,7 @@ export default function ParlayBuilderPage() {
       getQualifyingCandidates(
         candidatePool,
         hitRateFilter,
-        selectedGames,
+        effectiveSelectedGames,
         'all',
         propTypeFilter,
         effectivePoolSort,
@@ -1048,7 +1096,7 @@ export default function ParlayBuilderPage() {
     [
       candidatePool,
       hitRateFilter,
-      selectedGames,
+      effectiveSelectedGames,
       propTypeFilter,
       effectivePoolSort,
       effectiveSelectedTeam,
@@ -1065,7 +1113,7 @@ export default function ParlayBuilderPage() {
     const base = getQualifyingCandidates(
       candidatePool,
       hitRateFilter,
-      selectedGames,
+      effectiveSelectedGames,
       'all',
       propTypeFilter,
       effectiveReplaceSort,
@@ -1084,7 +1132,7 @@ export default function ParlayBuilderPage() {
     replaceLegIdx,
     candidatePool,
     hitRateFilter,
-    selectedGames,
+    effectiveSelectedGames,
     propTypeFilter,
     effectiveReplaceSort,
     effectiveSelectedTeam,
@@ -1156,7 +1204,7 @@ export default function ParlayBuilderPage() {
       const nextLegs = overrides?.legCount ?? legCount;
       const nextHit = overrides?.hitRateFilter ?? hitRateFilter;
       const nextCustomHit = overrides?.customHitRate ?? customHitRate;
-      const nextGames = overrides?.selectedGames ?? selectedGames;
+      const nextGames = overrides?.selectedGames ?? effectiveSelectedGames;
       const nextTeam =
         nextGames.length === 1
           ? (overrides?.selectedTeam ?? selectedTeam)
@@ -1208,6 +1256,7 @@ export default function ParlayBuilderPage() {
       lockedIds,
       propTypeFilter,
       requireUniquePlayers,
+      effectiveSelectedGames,
       selectedGames,
       selectedStatSport,
       selectedStats,
@@ -1886,6 +1935,115 @@ export default function ParlayBuilderPage() {
             )}
           </div>
 
+          {/* Date Filter (expandable multi-select dropdown matching Game and Stats) */}
+          {availableDates.length > 0 && (
+            <div className="space-y-2.5 pt-4 border-t border-white/5">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400 block">
+                Date
+              </span>
+              <Popover open={datesOpen} onOpenChange={setDatesOpen}>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    className={`w-full h-[36px] px-3 rounded-lg border border-white/5 text-xs font-medium flex items-center justify-between gap-2 transition-colors ${
+                      selectedDates.length > 0
+                        ? 'bg-white/[0.08] text-[#F8FAFC]'
+                        : 'bg-white/[0.03] text-slate-300 hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    <span className="truncate">{datesButtonLabel}</span>
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent
+                  align="start"
+                  className="w-64 max-w-[calc(100vw-2rem)] p-0 bg-[#111520] border-white/10 text-slate-200 shadow-2xl"
+                >
+                  <div className="px-3 py-2 border-b border-white/5 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                      Select Dates
+                    </span>
+                    {selectedDates.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedDates([]);
+                          setSelectedGames([]);
+                          setSelectedTeam('all');
+                          if (candidatePool.length > 0) {
+                            runGenerate({
+                              selectedGames: [],
+                              selectedTeam: 'all',
+                              keepLocks: false,
+                            });
+                          }
+                        }}
+                        className="text-xs text-slate-300 hover:text-[#F8FAFC] font-medium shrink-0"
+                      >
+                        All Dates
+                      </button>
+                    )}
+                  </div>
+                  <div className="p-1.5 space-y-0.5">
+                    {availableDates.map(d => {
+                      const isSelected = selectedDates.includes(d.key);
+                      return (
+                        <button
+                          key={d.key}
+                          type="button"
+                          onClick={() => {
+                            const rawNext = isSelected
+                              ? selectedDates.filter(k => k !== d.key)
+                              : [...selectedDates, d.key];
+                            const nextDates =
+                              rawNext.length === availableDates.length ? [] : rawNext;
+                            setSelectedDates(nextDates);
+                            setSelectedGames([]);
+                            setSelectedTeam('all');
+                            if (candidatePool.length > 0) {
+                              let nextGames: string[] = [];
+                              if (nextDates.length > 0) {
+                                const nextSet = new Set(nextDates);
+                                const ids = activeGameTiles
+                                  .filter(g => nextSet.has(new Date(g.commenceTime).toLocaleDateString('en-CA')))
+                                  .map(g => g.id);
+                                nextGames = ids.length > 0 ? ids : ['__no_games_on_date__'];
+                              }
+                              runGenerate({
+                                selectedGames: nextGames,
+                                selectedTeam: 'all',
+                                keepLocks: false,
+                              });
+                            }
+                          }}
+                          className="w-full px-2.5 py-2 rounded-md flex items-center justify-between gap-2 text-xs hover:bg-white/[0.06] transition-colors text-left"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`h-4 w-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                                isSelected
+                                  ? 'bg-indigo-600 border-indigo-500 text-white'
+                                  : 'border-white/20 bg-white/[0.02]'
+                              }`}
+                            >
+                              {isSelected && <Check className="w-3 h-3" />}
+                            </span>
+                            <span className={isSelected ? 'text-white font-semibold' : 'text-slate-300'}>
+                              {d.label}
+                            </span>
+                          </div>
+                          <span className="text-[11px] font-mono text-slate-500 tabular-nums shrink-0">
+                            {d.count} {d.count === 1 ? 'game' : 'games'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </PopoverContent>
+              </Popover>
+            </div>
+          )}
+
           {/* Game Filter (always visible) */}
           <div className="space-y-2.5 pt-4 border-t border-white/5">
             <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400 block">
@@ -1939,7 +2097,13 @@ export default function ParlayBuilderPage() {
                         setSelectedGames([]);
                         setSelectedTeam('all');
                         if (candidatePool.length > 0) {
-                          runGenerate({ selectedGames: [], selectedTeam: 'all', keepLocks: false });
+                          const fallbackGames =
+                            dateFilteredGameIds !== null
+                              ? dateFilteredGameIds.length > 0
+                                ? dateFilteredGameIds
+                                : ['__no_games_on_date__']
+                              : [];
+                          runGenerate({ selectedGames: fallbackGames, selectedTeam: 'all', keepLocks: false });
                         }
                       }}
                       className="text-xs text-slate-300 hover:text-[#F8FAFC] font-medium shrink-0"
@@ -2605,32 +2769,43 @@ export default function ParlayBuilderPage() {
                             setExpandedLegId(isExpanded ? null : leg.id);
                           }
                         }}
-                        className="group px-5 py-3.5 flex items-center justify-between gap-4 cursor-pointer hover:bg-white/[0.02] transition-colors focus:outline-none focus-visible:bg-white/[0.04]"
+                        className="group px-3.5 sm:px-5 py-3 sm:py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4 cursor-pointer hover:bg-white/[0.02] transition-colors focus:outline-none focus-visible:bg-white/[0.04]"
                       >
                         {/* Left: Jersey + Name · TEAM + Prop · Alt · Matchup */}
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                          <JerseyBadge meta={leg.meta} />
+                        <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+                          <div className="shrink-0 mt-0.5 sm:mt-0">
+                            <JerseyBadge meta={leg.meta} />
+                          </div>
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="text-sm font-semibold text-[#F8FAFC] truncate">
-                                {leg.playerName}
-                              </span>
-                              {teamBadge && (
-                                <span className="text-xs font-medium text-slate-500 shrink-0">
-                                  · {teamBadge}
+                            <div className="flex items-baseline justify-between gap-2 min-w-0">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="text-sm font-semibold text-[#F8FAFC] leading-tight sm:truncate">
+                                  {leg.playerName}
                                 </span>
-                              )}
+                                {teamBadge && (
+                                  <span className="text-xs font-medium text-slate-500 shrink-0">
+                                    · {teamBadge}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="sm:hidden text-sm font-semibold font-mono text-[#F8FAFC] tabular-nums whitespace-nowrap shrink-0">
+                                {oddsLabel}
+                              </span>
                             </div>
-                            <div className="flex items-center gap-1.5 text-xs text-slate-400 mt-0.5 min-w-0 truncate">
-                              <span className="text-slate-300 truncate">{leg.displayProp}</span>
+                            <div className="flex flex-wrap sm:flex-nowrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-400 mt-0.5 min-w-0">
+                              <span className="text-slate-200 font-medium sm:font-normal sm:text-slate-300">
+                                {leg.displayProp}
+                              </span>
                               {leg.isAlt && (
                                 <>
                                   <span className="text-slate-600 shrink-0">·</span>
                                   <span className="text-slate-500 shrink-0">Alt</span>
                                 </>
                               )}
-                              <span className="text-slate-600 shrink-0">·</span>
-                              <span className="text-slate-500 truncate">{formatShortMatchup(leg)}</span>
+                              <span className="hidden sm:inline text-slate-600 shrink-0">·</span>
+                              <span className="w-full sm:w-auto text-[11px] sm:text-xs text-slate-500 sm:truncate">
+                                {formatShortMatchup(leg)}
+                              </span>
                             </div>
                             {underTrapOpp && (
                               <div className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-300 max-w-full">
@@ -2646,42 +2821,44 @@ export default function ParlayBuilderPage() {
                         </div>
 
                         {/* Right: Single horizontal line — Hit Rate + Odds + (Pro EV) + Ghost Icons */}
-                        <div className="flex items-center gap-3 sm:gap-4 shrink-0">
-                          <span className="text-xs font-medium text-emerald-400 tabular-nums whitespace-nowrap">
-                            {compactHit}
-                          </span>
+                        <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-4 pl-[52px] sm:pl-0 shrink-0">
+                          <div className="flex items-center gap-3 shrink-0">
+                            <span className="text-xs font-medium text-emerald-400 tabular-nums whitespace-nowrap">
+                              {compactHit}
+                            </span>
 
-                          <span className="text-sm font-semibold text-[#F8FAFC] tabular-nums whitespace-nowrap min-w-[40px] text-right">
-                            {oddsLabel}
-                          </span>
+                            <span className="hidden sm:inline text-sm font-semibold text-[#F8FAFC] tabular-nums whitespace-nowrap min-w-[40px] text-right">
+                              {oddsLabel}
+                            </span>
 
-                          {isPro && (
-                            <Popover>
-                              <PopoverTrigger asChild>
-                                <button
-                                  type="button"
+                            {isPro && (
+                              <Popover>
+                                <PopoverTrigger asChild>
+                                  <button
+                                    type="button"
+                                    onClick={e => e.stopPropagation()}
+                                    className={`inline-flex items-center gap-1 text-xs font-medium tabular-nums whitespace-nowrap transition-opacity hover:opacity-80 ${evTextClass}`}
+                                  >
+                                    <span>{evCompact}</span>
+                                    <Info className="w-3 h-3 opacity-60 hidden sm:inline" />
+                                  </button>
+                                </PopoverTrigger>
+                                <PopoverContent
+                                  align="end"
                                   onClick={e => e.stopPropagation()}
-                                  className={`hidden sm:inline-flex items-center gap-1 text-xs font-medium tabular-nums whitespace-nowrap transition-opacity hover:opacity-80 ${evTextClass}`}
+                                  className="w-72 max-w-[calc(100vw-2rem)] bg-[#111520] border-white/10 text-slate-100 shadow-2xl p-3.5 space-y-1.5"
                                 >
-                                  <span>{evCompact}</span>
-                                  <Info className="w-3 h-3 opacity-60" />
-                                </button>
-                              </PopoverTrigger>
-                              <PopoverContent
-                                align="end"
-                                onClick={e => e.stopPropagation()}
-                                className="w-72 max-w-[calc(100vw-2rem)] bg-[#111520] border-white/10 text-slate-100 shadow-2xl p-3.5 space-y-1.5"
-                              >
-                                <div className="text-xs font-semibold text-[#F8FAFC]">Estimated Value</div>
-                                <p className="text-xs text-slate-300 leading-relaxed">
-                                  {formatEvTooltip(leg)}
-                                </p>
-                                <p className="text-[11px] text-slate-500">
-                                  Positive (%) means this trend hits more often than the odds imply.
-                                </p>
-                              </PopoverContent>
-                            </Popover>
-                          )}
+                                  <div className="text-xs font-semibold text-[#F8FAFC]">Estimated Value</div>
+                                  <p className="text-xs text-slate-300 leading-relaxed">
+                                    {formatEvTooltip(leg)}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500">
+                                    Positive (%) means this trend hits more often than the odds imply.
+                                  </p>
+                                </PopoverContent>
+                              </Popover>
+                            )}
+                          </div>
 
                           <div className="flex items-center gap-0.5 pl-1 border-l border-white/5">
                             {(() => {
@@ -2872,39 +3049,51 @@ export default function ParlayBuilderPage() {
                       return (
                         <div
                           key={c.id}
-                          className={`px-5 py-2.5 flex items-center justify-between gap-3 transition-colors ${
+                          className={`px-3.5 sm:px-5 py-3 sm:py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 transition-colors ${
                             onSlip ? 'bg-white/[0.03]' : 'hover:bg-white/[0.02]'
                           }`}
                         >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <JerseyBadge meta={c.meta} />
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 min-w-0 truncate">
-                                <span className="text-xs font-semibold text-[#F8FAFC] truncate">{c.playerName}</span>
-                                {c.meta?.teamAbbr && (
-                                  <span className="text-[11px] font-medium text-slate-500 shrink-0">
-                                    · {c.meta.teamAbbr}
+                          <div className="flex items-start sm:items-center gap-2.5 min-w-0 flex-1">
+                            <div className="shrink-0 mt-0.5 sm:mt-0">
+                              <JerseyBadge meta={c.meta} />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-baseline justify-between gap-2 min-w-0">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="text-xs sm:text-xs font-semibold text-[#F8FAFC] leading-tight sm:truncate">
+                                    {c.playerName}
                                   </span>
-                                )}
-                                {onSlip && (
-                                  <span className="text-[10px] font-medium text-slate-400 shrink-0">
-                                    · In Parlay
-                                  </span>
-                                )}
+                                  {c.meta?.teamAbbr && (
+                                    <span className="text-[11px] font-medium text-slate-500 shrink-0">
+                                      · {c.meta.teamAbbr}
+                                    </span>
+                                  )}
+                                  {onSlip && (
+                                    <span className="text-[10px] font-medium text-slate-400 shrink-0">
+                                      · In Parlay
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="sm:hidden text-xs font-semibold font-mono text-[#F8FAFC] tabular-nums whitespace-nowrap shrink-0">
+                                  {formatOdds(c.odds)}
+                                </span>
                               </div>
-                              <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                                <span className="text-slate-300">{c.displayProp}</span>
+                              <p className="text-[11px] text-slate-400 sm:truncate mt-0.5 leading-snug">
+                                <span className="text-slate-200 sm:text-slate-300 font-medium sm:font-normal">{c.displayProp}</span>
                                 {c.isAlt && <span className="text-slate-500"> · Alt</span>}
-                                <span className="text-slate-500"> · {formatShortMatchup(c)}</span>
+                                <span className="block sm:inline text-slate-500">
+                                  <span className="hidden sm:inline"> · </span>
+                                  {formatShortMatchup(c)}
+                                </span>
                               </p>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-3 shrink-0">
+                          <div className="flex items-center gap-3 pl-[50px] sm:pl-0 shrink-0">
                             <span className="text-xs font-medium text-emerald-400 tabular-nums whitespace-nowrap">
                               {compactHit}
                             </span>
-                            <span className="text-xs font-semibold text-[#F8FAFC] tabular-nums whitespace-nowrap min-w-[36px] text-right">
+                            <span className="hidden sm:inline text-xs font-semibold text-[#F8FAFC] tabular-nums whitespace-nowrap min-w-[36px] text-right">
                               {formatOdds(c.odds)}
                             </span>
                             {isPro && (
@@ -3041,26 +3230,28 @@ export default function ParlayBuilderPage() {
                     }`}
                   >
                     <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <JerseyBadge meta={c.meta} />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 min-w-0 truncate">
-                            <span className="text-xs font-semibold text-[#F8FAFC] truncate">{c.playerName}</span>
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <div className="shrink-0 mt-0.5">
+                          <JerseyBadge meta={c.meta} />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                            <span className="text-xs font-semibold text-[#F8FAFC] leading-tight">{c.playerName}</span>
                             {c.meta?.teamAbbr && (
                               <span className="text-[11px] font-medium text-slate-500 shrink-0">
                                 · {c.meta.teamAbbr}
                               </span>
                             )}
                           </div>
-                          <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                            <span className="text-slate-300">{c.displayProp}</span>
+                          <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                            <span className="text-slate-200 font-medium">{c.displayProp}</span>
                             {c.isAlt && <span className="text-slate-500"> · Alt</span>}
-                            <span className="text-slate-500"> · {formatShortMatchup(c)}</span>
+                            <span className="block text-slate-500">{formatShortMatchup(c)}</span>
                           </p>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-3 pl-10">
+                      <div className="flex items-center gap-3 pl-[50px]">
                         <span className="text-[11px] font-medium text-emerald-400 tabular-nums">
                           {compactHit}
                         </span>

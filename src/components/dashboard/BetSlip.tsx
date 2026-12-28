@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { X, Ticket, BookOpen, TrendingUp, ChevronRight, ChevronLeft } from 'lucide-react';
+import { X, Ticket, BookOpen, TrendingUp, ChevronRight, ChevronLeft, ChevronUp, ChevronDown } from 'lucide-react';
 import { calculateParlay } from '@/lib/parlay';
 import { americanToDecimal } from '@/context/OddsFormatContext';
 import { useToast } from '@/hooks/use-toast';
@@ -18,11 +18,13 @@ import { useFirestore, useUser, useDoc, useMemoFirebase } from '@/firebase';
 import { doc } from 'firebase/firestore';
 import type { UserProfile } from '@/lib/types';
 import { cn } from '@/lib/utils';
+import { useIsMobile } from '@/hooks/use-mobile';
 
 export function BetSlip() {
   const { picks, removePick, clearPicks, updatePickOdds } = useBetSlip();
   const { isRealMoneyMode } = useAppMode();
   const { formatOdds } = useOddsFormat();
+  const isMobile = useIsMobile();
   const [stake, setStake] = useState('');
   const [sportsbook, setSportsbook] = useState('');
   const [profitBoost, setProfitBoost] = useState('');
@@ -48,6 +50,7 @@ export function BetSlip() {
   const [isDragging, setIsDragging] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
+  const [isMobileExpanded, setIsMobileExpanded] = useState(false);
   const [dockSide, setDockSide] = useState<'left' | 'right'>('right');
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const positionRef = useRef({ x: 0, y: 0 });
@@ -73,9 +76,16 @@ export function BetSlip() {
     setPosition(next);
   }, []);
 
-  // Position the slip at the bottom-right corner whenever it first opens from empty.
+  // Position the slip at the bottom-right corner whenever it first opens from empty (desktop only).
   useEffect(() => {
-    if (picks.length > 0 && !isMinimized && slipRef.current && !hasPositionedRef.current) {
+    if (picks.length === 0) {
+      hasPositionedRef.current = false;
+      setIsMinimized(false);
+      setIsMobileExpanded(false);
+      return;
+    }
+
+    if (!isMobile && !isMinimized && slipRef.current && !hasPositionedRef.current) {
       const { innerWidth, innerHeight } = window;
       const { offsetWidth, offsetHeight } = slipRef.current;
       updatePosition({
@@ -84,11 +94,8 @@ export function BetSlip() {
       });
       setDockSide('right');
       hasPositionedRef.current = true;
-    } else if (picks.length === 0) {
-      hasPositionedRef.current = false;
-      setIsMinimized(false);
     }
-  }, [picks.length, isMinimized, updatePosition]);
+  }, [picks.length, isMinimized, isMobile, updatePosition]);
 
   const handleMinimize = (side?: 'left' | 'right') => {
     const resolvedSide =
@@ -201,6 +208,7 @@ export function BetSlip() {
   }, [isResizing, handleResizeMove, handleResizeEnd]);
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isMobile) return;
     // Only allow dragging from the header, not on buttons inside it
     if ((e.target as HTMLElement).closest('button')) {
       return;
@@ -459,7 +467,46 @@ export function BetSlip() {
     return null; // Don't show the bet slip if it's empty
   }
 
-  if (isMinimized) {
+  // On mobile, keep the slip collapsed into a compact bottom bar until the user taps it.
+  if (isMobile && !isMobileExpanded) {
+    return (
+      <button
+        type="button"
+        onClick={() => setIsMobileExpanded(true)}
+        aria-expanded={false}
+        aria-label={`Open bet slip (${picks.length} ${picks.length === 1 ? 'pick' : 'picks'})`}
+        className={cn(
+          'md:hidden fixed z-[90] left-3 right-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] h-12 px-4 rounded-xl border shadow-xl backdrop-blur-md flex items-center justify-between transition-colors active:scale-[0.99]',
+          isRealMoneyMode
+            ? 'bg-slate-950/95 border-emerald-500/40 text-white'
+            : 'bg-slate-950/95 border-slate-700/80 text-white'
+        )}
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Ticket
+            className={cn(
+              'h-4 w-4 shrink-0',
+              isRealMoneyMode ? 'text-emerald-400' : 'text-[#01BDC6]'
+            )}
+          />
+          <span className="text-sm font-bold tracking-tight">Bet Slip</span>
+          <span
+            className={cn(
+              'min-w-[22px] h-[22px] px-1.5 rounded-full text-xs font-bold font-mono tabular-nums flex items-center justify-center',
+              isRealMoneyMode
+                ? 'bg-emerald-500 text-slate-950'
+                : 'bg-[#01BDC6] text-slate-950'
+            )}
+          >
+            {picks.length}
+          </span>
+        </div>
+        <ChevronUp className="h-4 w-4 text-slate-400 shrink-0" />
+      </button>
+    );
+  }
+
+  if (!isMobile && isMinimized) {
     const tabTop =
       typeof window !== 'undefined'
         ? Math.max(72, Math.min(position.y, window.innerHeight - 140))
@@ -503,13 +550,21 @@ export function BetSlip() {
   }
 
   return (
-    <Card
-      ref={slipRef}
-      className={cn(
-        "fixed z-[90] flex flex-col max-md:!w-auto max-md:!h-auto max-md:!left-3 max-md:!right-3 max-md:!top-auto max-md:bottom-[calc(4.5rem+env(safe-area-inset-bottom))] max-md:max-h-[72dvh] max-md:overflow-y-auto",
-        isDragging || isResizing ? 'shadow-2xl' : 'shadow-lg',
-        isDragging && 'cursor-grabbing'
+    <>
+      {isMobile && isMobileExpanded && (
+        <div
+          className="md:hidden fixed inset-0 z-[89] bg-black/50 backdrop-blur-[1px]"
+          onClick={() => setIsMobileExpanded(false)}
+          aria-hidden="true"
+        />
       )}
+      <Card
+        ref={slipRef}
+        className={cn(
+          "fixed z-[90] flex flex-col max-md:!w-auto max-md:!h-auto max-md:!left-3 max-md:!right-3 max-md:!top-auto max-md:bottom-[calc(4.5rem+env(safe-area-inset-bottom))] max-md:max-h-[72dvh] max-md:overflow-y-auto",
+          isDragging || isResizing ? 'shadow-2xl' : 'shadow-lg',
+          isDragging && 'cursor-grabbing'
+        )}
       style={{
         top: `${position.y}px`,
         left: `${position.x}px`,
@@ -560,8 +615,16 @@ export function BetSlip() {
       </div>
 
       <CardHeader
-        className="flex flex-row items-center justify-between p-4 pb-3 cursor-grab shrink-0"
+        className={cn(
+          "flex flex-row items-center justify-between p-4 pb-3 shrink-0",
+          isMobile ? "cursor-pointer" : "cursor-grab"
+        )}
         onMouseDown={handleMouseDown}
+        onClick={(e) => {
+          if (isMobile && !(e.target as HTMLElement).closest('button')) {
+            setIsMobileExpanded(false);
+          }
+        }}
       >
         <CardTitle className="text-base font-bold flex items-center gap-2">
           <Ticket className="h-4 w-4" />
@@ -578,11 +641,13 @@ export function BetSlip() {
             variant="ghost"
             size="icon"
             className="h-7 w-7 text-muted-foreground hover:text-foreground"
-            onClick={() => handleMinimize()}
-            title="Minimize bet slip to edge"
-            aria-label="Minimize bet slip to edge"
+            onClick={() => (isMobile ? setIsMobileExpanded(false) : handleMinimize())}
+            title={isMobile ? "Collapse bet slip" : "Minimize bet slip to edge"}
+            aria-label={isMobile ? "Collapse bet slip" : "Minimize bet slip to edge"}
           >
-            {dockSide === 'left' ? (
+            {isMobile ? (
+              <ChevronDown className="h-4 w-4" />
+            ) : dockSide === 'left' ? (
               <ChevronLeft className="h-4 w-4" />
             ) : (
               <ChevronRight className="h-4 w-4" />
@@ -807,6 +872,7 @@ export function BetSlip() {
           </Button>
         </div>
       </CardContent>
-    </Card>
+      </Card>
+    </>
   );
 }
