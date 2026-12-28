@@ -27,7 +27,15 @@ export async function GET(request: NextRequest) {
     }
 
     const reqUrl = new URL(request.url);
-    const baseUrl = `${reqUrl.protocol}//${reqUrl.host}`;
+    const configuredProdUrl = process.env.PROD_URL?.replace(/\/$/, '');
+    const isProtectedVercelAlias =
+        process.env.VERCEL_ENV === 'production' && reqUrl.hostname.endsWith('.vercel.app');
+    const baseUrl =
+        configuredProdUrl && reqUrl.hostname !== 'localhost' && reqUrl.hostname !== '127.0.0.1'
+            ? configuredProdUrl
+            : isProtectedVercelAlias
+              ? 'https://statloq.com'
+              : `${reqUrl.protocol}//${reqUrl.host}`;
     const cronSecret = process.env.CRON_SECRET;
     const headers: Record<string, string> = {
         'Content-Type': 'application/json',

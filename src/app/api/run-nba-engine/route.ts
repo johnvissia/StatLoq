@@ -16,7 +16,15 @@ export async function POST(request: NextRequest) {
     }
     try {
         const reqUrl = new URL(request.url);
-        const baseUrl = `${reqUrl.protocol}//${reqUrl.host}`;
+        const configuredProdUrl = process.env.PROD_URL?.replace(/\/$/, '');
+        const isProtectedVercelAlias =
+            process.env.VERCEL_ENV === 'production' && reqUrl.hostname.endsWith('.vercel.app');
+        const baseUrl =
+            configuredProdUrl && reqUrl.hostname !== 'localhost' && reqUrl.hostname !== '127.0.0.1'
+                ? configuredProdUrl
+                : isProtectedVercelAlias
+                  ? 'https://statloq.com'
+                  : `${reqUrl.protocol}//${reqUrl.host}`;
         const now = new Date();
 
         // 1. Update NBA injuries from ESPN in background
