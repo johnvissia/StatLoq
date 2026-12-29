@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, type ElementType } from 'react';
 import { GameCard } from '@/components/dashboard/game-card';
 import { useToast } from '@/hooks/use-toast';
 import { useFirestore, useUser } from '@/firebase';
@@ -14,6 +14,7 @@ import {
 import { useRetroLogos } from '@/context/RetroLogosContext';
 import { getConference } from '@/lib/ncaa-conferences';
 import { isLiveStateRegression } from '@/lib/live-score-guard';
+import { sportIconMap } from '@/lib/team-logos';
 import {
   collection,
   doc,
@@ -24,7 +25,7 @@ import {
   where,
   setDoc,
 } from 'firebase/firestore';
-import type { Game, UserBet, UserProfile } from '@/lib/types';
+import type { Game, SportName, UserBet, UserProfile } from '@/lib/types';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Loader, Activity, Star, RefreshCw, LayoutGrid } from 'lucide-react';
 import { GameDetailModal, type GameLiveUpdate } from '@/components/dashboard/GameDetailModal';
@@ -36,6 +37,109 @@ const LOCKED_LINES_STORAGE_KEY = 'statloq_locked_game_lines_v2';
 const LEGACY_STORAGE_KEYS = ['statloq_dashboard_slate_v1', 'statloq_locked_game_lines_v1'];
 const USER_META_STORAGE_KEY = 'statloq_user_meta_v1';
 const LOCKED_LINE_MAX_AGE_MS = 72 * 60 * 60 * 1000; // keep locked lines 72h
+
+type LeagueFilter =
+  | 'All'
+  | 'Favorites'
+  | 'Soccer'
+  | Extract<SportName, 'NBA' | 'NCAAM' | 'MLB' | 'NHL' | 'NFL'>;
+
+type LeagueFilterIcon =
+  | {
+      kind: 'image';
+      src: string;
+      alt: string;
+    }
+  | {
+      kind: 'component';
+      Component: ElementType<{ className?: string }>;
+      activeClassName?: string;
+      inactiveClassName?: string;
+    };
+
+interface LeagueFilterOption {
+  id: LeagueFilter;
+  label: string;
+  icon: LeagueFilterIcon;
+}
+
+const LEAGUE_FILTER_OPTIONS: readonly LeagueFilterOption[] = [
+  {
+    id: 'All',
+    label: 'All',
+    icon: {
+      kind: 'component',
+      Component: LayoutGrid,
+      activeClassName: 'text-teal-300',
+      inactiveClassName: 'text-zinc-400',
+    },
+  },
+  {
+    id: 'Favorites',
+    label: 'Favorites',
+    icon: {
+      kind: 'component',
+      Component: Star,
+      activeClassName: 'fill-amber-300 text-amber-300',
+      inactiveClassName: 'text-amber-400/80',
+    },
+  },
+  {
+    id: 'NBA',
+    label: 'NBA',
+    icon: {
+      kind: 'image',
+      src: 'https://a.espncdn.com/i/teamlogos/leagues/500/nba.png',
+      alt: 'NBA',
+    },
+  },
+  {
+    id: 'NCAAM',
+    label: 'NCAAM',
+    icon: {
+      kind: 'image',
+      src: 'https://a.espncdn.com/i/espn/misc_logos/500/ncaa.png',
+      alt: 'NCAAM',
+    },
+  },
+  {
+    id: 'MLB',
+    label: 'MLB',
+    icon: {
+      kind: 'image',
+      src: 'https://a.espncdn.com/i/teamlogos/leagues/500/mlb.png',
+      alt: 'MLB',
+    },
+  },
+  {
+    id: 'NHL',
+    label: 'NHL',
+    icon: {
+      kind: 'image',
+      src: 'https://a.espncdn.com/i/teamlogos/leagues/500/nhl.png',
+      alt: 'NHL',
+    },
+  },
+  {
+    id: 'NFL',
+    label: 'NFL',
+    icon: {
+      kind: 'image',
+      src: 'https://a.espncdn.com/i/teamlogos/leagues/500/nfl.png',
+      alt: 'NFL',
+    },
+  },
+  {
+    id: 'Soccer',
+    label: 'Soccer',
+    icon: {
+      kind: 'component',
+      Component: sportIconMap.Soccer,
+      activeClassName: 'text-teal-200',
+      inactiveClassName: 'text-zinc-400',
+    },
+  },
+];
 
 interface ClientDashboardCache {
   games: Game[];
@@ -339,7 +443,7 @@ function extractActiveBetGameIds(bets: UserBet[]): string[] {
 }
 
 export default function DashboardPage() {
-  const [selectedCategory, setSelectedCategory] = useState('All');
+  const [selectedCategory, setSelectedCategory] = useState<LeagueFilter>('All');
   const [selectedConference, setSelectedConference] = useState('All');
   const [selectedSoccerLeague, setSelectedSoccerLeague] = useState('All');
   const [selectedGame, setSelectedGame] = useState<Game | null>(null);
@@ -917,42 +1021,88 @@ export default function DashboardPage() {
 
   return (
     <>
-      <div className="flex flex-col gap-6 w-full">
+      <div className="flex flex-col gap-6 -mx-0.5 sm:mx-0 w-auto sm:w-full">
         {/* Single Clean Toolbar: Sport Tabs (Left) + Inline Date Switcher (Right) */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-white/[0.08] min-w-0">
-          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar bg-[#0d1220]/90 p-1.5 border border-white/[0.08] rounded-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-md w-full sm:w-fit max-w-full">
-            {['All', 'Favorites', 'NBA', 'NCAAM', 'MLB', 'NHL', 'NFL', 'Soccer'].map(sport => {
-              const isSelected = selectedCategory === sport;
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-0 sm:gap-3 pb-1 sm:pb-4 border-b border-white/[0.08] min-w-0">
+          {/* Mobile (< 640px): FanDuel-style square icon tiles */}
+          <div
+            role="tablist"
+            aria-label="Filter games by league"
+            className="sm:hidden -mx-2.5 flex items-center gap-2 overflow-x-auto px-2.5 py-2 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
+          >
+            {LEAGUE_FILTER_OPTIONS.map(option => {
+              const isSelected = selectedCategory === option.id;
 
               return (
                 <button
-                  key={sport}
+                  key={option.id}
                   type="button"
-                  onClick={() => setSelectedCategory(sport)}
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => setSelectedCategory(option.id)}
+                  className={`min-w-[68px] h-[68px] shrink-0 flex flex-col items-center justify-center gap-1.5 rounded-xl border transition-all active:scale-95 cursor-pointer ${
+                    isSelected
+                      ? 'bg-teal-500/15 border-teal-400/60 text-white shadow-[0_0_12px_rgba(45,212,191,0.15)]'
+                      : 'bg-white/[0.04] border-white/[0.08] text-zinc-400 hover:bg-white/[0.08]'
+                  }`}
+                >
+                  {option.icon.kind === 'image' ? (
+                    <img
+                      src={option.icon.src}
+                      alt={option.icon.alt}
+                      className={`w-6 h-6 object-contain shrink-0 transition-opacity ${
+                        isSelected ? 'opacity-100' : 'opacity-80'
+                      }`}
+                    />
+                  ) : (
+                    <option.icon.Component
+                      className={`w-6 h-6 shrink-0 ${
+                        isSelected ? option.icon.activeClassName : option.icon.inactiveClassName
+                      }`}
+                    />
+                  )}
+                  <span className="text-[11px] font-medium leading-none tracking-tight whitespace-nowrap">
+                    {option.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Desktop (sm+): Existing pill bar */}
+          <div className="hidden sm:flex items-center gap-1 overflow-x-auto no-scrollbar bg-[#0d1220]/90 p-1.5 border border-white/[0.08] rounded-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-md w-fit max-w-full">
+            {LEAGUE_FILTER_OPTIONS.map(option => {
+              const isSelected = selectedCategory === option.id;
+
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  onClick={() => setSelectedCategory(option.id)}
                   className={`shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-semibold tracking-[0.01em] transition-all duration-150 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                     isSelected
                       ? 'bg-gradient-to-b from-indigo-500 to-indigo-600 text-white shadow-[0_2px_12px_rgba(99,102,241,0.38),inset_0_1px_0_rgba(255,255,255,0.22)] ring-1 ring-indigo-400/40'
                       : 'text-slate-300/80 hover:text-white hover:bg-white/[0.06]'
                   }`}
                 >
-                  {sport === 'All' && (
+                  {option.id === 'All' && (
                     <LayoutGrid className={`w-3.5 h-3.5 ${isSelected ? 'text-indigo-100' : 'text-slate-400'}`} />
                   )}
-                  {sport === 'Favorites' && (
+                  {option.id === 'Favorites' && (
                     <Star
                       className={`w-3.5 h-3.5 ${
                         isSelected ? 'fill-amber-300 text-amber-300' : 'text-amber-400/80'
                       }`}
                     />
                   )}
-                  <span>{sport}</span>
+                  <span>{option.label}</span>
                 </button>
               );
             })}
           </div>
 
           {/* Compact Inline Segmented Date Switcher + Lines Freshness Indicator */}
-          <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 w-full lg:w-auto min-w-0">
+          <div className="mt-1.5 mb-3 sm:my-0 flex flex-wrap items-center justify-between lg:justify-end gap-2 w-full lg:w-auto min-w-0">
             {serverCachedAt && (
               <span
                 title={`Lines updated ${new Date(serverCachedAt).toLocaleString()}`}
@@ -1037,7 +1187,7 @@ export default function DashboardPage() {
                 </div>
 
                 {games.filter(g => g.statusState === 'in' || g.statusState === 'post').length > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3">
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-4 2xl:grid-cols-5 sm:gap-3">
                     {games
                       .filter(g => g.statusState === 'in' || g.statusState === 'post')
                       .map(game => (

@@ -13,7 +13,7 @@ import {
   ChevronRight,
   Check,
   BarChart3,
-  Layers,
+  Zap,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -60,6 +60,10 @@ import {
   NbaMatchupBreakdownPanel,
   fetchNbaMatchup,
 } from '@/components/shared/NbaMatchupPanel';
+import {
+  MobileInsightSheet,
+  type ActiveInsightState,
+} from '@/components/props/MobileInsightSheet';
 import {
   canonicalNbaAbbr,
   evaluateNbaPropMatchup,
@@ -257,6 +261,67 @@ function formatCompactDateTime(iso: string): string {
     hour: 'numeric',
     minute: '2-digit',
   });
+}
+
+const MOBILE_SHORT_CLUB_MAP: Record<string, string> = {
+  'brighton and hove albion': 'Brighton',
+  'brighton & hove albion': 'Brighton',
+  'tottenham hotspur': 'Spurs',
+  'manchester city': 'Man City',
+  'manchester united': 'Man Utd',
+  'wolverhampton wanderers': 'Wolves',
+  'nottingham forest': 'Forest',
+  'crystal palace': 'Palace',
+  'west ham united': 'West Ham',
+  'newcastle united': 'Newcastle',
+  'afc bournemouth': 'Bournemouth',
+  'leicester city': 'Leicester',
+  'ipswich town': 'Ipswich',
+  'leeds united': 'Leeds',
+  'hull city': 'Hull',
+  'aston villa': 'Aston Villa',
+  'los angeles lakers': 'LA Lakers',
+  'los angeles clippers': 'LA Clippers',
+  'los angeles chargers': 'LA Chargers',
+  'los angeles rams': 'LA Rams',
+  'golden state warriors': 'Golden St',
+  'oklahoma city thunder': 'OKC',
+  'portland trail blazers': 'Portland',
+  'san antonio spurs': 'San Antonio',
+  'new orleans pelicans': 'Pelicans',
+  'new orleans saints': 'Saints',
+  'minnesota timberwolves': 'Wolves',
+  'philadelphia 76ers': '76ers',
+  'new england patriots': 'Patriots',
+  'san francisco 49ers': '49ers',
+  'kansas city chiefs': 'Chiefs',
+  'tampa bay buccaneers': 'Bucs',
+  'washington commanders': 'Commanders',
+};
+
+function getMobileShortTeamName(name: string, sport: ActivePropSport): string {
+  const trimmed = (name || '').trim();
+  if (!trimmed) return '';
+  const lower = trimmed.toLowerCase();
+  if (MOBILE_SHORT_CLUB_MAP[lower]) return MOBILE_SHORT_CLUB_MAP[lower];
+
+  if (sport === 'EPL') {
+    return trimmed
+      .replace(/^(AFC|FC|CF|SC)\s+/i, '')
+      .replace(/\s+(FC|AFC|CF|SC|United|City|Town|Albion|Hotspur|Wanderers)$/i, '')
+      .trim() || trimmed;
+  }
+
+  const parts = trimmed.split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) return trimmed;
+  return parts[parts.length - 1];
+}
+
+function formatMobileMatchupStart(dayLabel: string | null | undefined, time: string): string {
+  if (!dayLabel) return time;
+  const compactDay =
+    dayLabel === 'Tomorrow' ? 'Tom' : dayLabel === 'Today' ? 'Today' : dayLabel;
+  return `${compactDay} · ${time}`;
 }
 
 function getOneSidedLabel(sport: ActivePropSport): string {
@@ -652,7 +717,7 @@ export default function PlayerPropsPage() {
   const [collapsedMarkets, setCollapsedMarkets] = useState<Record<string, boolean>>({});
   const [playerSearch, setPlayerSearch] = useState('');
   const [expandedRowKey, setExpandedRowKey] = useState<string | null>(null);
-  const [expandedOppRowKey, setExpandedOppRowKey] = useState<string | null>(null);
+  const [activeInsight, setActiveInsight] = useState<ActiveInsightState | null>(null);
   const { isPro, user } = useProAccess();
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [opportunityMap, setOpportunityMap] = useState<Record<string, BeneficiaryOpportunity>>({});
@@ -695,7 +760,7 @@ export default function PlayerPropsPage() {
   // Fetch NBA injury/next-man-up opportunity flags for the active game
   useEffect(() => {
     let active = true;
-    setExpandedOppRowKey(null);
+    setActiveInsight(null);
     if (!selectedGame || selectedGame.sport !== 'NBA') {
       setOpportunityMap({});
       return;
@@ -1791,9 +1856,9 @@ export default function PlayerPropsPage() {
           <div className="flex items-center gap-2 shrink-0">
             <Link
               href="/parlay-builder"
-              className="hidden md:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-800 bg-[#0f121b] hover:bg-slate-900 hover:border-indigo-500/60 text-xs font-medium text-slate-300 hover:text-white transition-colors shrink-0"
+              className="hidden md:inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-teal-500/30 bg-teal-500/10 hover:bg-teal-500/15 hover:border-teal-400/50 text-xs font-semibold text-teal-300 hover:text-teal-200 transition-colors shrink-0"
             >
-              <Layers className="w-3.5 h-3.5 text-indigo-400" />
+              <Zap strokeWidth={2.2} className="w-3.5 h-3.5 text-teal-400" />
               <span>Parlay Builder</span>
             </Link>
           </div>
@@ -2074,7 +2139,7 @@ export default function PlayerPropsPage() {
                         onClick={() => {
                           setSelectedPlayerName(p.playerName);
                           setExpandedRowKey(null);
-                          setExpandedOppRowKey(null);
+                          setActiveInsight(null);
                         }}
                         className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors inline-flex items-center gap-1.5 shrink-0 ${
                           isActive
@@ -2136,10 +2201,35 @@ export default function PlayerPropsPage() {
                               rawOpp && doesOpportunityMatchMarket(rawOpp, section.baseMarketKey)
                                 ? rawOpp
                                 : undefined;
+                            const nflEdge = getNflRowMatchupEdge(row.playerName, section.baseMarketKey, pMeta);
+                            const nbaEdge = getNbaRowMatchupEdge(section.baseMarketKey, pMeta);
+                            const showNflBadge = Boolean(isPro && getOutlierMatchupBadge(nflEdge));
+                            const showNbaBadge = Boolean(isPro && nbaEdge?.badgeText);
                             const rowKey = `player_${section.marketKey}_${row.playerId}`;
                             const isExpanded = expandedRowKey === rowKey;
-                            const isOppExpanded = expandedOppRowKey === rowKey;
+                            const isOppExpanded =
+                              activeInsight?.rowKey === rowKey && activeInsight.tab === 'boost';
                             const isCompactRow = row.tiles.length <= 2;
+
+                            const openInsight = (tab: ActiveInsightState['tab']) => {
+                              setActiveInsight(prev =>
+                                prev?.rowKey === rowKey && prev.tab === tab
+                                  ? null
+                                  : {
+                                      rowKey,
+                                      playerId: row.playerId,
+                                      playerName: row.playerName,
+                                      marketKey: section.baseMarketKey,
+                                      marketLabel: section.meta.label,
+                                      line: row.primaryLine ?? null,
+                                      meta: pMeta,
+                                      opp,
+                                      nbaEdge: showNbaBadge ? nbaEdge : null,
+                                      nflEdge: showNflBadge ? nflEdge : null,
+                                      tab,
+                                    }
+                              );
+                            };
 
                             return (
                               <div key={rowKey}>
@@ -2153,8 +2243,8 @@ export default function PlayerPropsPage() {
                                   <div
                                     className={
                                       isCompactRow
-                                        ? 'flex flex-col gap-1.5 min-w-0 flex-1 sm:flex-none sm:w-56 md:w-64 sm:shrink-0'
-                                        : 'flex flex-col gap-1.5 min-w-0 sm:w-56 md:w-64 shrink-0'
+                                        ? 'flex flex-col min-w-0 flex-1 sm:flex-none sm:w-56 md:w-64 sm:shrink-0'
+                                        : 'flex flex-col min-w-0 sm:w-56 md:w-64 shrink-0'
                                     }
                                   >
                                     <button
@@ -2173,18 +2263,38 @@ export default function PlayerPropsPage() {
                                         }`}
                                       />
                                     </button>
-                                    {opp && (
-                                      <div>
-                                        <OpportunityBadge
-                                          opp={opp}
-                                          marketKey={section.baseMarketKey}
-                                          line={row.primaryLine ?? undefined}
-                                          isOpen={isOppExpanded}
-                                          onToggle={e => {
-                                            e.stopPropagation();
-                                            setExpandedOppRowKey(isOppExpanded ? null : rowKey);
-                                          }}
-                                        />
+                                    {(opp || showNflBadge || showNbaBadge) && (
+                                      <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                                        {opp && (
+                                          <OpportunityBadge
+                                            opp={opp}
+                                            marketKey={section.baseMarketKey}
+                                            line={row.primaryLine ?? undefined}
+                                            isOpen={isOppExpanded}
+                                            onToggle={e => {
+                                              e.stopPropagation();
+                                              openInsight('boost');
+                                            }}
+                                          />
+                                        )}
+                                        {showNflBadge && (
+                                          <NflMatchupBadge
+                                            edge={nflEdge}
+                                            onMobileClick={e => {
+                                              e.stopPropagation();
+                                              openInsight('matchup');
+                                            }}
+                                          />
+                                        )}
+                                        {showNbaBadge && (
+                                          <NbaMatchupBadge
+                                            edge={nbaEdge}
+                                            onMobileClick={e => {
+                                              e.stopPropagation();
+                                              openInsight('matchup');
+                                            }}
+                                          />
+                                        )}
                                       </div>
                                     )}
                                   </div>
@@ -2251,12 +2361,12 @@ export default function PlayerPropsPage() {
                                 </div>
 
                                 {opp && isOppExpanded && (
-                                  <div className="px-4 sm:px-5 pb-3">
+                                  <div className="hidden sm:block px-4 sm:px-5 pb-3">
                                     <OpportunityBreakdownCard
                                       opp={opp}
                                       marketKey={section.baseMarketKey}
                                       line={row.primaryLine ?? undefined}
-                                      onClose={() => setExpandedOppRowKey(null)}
+                                      onClose={() => setActiveInsight(null)}
                                     />
                                   </div>
                                 )}
@@ -2345,12 +2455,35 @@ export default function PlayerPropsPage() {
                               : undefined;
                           const nflEdge = getNflRowMatchupEdge(row.playerName, section.baseMarketKey, meta);
                           const nbaEdge = getNbaRowMatchupEdge(section.baseMarketKey, meta);
+                          const showNflBadge = Boolean(isPro && getOutlierMatchupBadge(nflEdge));
+                          const showNbaBadge = Boolean(isPro && nbaEdge?.badgeText);
                           const rowKey = `${section.marketKey}_${row.playerId}`;
                           const isExpanded = expandedRowKey === rowKey;
-                          const isOppExpanded = expandedOppRowKey === rowKey;
+                          const isOppExpanded =
+                            activeInsight?.rowKey === rowKey && activeInsight.tab === 'boost';
                           const subParts = [meta?.position, meta?.teamAbbr].filter(Boolean);
                           const metaSub = subParts.join(' • ');
                           const isCompactRow = row.tiles.length <= 2;
+
+                          const openInsight = (tab: ActiveInsightState['tab']) => {
+                            setActiveInsight(prev =>
+                              prev?.rowKey === rowKey && prev.tab === tab
+                                ? null
+                                : {
+                                    rowKey,
+                                    playerId: row.playerId,
+                                    playerName: row.playerName,
+                                    marketKey: section.baseMarketKey,
+                                    marketLabel: section.meta.label,
+                                    line: row.primaryLine ?? null,
+                                    meta,
+                                    opp,
+                                    nbaEdge: showNbaBadge ? nbaEdge : null,
+                                    nflEdge: showNflBadge ? nflEdge : null,
+                                    tab,
+                                  }
+                            );
+                          };
 
                           return (
                             <div key={rowKey}>
@@ -2365,8 +2498,8 @@ export default function PlayerPropsPage() {
                                 <div
                                   className={
                                     isCompactRow
-                                      ? 'flex flex-col gap-1.5 min-w-0 flex-1 sm:flex-none sm:w-56 md:w-64 sm:shrink-0'
-                                      : 'flex flex-col gap-1.5 min-w-0 sm:w-56 md:w-64 shrink-0'
+                                      ? 'flex flex-col min-w-0 flex-1 sm:flex-none sm:w-56 md:w-64 sm:shrink-0'
+                                      : 'flex flex-col min-w-0 sm:w-56 md:w-64 shrink-0'
                                   }
                                 >
                                   <button
@@ -2395,28 +2528,38 @@ export default function PlayerPropsPage() {
                                       )}
                                     </div>
                                   </button>
-                                  {opp && (
-                                    <div className="pl-[50px] sm:pl-[52px]">
-                                      <OpportunityBadge
-                                        opp={opp}
-                                        marketKey={section.baseMarketKey}
-                                        line={row.primaryLine ?? undefined}
-                                        isOpen={isOppExpanded}
-                                        onToggle={e => {
-                                          e.stopPropagation();
-                                          setExpandedOppRowKey(isOppExpanded ? null : rowKey);
-                                        }}
-                                      />
-                                    </div>
-                                  )}
-                                  {isPro && getOutlierMatchupBadge(nflEdge) && (
-                                    <div className="pl-[50px] sm:pl-[52px]">
-                                      <NflMatchupBadge edge={nflEdge} />
-                                    </div>
-                                  )}
-                                  {isPro && nbaEdge?.badgeText && (
-                                    <div className="pl-[50px] sm:pl-[52px]">
-                                      <NbaMatchupBadge edge={nbaEdge} />
+                                  {(opp || showNflBadge || showNbaBadge) && (
+                                    <div className="flex flex-wrap items-center gap-1.5 mt-2 sm:pl-[52px]">
+                                      {opp && (
+                                        <OpportunityBadge
+                                          opp={opp}
+                                          marketKey={section.baseMarketKey}
+                                          line={row.primaryLine ?? undefined}
+                                          isOpen={isOppExpanded}
+                                          onToggle={e => {
+                                            e.stopPropagation();
+                                            openInsight('boost');
+                                          }}
+                                        />
+                                      )}
+                                      {showNflBadge && (
+                                        <NflMatchupBadge
+                                          edge={nflEdge}
+                                          onMobileClick={e => {
+                                            e.stopPropagation();
+                                            openInsight('matchup');
+                                          }}
+                                        />
+                                      )}
+                                      {showNbaBadge && (
+                                        <NbaMatchupBadge
+                                          edge={nbaEdge}
+                                          onMobileClick={e => {
+                                            e.stopPropagation();
+                                            openInsight('matchup');
+                                          }}
+                                        />
+                                      )}
                                     </div>
                                   )}
                                 </div>
@@ -2483,14 +2626,14 @@ export default function PlayerPropsPage() {
                                 )}
                               </div>
 
-                              {/* Expandable NBA Opportunity Breakdown */}
+                              {/* Expandable NBA Opportunity Breakdown (Desktop sm+ only; mobile uses unified Bottom Sheet) */}
                               {opp && isOppExpanded && (
-                                <div className="px-4 sm:px-5 pb-3">
+                                <div className="hidden sm:block px-4 sm:px-5 pb-3">
                                   <OpportunityBreakdownCard
                                     opp={opp}
                                     marketKey={section.baseMarketKey}
                                     line={row.primaryLine ?? undefined}
-                                    onClose={() => setExpandedOppRowKey(null)}
+                                    onClose={() => setActiveInsight(null)}
                                   />
                                 </div>
                               )}
@@ -2519,6 +2662,10 @@ export default function PlayerPropsPage() {
           </div>
         )}
         <ProUpgradeModal isOpen={upgradeOpen} onClose={() => setUpgradeOpen(false)} />
+        <MobileInsightSheet
+          insight={activeInsight}
+          onClose={() => setActiveInsight(null)}
+        />
       </div>
     );
   }
@@ -2527,34 +2674,34 @@ export default function PlayerPropsPage() {
   // GAME PICKER VIEW — clean header + grouped 4-column league grids
   // ───────────────────────────────────────────────────────────────────────────
   return (
-    <div className="container mx-auto p-4 md:p-8 max-w-7xl space-y-6">
-      <header className="space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <h1 className="text-3xl font-bold tracking-tight text-white">
+    <div className="w-auto sm:w-full max-w-7xl -mx-0.5 sm:mx-auto px-0 py-1 sm:p-4 md:p-8 space-y-4 sm:space-y-6">
+      <header className="space-y-3 sm:space-y-4">
+        <div className="flex items-center justify-between gap-3 py-2.5 sm:py-0">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
             Player Props
           </h1>
           <Link
             href="/parlay-builder"
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-800 bg-[#0f121b] hover:bg-slate-900 hover:border-indigo-500/60 text-xs font-medium text-slate-300 hover:text-white transition-colors shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-500/10 border border-teal-500/30 text-teal-300 hover:bg-teal-500/15 hover:border-teal-400/50 text-xs font-semibold transition-colors shrink-0"
           >
-            <Layers className="w-3.5 h-3.5 text-indigo-400" />
+            <Zap strokeWidth={2.2} className="w-3.5 h-3.5 text-teal-400" />
             <span>Parlay Builder</span>
           </Link>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-800/80">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 pb-3 sm:pb-4 border-b border-white/[0.08] sm:border-slate-800/80">
           <Tabs
             value={selectedSport}
             onValueChange={v => {
               setSelectedSport(v as 'ALL' | ActivePropSport);
             }}
           >
-            <TabsList className="bg-slate-900/80 p-1 border border-slate-800 rounded-lg h-auto">
+            <TabsList className="bg-transparent p-0 border-0 gap-1.5 h-auto sm:bg-slate-900/80 sm:p-1 sm:border sm:border-slate-800 sm:rounded-lg sm:gap-0">
               {(['ALL', 'NBA', 'NFL', 'EPL'] as const).map(tab => (
                 <TabsTrigger
                   key={tab}
                   value={tab}
-                  className="text-xs font-semibold px-3.5 py-1.5 rounded-md text-slate-400 data-[state=active]:bg-indigo-600 data-[state=active]:text-white transition-colors"
+                  className="text-xs font-semibold px-3.5 py-1.5 rounded-lg border border-transparent bg-white/[0.04] text-zinc-400 data-[state=active]:bg-teal-500/15 data-[state=active]:text-teal-300 data-[state=active]:border-teal-400/50 sm:bg-transparent sm:text-slate-400 sm:rounded-md sm:border-0 sm:data-[state=active]:bg-indigo-600 sm:data-[state=active]:text-white transition-colors"
                 >
                   {tab === 'ALL' ? 'All' : tab}
                 </TabsTrigger>
@@ -2563,12 +2710,12 @@ export default function PlayerPropsPage() {
           </Tabs>
 
           <div className="relative w-full sm:w-64">
-            <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-zinc-500 sm:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
             <Input
               value={teamSearch}
               onChange={e => setTeamSearch(e.target.value)}
               placeholder="Search team..."
-              className="pl-9 pr-8 h-9 bg-slate-900/60 border-slate-800 text-sm rounded-lg placeholder:text-slate-500 focus-visible:ring-indigo-500/50"
+              className="pl-9 pr-8 h-9 rounded-xl bg-white/[0.04] border border-white/[0.08] sm:rounded-lg sm:bg-slate-900/60 sm:border-slate-800 text-sm placeholder:text-zinc-500 sm:placeholder:text-slate-500 focus-visible:ring-teal-500/50 sm:focus-visible:ring-indigo-500/50"
             />
             {teamSearch && (
               <button
@@ -2585,7 +2732,7 @@ export default function PlayerPropsPage() {
 
       {gamesLoading ? (
         <div className="flex items-center justify-center py-16 gap-2 text-slate-400 text-sm">
-          <Loader2 className="w-5 h-5 animate-spin text-indigo-400" />
+          <Loader2 className="w-5 h-5 animate-spin text-teal-400 sm:text-indigo-400" />
           <span>Loading upcoming games...</span>
         </div>
       ) : groupedLeagues.length === 0 ? (
@@ -2593,9 +2740,9 @@ export default function PlayerPropsPage() {
           No upcoming {selectedSport === 'ALL' ? 'EPL, NFL, or NBA' : selectedSport} games within the next 2 days.
         </div>
       ) : (
-        <div className="space-y-8">
+        <div className="space-y-6 sm:space-y-8">
           {groupedLeagues.map(({ sport, games }) => (
-            <section key={sport} className="space-y-3">
+            <section key={sport} className="space-y-2.5 sm:space-y-3">
               <div className="flex items-baseline gap-2">
                 <h2 className="text-sm font-semibold text-slate-200 tracking-wide">
                   {sport}
@@ -2605,45 +2752,79 @@ export default function PlayerPropsPage() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 sm:gap-3">
                 {games.map(tile => {
                   const awayLogo = getTeamLogo(tile.awayTeam, tile.sport, findTeamLogo(tile.awayTeam, logoIndex));
                   const homeLogo = getTeamLogo(tile.homeTeam, tile.sport, findTeamLogo(tile.homeTeam, logoIndex));
                   const { time, dayLabel } = formatStartTime(tile.commenceTime);
+                  const compactTime = formatMobileMatchupStart(dayLabel, time);
+                  const awayShort = getMobileShortTeamName(tile.awayTeam, tile.sport);
+                  const homeShort = getMobileShortTeamName(tile.homeTeam, tile.sport);
 
                   return (
-                    <button
-                      key={tile.id}
-                      type="button"
-                      onClick={() => loadPropsForGame(tile, false)}
-                      className="group w-full text-left rounded-xl border border-slate-800/90 bg-slate-900/40 hover:bg-slate-900/80 hover:border-slate-600 px-4 py-3.5 transition-all flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0 space-y-2.5 flex-1">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <TeamLogoImg src={awayLogo} name={tile.awayTeam} />
-                          <span className="text-sm font-medium text-slate-100 truncate group-hover:text-white transition-colors">
-                            {tile.awayTeam}
+                    <div key={tile.id} className="contents">
+                      {/* Mobile (< 640px): Compact 2-column matchup card */}
+                      <button
+                        type="button"
+                        onClick={() => loadPropsForGame(tile, false)}
+                        className="sm:hidden w-full text-left rounded-xl bg-zinc-900/70 border border-white/[0.08] p-2.5 flex flex-col justify-between active:scale-[0.98] transition-transform cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between gap-1 pb-2 mb-2 border-b border-white/[0.06]">
+                          <span className="text-[11px] font-medium text-zinc-400 truncate tabular-nums">
+                            {compactTime}
                           </span>
+                          <ChevronRight className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
                         </div>
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <TeamLogoImg src={homeLogo} name={tile.homeTeam} />
-                          <span className="text-sm font-medium text-slate-200 truncate group-hover:text-white transition-colors">
-                            {tile.homeTeam}
-                          </span>
-                        </div>
-                      </div>
 
-                      <div className="text-right shrink-0 pl-2 border-l border-slate-800/70 min-w-[68px]">
-                        {dayLabel && (
-                          <div className="text-[11px] font-medium text-slate-500 leading-tight mb-0.5">
-                            {dayLabel}
+                        <div className="space-y-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <TeamLogoImg src={awayLogo} name={tile.awayTeam} size="sm" />
+                            <span className="text-xs font-semibold text-white truncate">
+                              {awayShort}
+                            </span>
                           </div>
-                        )}
-                        <div className="text-xs font-medium text-slate-400 tabular-nums whitespace-nowrap">
-                          {time}
+                          <div className="flex items-center gap-2 min-w-0">
+                            <TeamLogoImg src={homeLogo} name={tile.homeTeam} size="sm" />
+                            <span className="text-xs font-semibold text-white truncate">
+                              {homeShort}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                    </button>
+                      </button>
+
+                      {/* Desktop (sm+): Existing card layout */}
+                      <button
+                        type="button"
+                        onClick={() => loadPropsForGame(tile, false)}
+                        className="hidden sm:flex group w-full text-left rounded-xl border border-slate-800/90 bg-slate-900/40 hover:bg-slate-900/80 hover:border-slate-600 px-4 py-3.5 transition-all items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 space-y-2.5 flex-1">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <TeamLogoImg src={awayLogo} name={tile.awayTeam} />
+                            <span className="text-sm font-medium text-slate-100 truncate group-hover:text-white transition-colors">
+                              {tile.awayTeam}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <TeamLogoImg src={homeLogo} name={tile.homeTeam} />
+                            <span className="text-sm font-medium text-slate-200 truncate group-hover:text-white transition-colors">
+                              {tile.homeTeam}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0 pl-2 border-l border-slate-800/70 min-w-[68px]">
+                          {dayLabel && (
+                            <div className="text-[11px] font-medium text-slate-500 leading-tight mb-0.5">
+                              {dayLabel}
+                            </div>
+                          )}
+                          <div className="text-xs font-medium text-slate-400 tabular-nums whitespace-nowrap">
+                            {time}
+                          </div>
+                        </div>
+                      </button>
+                    </div>
                   );
                 })}
               </div>

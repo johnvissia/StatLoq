@@ -289,6 +289,7 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const games: TrendGameRequest[] = Array.isArray(body?.games) ? body.games : [];
     const players: TrendPlayerRequest[] = Array.isArray(body?.players) ? body.players.slice(0, 180) : [];
+    const rostersOnly = body?.rostersOnly === true;
 
     // 1. Server-side ESPN team + roster resolution (zero browser CORS issues)
     // Keep per-team rosters so each player lookup is strictly scoped to their own game's two teams.
@@ -308,8 +309,8 @@ export async function POST(request: NextRequest) {
     for (const p of players) {
       const sp = (p.sport || '').toUpperCase();
       if (!sp) continue;
-      if (p.matchup && p.matchup.includes('@')) {
-        const [away, home] = p.matchup.split('@').map(s => s.trim());
+      if (p.matchup && /\s+@\s+|\s+vs\.?\s+/i.test(p.matchup)) {
+        const [away, home] = p.matchup.split(/\s+@\s+|\s+vs\.?\s+/i).map(s => s.trim());
         if (away && home) {
           if (!gamesBySport.has(sp)) gamesBySport.set(sp, []);
           const list = gamesBySport.get(sp)!;
@@ -367,18 +368,26 @@ export async function POST(request: NextRequest) {
     }
 
     // 2. Resolve athleteId & meta strictly from the player's own matchup teams first
+    const findMetaById = (athleteId: string | undefined, rosterMap: Record<string, PlayerMeta>): PlayerMeta | undefined => {
+      if (!athleteId) return undefined;
+      for (const meta of Object.values(rosterMap)) {
+        if (meta.athleteId && String(meta.athleteId) === String(athleteId)) return meta;
+      }
+      return undefined;
+    };
+
     const toFetch: Array<{ sport: ActivePropSport | string; playerName: string; athleteId: string }> = [];
     const seenAthlete = new Set<string>();
 
     for (const p of players) {
-      if (!p?.sport || !p?.playerName) continue;
+      if (!p?.sport || (!p?.playerName && !p?.athleteId)) continue;
       const sp = p.sport.toUpperCase();
-      const pNorm = normalizePlayerName(p.playerName);
+      const pNorm = normalizePlayerName(p.playerName || '');
 
       let meta: PlayerMeta | undefined;
       const perTeam = teamRosterBySport.get(sp);
-      if (perTeam && p.matchup && p.matchup.includes('@')) {
-        const [away, home] = p.matchup.split('@').map(s => normalizeLogoKey(s));
+      if (perTeam && p.matchup && /\s+@\s+|\s+vs\.?\s+/i.test(p.matchup)) {
+        const [away, home] = p.matchup.split(/\s+@\s+|\s+vs\.?\s+/i).map(s => normalizeLogoKey(s));
         const gameScopedRoster: Record<string, PlayerMeta> = {};
         for (const entry of perTeam.values()) {
           const tn = entry.normName;
@@ -390,19 +399,31 @@ export async function POST(request: NextRequest) {
           }
         }
         if (Object.keys(gameScopedRoster).length > 0) {
-          meta = findMetaInMap(p.playerName, gameScopedRoster);
+          meta = findMetaById(p.athleteId, gameScopedRoster) || (p.playerName ? findMetaInMap(p.playerName, gameScopedRoster) : undefined);
         }
       }
 
       if (!meta) {
         const sportRoster = rosterBySport.get(sp) || {};
-        meta = findMetaInMap(p.playerName, sportRoster);
+        meta = findMetaById(p.athleteId, sportRoster) || (p.playerName ? findMetaInMap(p.playerName, sportRoster) : undefined);
       }
 
       if (meta) {
-        rosterOut[pNorm] = meta;
-        rosterOut[`${sp}:${pNorm}`] = meta;
+        if (pNorm) {
+          rosterOut[pNorm] = meta;
+          rosterOut[`${sp}:${pNorm}`] = meta;
+        }
+        if (meta.athleteId) {
+          rosterOut[`id:${meta.athleteId}`] = meta;
+          rosterOut[`${sp}:id:${meta.athleteId}`] = meta;
+        }
+        if (p.athleteId) {
+          rosterOut[`id:${p.athleteId}`] = meta;
+          rosterOut[`${sp}:id:${p.athleteId}`] = meta;
+        }
       }
+
+      if (rostersOnly) continue;
 
       const athleteId = p.athleteId || meta?.athleteId;
       if (!athleteId) continue;
@@ -412,6 +433,16 @@ export async function POST(request: NextRequest) {
         seenAthlete.add(key);
         toFetch.push({ sport: sp, playerName: p.playerName, athleteId });
       }
+    }
+
+    if (rostersOnly) {
+      return NextResponse.json({
+        success: true,
+        rosters: rosterOut,
+        logs: {},
+        count: 0,
+        resolvedPlayers: Object.keys(rosterOut).length,
+      });
     }
 
     // 3. Batch-fetch ESPN gamelogs concurrently

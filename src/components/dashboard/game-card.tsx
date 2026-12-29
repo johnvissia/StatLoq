@@ -7,7 +7,85 @@ import { useBetSlip, type BetSlipPick } from '@/context/BetSlipContext';
 import { useOddsFormat } from '@/context/OddsFormatContext';
 import { useProAccess } from '@/hooks/use-pro-access';
 import { sportIconMap } from '@/lib/team-logos';
+import { nbaTeamNameToAbbreviation } from '@/lib/nba-data';
+import { nflTeamNameToAbbreviation } from '@/lib/nfl-data';
 import Image from 'next/image';
+
+const NHL_ABBR_MAP: Record<string, string> = {
+  'anaheim ducks': 'ANA', 'boston bruins': 'BOS', 'buffalo sabres': 'BUF',
+  'calgary flames': 'CGY', 'carolina hurricanes': 'CAR', 'chicago blackhawks': 'CHI',
+  'colorado avalanche': 'COL', 'columbus blue jackets': 'CBJ', 'dallas stars': 'DAL',
+  'detroit red wings': 'DET', 'edmonton oilers': 'EDM', 'florida panthers': 'FLA',
+  'los angeles kings': 'LAK', 'minnesota wild': 'MIN', 'montreal canadiens': 'MTL',
+  'nashville predators': 'NSH', 'new jersey devils': 'NJD', 'new york islanders': 'NYI',
+  'new york rangers': 'NYR', 'ottawa senators': 'OTT', 'philadelphia flyers': 'PHI',
+  'pittsburgh penguins': 'PIT', 'san jose sharks': 'SJS', 'seattle kraken': 'SEA',
+  'st. louis blues': 'STL', 'tampa bay lightning': 'TBL', 'toronto maple leafs': 'TOR',
+  'utah mammoth': 'UTA', 'utah hockey club': 'UTA', 'vancouver canucks': 'VAN',
+  'vegas golden knights': 'VGK', 'washington capitals': 'WSH', 'winnipeg jets': 'WPG',
+};
+
+const MLB_ABBR_MAP: Record<string, string> = {
+  'arizona diamondbacks': 'ARI', 'atlanta braves': 'ATL', 'baltimore orioles': 'BAL',
+  'boston red sox': 'BOS', 'chicago cubs': 'CHC', 'chicago white sox': 'CWS',
+  'cincinnati reds': 'CIN', 'cleveland guardians': 'CLE', 'colorado rockies': 'COL',
+  'detroit tigers': 'DET', 'houston astros': 'HOU', 'kansas city royals': 'KC',
+  'los angeles angels': 'LAA', 'los angeles dodgers': 'LAD', 'miami marlins': 'MIA',
+  'milwaukee brewers': 'MIL', 'minnesota twins': 'MIN', 'new york mets': 'NYM',
+  'new york yankees': 'NYY', 'oakland athletics': 'OAK', 'athletics': 'ATH',
+  'philadelphia phillies': 'PHI', 'pittsburgh pirates': 'PIT', 'san diego padres': 'SD',
+  'san francisco giants': 'SF', 'seattle mariners': 'SEA', 'st. louis cardinals': 'STL',
+  'tampa bay rays': 'TB', 'texas rangers': 'TEX', 'toronto blue jays': 'TOR',
+  'washington nationals': 'WSH',
+};
+
+function getMobileTeamCode(name: string, sport: string): string {
+  const trimmed = (name || '').trim();
+  if (!trimmed) return '---';
+  if (/^[A-Z]{2,4}$/.test(trimmed)) return trimmed;
+
+  const s = sport.toUpperCase();
+  const lower = trimmed.toLowerCase();
+
+  if (s === 'NBA' && nbaTeamNameToAbbreviation[trimmed]) return nbaTeamNameToAbbreviation[trimmed];
+  if (s === 'NFL' && nflTeamNameToAbbreviation[trimmed]) return nflTeamNameToAbbreviation[trimmed];
+  if (s === 'NHL' && NHL_ABBR_MAP[lower]) return NHL_ABBR_MAP[lower];
+  if (s === 'MLB' && MLB_ABBR_MAP[lower]) return MLB_ABBR_MAP[lower];
+
+  if (nbaTeamNameToAbbreviation[trimmed]) return nbaTeamNameToAbbreviation[trimmed];
+  if (nflTeamNameToAbbreviation[trimmed]) return nflTeamNameToAbbreviation[trimmed];
+  if (NHL_ABBR_MAP[lower]) return NHL_ABBR_MAP[lower];
+  if (MLB_ABBR_MAP[lower]) return MLB_ABBR_MAP[lower];
+  if (trimmed === 'LA Clippers') return 'LAC';
+  if (trimmed === 'LA Lakers') return 'LAL';
+
+  const cleaned = trimmed.replace(/^(AFC|FC|CF|SC|AC|AS)\s+/i, '');
+  const firstWord = (cleaned.split(/\s+/)[0] || trimmed).replace(/[^a-zA-Z0-9]/g, '');
+  return firstWord.slice(0, 3).toUpperCase();
+}
+
+function formatCompactGameStatus(raw?: string): string {
+  const s = (raw || '').trim();
+  if (!s) return '';
+  if (/^halftime$/i.test(s)) return 'Half';
+
+  // "8:20 - 1st" or "8:20 - 1st Quarter" -> "1Q 8:20"
+  const quarterMatch = s.match(/^([\d:.]+)\s*-\s*([1-4])(?:st|nd|rd|th)(?:\s+quarter)?$/i);
+  if (quarterMatch) return `${quarterMatch[2]}Q ${quarterMatch[1]}`;
+
+  const otMatch = s.match(/^([\d:.]+)\s*-\s*(\d*)?\s*(?:overtime|ot)$/i);
+  if (otMatch) return `${otMatch[2] || ''}OT ${otMatch[1]}`;
+
+  const periodMatch = s.match(/^([\d:.]+)\s*-\s*([1-3])(?:st|nd|rd)(?:\s+period)?$/i);
+  if (periodMatch) return `P${periodMatch[2]} ${periodMatch[1]}`;
+
+  return s
+    .replace(/\bHalftime\b/i, 'Half')
+    .replace(/\s*-\s*1st\s+Quarter/i, ' 1Q')
+    .replace(/\s*-\s*2nd\s+Quarter/i, ' 2Q')
+    .replace(/\s*-\s*3rd\s+Quarter/i, ' 3Q')
+    .replace(/\s*-\s*4th\s+Quarter/i, ' 4Q');
+}
 
 const OddsButton = ({
   onClick,
@@ -330,6 +408,174 @@ export function GameCard({
       </div>
     );
   };
+
+  const awayScoreVal = typeof liveScore?.away === 'number' ? liveScore.away : undefined;
+  const homeScoreVal = typeof liveScore?.home === 'number' ? liveScore.home : undefined;
+  const awayLost = Boolean(
+    isFinal &&
+      awayScoreVal !== undefined &&
+      homeScoreVal !== undefined &&
+      awayScoreVal < homeScoreVal
+  );
+  const homeLost = Boolean(
+    isFinal &&
+      awayScoreVal !== undefined &&
+      homeScoreVal !== undefined &&
+      homeScoreVal < awayScoreVal
+  );
+  const mobileStatusText = isLive || isFinal
+    ? formatCompactGameStatus(game.statusDetail) || (isLive ? 'Live' : 'Final')
+    : gameDate.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const FallbackIcon = sportIconMap[game.sport] || sportIconMap.Default;
+
+  // Compact 2-column mobile card for Live/Final games (keeps pre-game odds cards & sm+ untouched)
+  if (isLive || isFinal) {
+    const mobileTeams: Array<{ team: Team; score?: number; isLoser: boolean }> = [
+      { team: game.awayTeam, score: awayScoreVal, isLoser: awayLost },
+      { team: game.homeTeam, score: homeScoreVal, isLoser: homeLost },
+    ];
+
+    return (
+      <>
+        {/* Mobile (< 640px): Compact 2-column Real Sports style card */}
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => onGameClick(game)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onGameClick(game);
+            }
+          }}
+          className={`sm:hidden relative rounded-xl bg-zinc-900/70 border p-2.5 flex flex-col justify-between active:scale-[0.98] transition-transform cursor-pointer overflow-hidden ${
+            isLive ? 'border-white/[0.14]' : 'border-white/[0.08]'
+          }`}
+        >
+          {isLive && (
+            <span
+              aria-hidden="true"
+              className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-rose-500/70 via-rose-400/50 to-transparent"
+            />
+          )}
+
+          {/* Header: Status + Teal Ticket Icon */}
+          <div className="flex items-center justify-between gap-1 pb-2 mb-2 border-b border-white/[0.06]">
+            <div className="flex items-center gap-1.5 min-w-0">
+              {isLive && (
+                <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
+              )}
+              <span
+                className={`text-[11px] font-medium truncate tabular-nums ${
+                  isLive ? 'text-rose-400' : 'text-zinc-400'
+                }`}
+              >
+                {mobileStatusText}
+              </span>
+            </div>
+            {hasActiveBet && (
+              <Ticket className="h-3.5 w-3.5 text-teal-400 shrink-0" aria-label="Active pick on this game" />
+            )}
+          </div>
+
+          {/* Team Rows */}
+          <div className="space-y-2">
+            {mobileTeams.map(({ team, score, isLoser }) => (
+              <div key={team.id || team.name} className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  {team.logo ? (
+                    <Image
+                      src={team.logo}
+                      alt={team.name}
+                      width={24}
+                      height={24}
+                      unoptimized
+                      className="w-6 h-6 shrink-0 object-contain"
+                    />
+                  ) : (
+                    <FallbackIcon className="w-5 h-5 shrink-0 text-zinc-500" />
+                  )}
+                  <div className="flex flex-col leading-tight min-w-0">
+                    <span
+                      className={`text-sm font-bold truncate ${
+                        isLoser ? 'text-zinc-400' : 'text-white'
+                      }`}
+                    >
+                      {getMobileTeamCode(team.name, game.sport)}
+                    </span>
+                    {!isSoccer && team.record && (
+                      <span className="text-[10px] text-zinc-500 tabular-nums truncate">
+                        {team.record}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {score !== undefined && (
+                  <span
+                    className={`text-base font-bold tabular-nums shrink-0 ${
+                      isLoser ? 'text-zinc-400' : 'text-white'
+                    }`}
+                  >
+                    {score}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Desktop (sm+): Existing card layout */}
+        <Card
+          className="hidden sm:flex group relative transition-colors cursor-pointer overflow-hidden rounded-xl border border-slate-800/90 bg-slate-900/40 hover:bg-slate-900/70 hover:border-slate-700 flex-col min-h-[104px]"
+          onClick={() => onGameClick(game)}
+        >
+          {/* Minimal Card Header: Start Time + Quiet Model Pick Tag */}
+          <div className="px-3.5 py-2 flex justify-between items-center gap-2 border-b border-slate-800/60">
+            <div className="flex items-center gap-2 min-w-0">
+              {isLive && <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse shrink-0" />}
+              <span
+                className={`text-[11px] font-medium tabular-nums truncate ${
+                  isLive ? 'text-rose-400' : 'text-slate-400'
+                }`}
+              >
+                {gameTimeOrStatus}
+              </span>
+              {hasActiveBet && (
+                <Ticket className="h-3 w-3 text-teal-400 shrink-0" />
+              )}
+            </div>
+          </div>
+
+          {/* Body */}
+          <div className="px-3.5 py-3 flex flex-col gap-2">
+            <div className="space-y-2">
+              <TeamRow
+                team={game.awayTeam}
+                score={liveScore?.away}
+                mlOdds={odds?.moneyline?.away}
+                spreadPoints={awaySpreadPoints}
+                spreadOdds={odds?.spread?.away}
+                totalType="Over"
+                totalPoints={odds?.total?.points}
+                totalOdds={odds?.total?.over}
+              />
+              <TeamRow
+                team={game.homeTeam}
+                score={liveScore?.home}
+                mlOdds={odds?.moneyline?.home}
+                spreadPoints={homeSpreadPoints}
+                spreadOdds={odds?.spread?.home}
+                totalType="Under"
+                totalPoints={odds?.total?.points}
+                totalOdds={odds?.total?.under}
+              />
+            </div>
+          </div>
+        </Card>
+      </>
+    );
+  }
 
   return (
     <Card

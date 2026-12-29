@@ -263,9 +263,24 @@ function getStatusPillProps(status: UserBet['status']): { label: string; classNa
   }
 }
 
-const LegProgressPill = ({ legs }: { legs: ParlayLeg[] }) => {
+const LegProgressPill = ({
+  legs,
+  betId,
+  liveProgress,
+}: {
+  legs: ParlayLeg[];
+  betId: string;
+  liveProgress?: Record<string, TicketLiveProgress>;
+}) => {
   const totalLegs = legs.length;
-  const wonLegs = legs.filter(leg => leg.status === 'won').length;
+  const wonLegs = legs.filter((leg, idx) => {
+    const st = leg.legStatus || leg.status || 'pending';
+    if (st === 'won') return true;
+    if (st === 'pending' && leg.betType === 'player_prop') {
+      return Boolean(liveProgress?.[`${betId}:${idx}`]?.hit);
+    }
+    return false;
+  }).length;
   const isPerfect = wonLegs === totalLegs && totalLegs > 0;
   const isHeartbreaker = wonLegs === totalLegs - 1 && totalLegs > 1;
 
@@ -273,7 +288,9 @@ const LegProgressPill = ({ legs }: { legs: ParlayLeg[] }) => {
     ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/25'
     : isHeartbreaker
       ? 'bg-amber-500/15 text-amber-300 border border-amber-500/25'
-      : 'bg-white/[0.06] text-zinc-300 border border-white/10';
+      : wonLegs > 0
+        ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/20'
+        : 'bg-white/[0.06] text-zinc-300 border border-white/10';
 
   return (
     <span className={cn('text-[11px] font-medium px-2 py-0.5 rounded-full tabular-nums', pillClass)}>
@@ -385,6 +402,12 @@ function lookupJerseyMeta(
 ): PlayerMeta | undefined {
   if (!playerJerseys) return undefined;
   const sport = (leg.sport || fallbackSport || '').toUpperCase();
+  if (leg.playerId && sport && playerJerseys[`${sport}:id:${leg.playerId}`]) {
+    return playerJerseys[`${sport}:id:${leg.playerId}`];
+  }
+  if (leg.playerId && playerJerseys[`id:${leg.playerId}`]) {
+    return playerJerseys[`id:${leg.playerId}`];
+  }
   const parsedName = parseTicketPickDisplay(leg).primary;
   const rawName = (leg.playerName || parsedName || '').trim();
   const normKey = normalizePlayerName(rawName);
@@ -481,6 +504,7 @@ export function BetTicket({
     return legs.some((leg, index) => {
       const legState = leg.legStatus || leg.status;
       if (legState === 'lost') return true;
+      if (legState !== 'pending') return false;
       const key = isParlay ? `${bet.id}:${index}` : `${bet.id}:0`;
       const prog = leg.betType === 'player_prop' ? liveProgress?.[key] : undefined;
       if (prog && (prog.busted || (prog.isFinal && !prog.hit))) return true;
@@ -547,18 +571,20 @@ export function BetTicket({
               }
             };
 
-            const { Icon, color: iconColor, bg: iconBg } = getLegIconDetails(leg.status);
+            const rawLegStatus = leg.legStatus || leg.status || 'pending';
+            const legStatus: ParlayLeg['status'] = rawLegStatus === 'void' ? 'push' : rawLegStatus;
+            const { Icon, color: iconColor, bg: iconBg } = getLegIconDetails(legStatus);
             const { compactDate, startsTime } = formatGameStartShort(leg.commenceTime);
             const compactMatchup = formatCompactMatchup(leg.matchup, leg.sport || bet.sport);
             const { primary, propLine } = parseTicketPickDisplay(leg);
 
             const progressKey = isParlay ? `${bet.id}:${index}` : `${bet.id}:0`;
             const prog =
-              leg.betType === 'player_prop' && leg.status === 'pending'
+              leg.betType === 'player_prop'
                 ? liveProgress?.[progressKey]
                 : undefined;
             const gameScore =
-              leg.betType !== 'player_prop' && leg.status === 'pending'
+              leg.betType !== 'player_prop' && legStatus === 'pending'
                 ? liveScores?.[progressKey]
                 : undefined;
             const isPlayerProp = leg.betType === 'player_prop';
@@ -593,22 +619,27 @@ export function BetTicket({
             const jerseyFill = prog
               ? pickVisibleJerseyBarColor(prog.teamColor, prog.teamAltColor)
               : '#cbd5e1';
-            const propMissed = Boolean(prog && (prog.busted || (prog.isFinal && !prog.hit)));
+            const legHit = legStatus === 'won' || Boolean(prog?.hit && legStatus === 'pending');
+            const propMissed =
+              legStatus === 'lost' ||
+              Boolean(legStatus === 'pending' && prog && (prog.busted || (prog.isFinal && !prog.hit)));
+            const legPush = legStatus === 'push';
             const barClass = prog
-              ? prog.isUnder
-                ? prog.busted
-                  ? 'bg-rose-500/80'
-                  : pct >= 75
-                    ? 'bg-amber-400/90'
-                    : 'bg-emerald-500'
-                : prog.hit
+              ? legPush
+                ? 'bg-zinc-400/70'
+                : legHit
                   ? 'bg-emerald-500'
                   : propMissed
                     ? 'bg-rose-500/80'
-                    : ''
+                    : prog.isUnder
+                      ? pct >= 75
+                        ? 'bg-amber-400/90'
+                        : 'bg-emerald-500'
+                      : ''
               : '';
-            const useJerseyStyle = Boolean(prog && !prog.isUnder && !prog.hit && !propMissed);
+            const useJerseyStyle = Boolean(prog && !prog.isUnder && !legHit && !propMissed && !legPush);
             const oddsText = leg.odds > 0 ? `+${leg.odds}` : String(leg.odds);
+            const showSettledChip = !prog && isPlayerProp && legStatus !== 'pending';
 
             return (
               <div key={index} className="px-3.5 py-3 sm:px-4 sm:py-3.5">
@@ -649,13 +680,30 @@ export function BetTicket({
                       </span>
                     </div>
 
-                    {/* Line 2: Compact Matchup · Game Time (single line, zero clipped full team names) */}
-                    <div className="mt-0.5 flex items-center gap-1.5 text-xs text-zinc-400 truncate">
-                      {compactMatchup && <span className="shrink-0">{compactMatchup}</span>}
-                      {compactMatchup && compactDate && (
-                        <span className="text-zinc-600 shrink-0">·</span>
+                    {/* Line 2: Compact Matchup · Game Time (left) | Settled Chip fallback (right) */}
+                    <div className="mt-0.5 flex items-center justify-between gap-2 min-w-0">
+                      <div className="flex items-center gap-1.5 text-xs text-zinc-400 truncate min-w-0">
+                        {compactMatchup && <span className="shrink-0">{compactMatchup}</span>}
+                        {compactMatchup && compactDate && (
+                          <span className="text-zinc-600 shrink-0">·</span>
+                        )}
+                        {compactDate && <span className="truncate">{compactDate}</span>}
+                      </div>
+                      {showSettledChip && (
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full shrink-0 whitespace-nowrap',
+                            legStatus === 'won' && 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/25',
+                            legStatus === 'lost' && 'bg-rose-500/15 text-rose-400 border border-rose-500/25',
+                            legStatus === 'push' && 'bg-white/10 text-zinc-300 border border-white/10'
+                          )}
+                        >
+                          {legStatus === 'won' && <Check className="h-2.5 w-2.5" strokeWidth={3} />}
+                          {legStatus === 'lost' && <XCircle className="h-2.5 w-2.5" />}
+                          {legStatus === 'push' && <MinusCircle className="h-2.5 w-2.5" />}
+                          <span>{legStatus === 'won' ? 'Hit' : legStatus === 'lost' ? 'Missed' : 'Push'}</span>
+                        </span>
                       )}
-                      {compactDate && <span className="truncate">{compactDate}</span>}
                     </div>
 
                     {/* Live / Final Game Score Row (spread / ML / total bets) */}
@@ -738,19 +786,31 @@ export function BetTicket({
                           <span
                             className={cn(
                               'inline-flex items-center gap-1 font-mono text-xs shrink-0',
-                              prog.hit
+                              legHit
                                 ? 'text-emerald-400 font-semibold'
                                 : propMissed
                                   ? 'text-rose-400 font-semibold'
-                                  : 'text-zinc-300'
+                                  : legPush
+                                    ? 'text-zinc-400 font-semibold'
+                                    : 'text-zinc-300'
                             )}
                           >
                             <span>
                               {prog.current} / {prog.displayTarget}
                             </span>
-                            {prog.hit && (
+                            {legHit && (
                               <span className="inline-flex items-center justify-center h-4 w-4 rounded-full bg-emerald-500/15 text-emerald-400">
                                 <Check className="h-2.5 w-2.5" strokeWidth={3} />
+                              </span>
+                            )}
+                            {propMissed && (
+                              <span className="inline-flex items-center justify-center h-4 w-4 rounded-full bg-rose-500/15 text-rose-400">
+                                <XCircle className="h-3 w-3" />
+                              </span>
+                            )}
+                            {legPush && (
+                              <span className="text-[10px] font-sans font-semibold text-zinc-400">
+                                Push
                               </span>
                             )}
                           </span>
@@ -797,7 +857,15 @@ export function BetTicket({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              {isParlay && bet.status !== 'pending' && <LegProgressPill legs={legs} />}
+              {isParlay &&
+                (bet.status !== 'pending' ||
+                  legs.some((leg, idx) => {
+                    const st = leg.legStatus || leg.status || 'pending';
+                    if (st !== 'pending') return true;
+                    return leg.betType === 'player_prop' && Boolean(liveProgress?.[`${bet.id}:${idx}`]?.hit);
+                  })) && (
+                  <LegProgressPill legs={legs} betId={bet.id} liveProgress={liveProgress} />
+                )}
               <span
                 className={cn(
                   'text-[11px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap',

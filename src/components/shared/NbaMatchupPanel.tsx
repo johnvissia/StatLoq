@@ -93,13 +93,68 @@ function getVerdictStyle(tier: NbaMatchupTier): { className: string; textClass: 
   }
 }
 
-export function NbaMatchupBadge({ edge }: { edge?: NbaPropMatchupEdge | null }) {
+export function NbaMatchupBadge({
+  edge,
+  onMobileClick,
+}: {
+  edge?: NbaPropMatchupEdge | null;
+  onMobileClick?: (e: React.MouseEvent) => void;
+}) {
   if (!edge || !edge.badgeText || !edge.badgeVariant) return null;
 
   const isSmash = edge.badgeVariant === 'smash';
   const badgeClass = isSmash
     ? 'bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/15'
     : 'bg-rose-500/10 text-rose-400 hover:bg-rose-500/15';
+
+  if (onMobileClick) {
+    return (
+      <>
+        {/* Mobile (< 640px): Plain button opens unified Bottom Sheet (no floating tooltip) */}
+        <button
+          type="button"
+          onClick={onMobileClick}
+          className={cn(
+            'sm:hidden inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium leading-tight whitespace-nowrap transition-colors',
+            badgeClass
+          )}
+        >
+          <span>{edge.badgeText}</span>
+        </button>
+
+        {/* Desktop (sm+): Existing floating Popover */}
+        <span className="hidden sm:inline-flex">
+          <Popover>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                onClick={e => e.stopPropagation()}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium leading-none whitespace-nowrap transition-colors',
+                  badgeClass
+                )}
+              >
+                <span>{edge.badgeText}</span>
+              </button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="start"
+              onClick={e => e.stopPropagation()}
+              className="w-64 max-w-[calc(100vw-2rem)] bg-[#0f121b] border-slate-800 text-slate-100 shadow-2xl p-3 space-y-1.5"
+            >
+              <div className="text-xs font-medium text-white leading-snug">
+                {edge.plainLine}
+              </div>
+              <div className="flex items-center justify-between text-xs text-slate-400 tabular-nums">
+                <span>{edge.usedDvp && edge.position ? `Allowed to ${edge.position}s` : 'Average allowed'}</span>
+                <span className="text-slate-200">{edge.defValue.toFixed(1)}/g</span>
+              </div>
+            </PopoverContent>
+          </Popover>
+        </span>
+      </>
+    );
+  }
 
   return (
     <Popover>

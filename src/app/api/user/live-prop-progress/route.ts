@@ -352,7 +352,14 @@ export async function POST(request: NextRequest) {
         (item.playerName ? boxEntry.visualByName.get(normPlayerKey(item.playerName)) : undefined) ||
         (() => {
           const beforeDash = (item.pick || '').split(' - ')[0] || '';
-          const cleaned = beforeDash.replace(/\s+(over|under|points|assists|rebounds|threes|shots|goals|yards|tds).*$/i, '').trim();
+          let cleaned = beforeDash.replace(/\s+(over|under|\d+\+?|anytime).*$/i, '').trim();
+          if (item.market && item.market.trim()) {
+            const escaped = item.market.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            cleaned = cleaned.replace(new RegExp(`\\s+${escaped}$`, 'i'), '').trim() || cleaned;
+          }
+          cleaned = cleaned
+            .replace(/\s+(points|assists|rebounds|3-pointers|threes|shots on target|total shots|shots|goals|goalscorer|passing yards|rushing yards|receiving yards|receptions|passing tds|touchdowns|yards|tds)$/i, '')
+            .trim();
           const k = normPlayerKey(cleaned);
           if (!k) return undefined;
           const exact = boxEntry.visualByName.get(k);

@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import type { Game, UserProfile, Team } from '@/lib/types';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { Heart, Loader2, ChevronDown, BarChart3, Lock, Crown, Trophy, ClipboardList } from 'lucide-react';
+import { Heart, Loader2, ChevronDown, BarChart3, Lock, Crown, Trophy, ClipboardList, X } from 'lucide-react';
 import Image from 'next/image';
 import { sportIconMap } from '@/lib/team-logos';
 import { nbaTeamNameToAbbreviation } from '@/lib/nba-data';
@@ -158,6 +158,8 @@ interface BoxScoreData {
   homeBoxScore?: TeamPlayerBoxScore;
   awayNflBoxScore?: TeamNflBoxScore;
   homeNflBoxScore?: TeamNflBoxScore;
+  awayNhlBoxScore?: TeamNflBoxScore;
+  homeNhlBoxScore?: TeamNflBoxScore;
 }
 
 interface AltSpreadRow {
@@ -809,99 +811,6 @@ function BasketballFinalSummary({
           </div>
         )}
       </div>
-
-      {/* Side-by-Side Team Leaders (hidden for all NFL games and live NBA games where Box Score is shown instead) */}
-      {!(game.sport.toUpperCase() === 'NFL' || (game.sport.toUpperCase() === 'NBA' && game.statusState === 'in')) && (
-      <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3 sm:p-5">
-        <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 pb-3 border-b border-white/[0.06]">
-          Team Leaders
-        </div>
-        {loading ? (
-          <div className="flex items-center justify-center gap-2 py-8 text-xs text-slate-400">
-            <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
-            <span>Loading team leaders...</span>
-          </div>
-        ) : (data?.awayLeaders?.length || 0) === 0 && (data?.homeLeaders?.length || 0) === 0 ? (
-          <p className="py-6 text-center text-xs text-slate-400">
-            Player leaders are not posted yet.
-          </p>
-        ) : (
-          <div className="mt-3.5 grid grid-cols-2 gap-2.5 sm:gap-6">
-            {leaderTeams.map(({ team, code, color, altColor, leaders }) => (
-              <div key={code} className="space-y-2 sm:space-y-2.5 min-w-0">
-                <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-semibold text-white">
-                  {team.logo && (
-                    <Image
-                      src={team.logo}
-                      alt={team.name}
-                      width={18}
-                      height={18}
-                      unoptimized
-                      className="h-3.5 w-3.5 sm:h-4 sm:w-4 object-contain shrink-0"
-                    />
-                  )}
-                  <span className="truncate">{team.name}</span>
-                </div>
-                <div className="space-y-1.5 sm:space-y-2">
-                  {leaders.map(item => {
-                    const isLongStat = item.value.length > 6;
-                    return (
-                      <div
-                        key={`${code}-${item.category}`}
-                        className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-3 rounded-lg bg-white/[0.03] border border-white/[0.06] px-2 py-2 sm:px-3 sm:py-2"
-                      >
-                        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
-                          <div className="shrink-0 scale-[0.8] -m-1 sm:scale-100 sm:m-0 origin-center">
-                            <JerseyBadge
-                              meta={{
-                                athleteId: '',
-                                jersey: item.jersey || '',
-                                position: '',
-                                teamAbbr: code,
-                                teamName: team.name,
-                                teamColor: color,
-                                teamAltColor: altColor,
-                                teamLogo: team.logo || null,
-                              }}
-                              fallbackLogo={team.logo || null}
-                            />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[11px] sm:text-xs font-semibold text-white truncate">
-                              {item.player}
-                            </div>
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="text-[9px] sm:text-[10px] font-medium uppercase tracking-wider text-slate-400 truncate">
-                                {item.category}
-                              </span>
-                              {!isLongStat && (
-                                <span className="sm:hidden font-mono text-xs font-bold text-white tabular-nums shrink-0">
-                                  {item.value}
-                                </span>
-                              )}
-                            </div>
-                            {isLongStat && (
-                              <div className="mt-0.5 font-mono text-[10px] sm:text-[11px] font-semibold text-slate-200 tabular-nums leading-snug">
-                                {item.value}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                        {!isLongStat && (
-                          <span className="hidden sm:inline font-mono text-base font-bold text-white tabular-nums shrink-0">
-                            {item.value}
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-      )}
     </div>
   );
 }
@@ -960,6 +869,19 @@ const BOX_SORT_OPTIONS: Array<{ key: BoxSortKey; label: string }> = [
   { key: 'min', label: 'MIN' },
 ];
 
+function isValidStatValue(val: string | null | undefined): val is string {
+  if (!val) return false;
+  const trimmed = val.trim();
+  return trimmed !== '' && trimmed !== '-';
+}
+
+interface MobileStatEntry {
+  key: string;
+  label: string;
+  value: string;
+  valueClassName?: string;
+}
+
 function NbaBoxScoreSection({
   game,
   awayBoxScore,
@@ -971,6 +893,10 @@ function NbaBoxScoreSection({
   statusDetail,
   loading,
   isLive,
+  selectedSide: controlledSide,
+  onSelectSide,
+  sortBy: controlledSortBy,
+  onSortByChange,
 }: {
   game: Game;
   awayBoxScore?: TeamPlayerBoxScore;
@@ -982,15 +908,30 @@ function NbaBoxScoreSection({
   statusDetail?: string;
   loading: boolean;
   isLive: boolean;
+  selectedSide?: 'away' | 'home';
+  onSelectSide?: (side: 'away' | 'home') => void;
+  sortBy?: BoxSortKey;
+  onSortByChange?: (key: BoxSortKey) => void;
 }) {
-  const [isOpen, setIsOpen] = useState(isLive);
-  const [selectedSide, setSelectedSide] = useState<'away' | 'home'>('away');
-  const [sortBy, setSortBy] = useState<BoxSortKey>('pts');
+  const [isOpen, setIsOpen] = useState(true);
+  const [internalSide, setInternalSide] = useState<'away' | 'home'>('away');
+  const [internalSortBy, setInternalSortBy] = useState<BoxSortKey>('pts');
+
+  const selectedSide = controlledSide ?? internalSide;
+  const setSelectedSide = (side: 'away' | 'home') => {
+    setInternalSide(side);
+    onSelectSide?.(side);
+  };
+  const sortBy = controlledSortBy ?? internalSortBy;
+  const setSortBy = (key: BoxSortKey) => {
+    setInternalSortBy(key);
+    onSortByChange?.(key);
+  };
 
   useEffect(() => {
-    setIsOpen(isLive);
-    setSelectedSide('away');
-    setSortBy('pts');
+    setIsOpen(true);
+    setInternalSide('away');
+    setInternalSortBy('pts');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [game.id]);
 
@@ -1005,6 +946,12 @@ function NbaBoxScoreSection({
 
   const activeBox = selectedSide === 'away' ? awayBoxScore : homeBoxScore;
   const activeTeam = selectedSide === 'away' ? game.awayTeam : game.homeTeam;
+  const hasPlusMinus = [...(awayBoxScore?.players || []), ...(homeBoxScore?.players || [])].some(
+    p => !p.didNotPlay && isValidStatValue(p.plusMinus)
+  );
+  const boxColSpan = hasPlusMinus ? 13 : 12;
+  const dnpColSpan = hasPlusMinus ? 12 : 11;
+  const sportLabel = game.sport.toUpperCase();
   const activeColor = selectedSide === 'away' ? awayColor : homeColor;
   const activeAltColor = selectedSide === 'away' ? awayAltColor : homeAltColor;
   const awayCode = getShortTeamCode(game.awayTeam.name);
@@ -1114,7 +1061,7 @@ function NbaBoxScoreSection({
           </div>
         </td>
         {p.didNotPlay ? (
-          <td colSpan={12} className="px-3 py-2.5 text-[11px] text-slate-400 italic tracking-wide uppercase">
+          <td colSpan={dnpColSpan} className="px-3 py-2.5 text-[11px] text-slate-400 italic tracking-wide uppercase">
             DNP{p.reason ? ` — ${p.reason}` : ''}
           </td>
         ) : (
@@ -1130,16 +1077,18 @@ function NbaBoxScoreSection({
             {renderStatCell('other', p.blk, false)}
             {renderStatCell('other', p.to, false)}
             {renderStatCell('other', p.pf, false)}
-            <td className="pl-2 pr-3 py-2 text-center whitespace-nowrap">
-              <span
-                className={cn(
-                  'inline-flex min-w-[34px] justify-center rounded-full border px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums leading-none',
-                  pmBadgeClass
-                )}
-              >
-                {p.plusMinus}
-              </span>
-            </td>
+            {hasPlusMinus && (
+              <td className="pl-2 pr-3 py-2 text-center whitespace-nowrap">
+                <span
+                  className={cn(
+                    'inline-flex min-w-[34px] justify-center rounded-full border px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums leading-none',
+                    pmBadgeClass
+                  )}
+                >
+                  {p.plusMinus}
+                </span>
+              </td>
+            )}
           </>
         )}
       </tr>
@@ -1171,8 +1120,208 @@ function NbaBoxScoreSection({
   const threePct = activeBox?.totals ? parseShootingPct(activeBox.totals.threePt) : null;
   const ftPct = activeBox?.totals ? parseShootingPct(activeBox.totals.ft) : null;
 
+  const renderMobilePlayerRow = (p: PlayerBoxScoreItem, highlightOnCourt: boolean) => {
+    const pmNum = parseFloat(p.plusMinus);
+    const pmColorClass = Number.isFinite(pmNum)
+      ? pmNum > 0
+        ? 'text-emerald-400'
+        : pmNum < 0
+          ? 'text-rose-400'
+          : 'text-white'
+      : 'text-white';
+    const playerFgPct = parseShootingPct(p.fg);
+    const metaParts = [p.position, p.jersey ? `#${p.jersey}` : ''].filter(Boolean).join(' · ');
+
+    const candidateStats: Array<MobileStatEntry | null> = [
+      isValidStatValue(p.min) ? { key: 'min', label: 'MIN', value: p.min } : null,
+      isValidStatValue(p.pts) ? { key: 'pts', label: 'PTS', value: p.pts } : null,
+      isValidStatValue(p.reb) ? { key: 'reb', label: 'REB', value: p.reb } : null,
+      isValidStatValue(p.ast) ? { key: 'ast', label: 'AST', value: p.ast } : null,
+      isValidStatValue(p.stl) ? { key: 'stl', label: 'STL', value: p.stl } : null,
+      isValidStatValue(p.blk) ? { key: 'blk', label: 'BLK', value: p.blk } : null,
+      isValidStatValue(p.plusMinus)
+        ? { key: 'pm', label: '+/-', value: p.plusMinus, valueClassName: pmColorClass }
+        : null,
+      isValidStatValue(p.fg) ? { key: 'fg', label: 'FG', value: p.fg } : null,
+      isValidStatValue(p.threePt) ? { key: '3pt', label: '3PT', value: p.threePt } : null,
+      isValidStatValue(playerFgPct) ? { key: 'fgpct', label: 'FG%', value: playerFgPct } : null,
+    ];
+    const statItems = candidateStats.filter((entry): entry is MobileStatEntry => entry !== null);
+
+    return (
+      <div
+        key={p.id}
+        className={cn(
+          'flex items-start gap-3 py-3',
+          highlightOnCourt && 'bg-emerald-500/[0.04] -mx-3 px-3',
+          p.didNotPlay && 'opacity-55'
+        )}
+      >
+        <div className="w-9 h-9 shrink-0 mt-0.5 flex items-center justify-center">
+          <JerseyBadge
+            meta={{
+              athleteId: p.id,
+              jersey: p.jersey || '',
+              position: p.position || '',
+              teamAbbr: activeBox?.teamAbbr || '',
+              teamName: activeTeam.name,
+              teamColor: activeColor,
+              teamAltColor: activeAltColor,
+              teamLogo: activeTeam.logo || null,
+            }}
+            fallbackLogo={activeTeam.logo || null}
+          />
+        </div>
+
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-sm font-medium text-zinc-100 truncate">
+              {p.shortName}
+            </span>
+            {metaParts && (
+              <span className="text-xs text-zinc-500 shrink-0 tabular-nums">
+                · {metaParts}
+              </span>
+            )}
+            {p.starter && (
+              <span className="px-1.5 py-0.5 rounded-full bg-white/10 text-[10px] font-medium text-zinc-300 leading-none shrink-0">
+                S
+              </span>
+            )}
+          </div>
+
+          {p.didNotPlay ? (
+            <p className="mt-1 text-xs text-zinc-500 italic">
+              DNP{p.reason ? ` — ${p.reason}` : ''}
+            </p>
+          ) : (
+            <div className="flex items-start gap-4 overflow-x-auto mt-1.5 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+              {statItems.map(stat => (
+                <div key={stat.key} className="flex flex-col shrink-0 min-w-[28px]">
+                  <span
+                    className={cn(
+                      'text-[17px] font-bold leading-tight tabular-nums text-white',
+                      stat.valueClassName
+                    )}
+                  >
+                    {stat.value}
+                  </span>
+                  <span className="text-[10px] font-medium uppercase tracking-wide text-zinc-500 mt-0.5">
+                    {stat.label}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const mobileTeamTotalItems: Array<{ key: string; label: string; value: string; sub?: string | null }> = activeBox?.totals
+    ? ([
+        isValidStatValue(activeBox.totals.fg) ? { key: 'fg', label: 'FG', value: activeBox.totals.fg, sub: fgPct } : null,
+        isValidStatValue(activeBox.totals.threePt) ? { key: '3fg', label: '3FG', value: activeBox.totals.threePt, sub: threePct } : null,
+        isValidStatValue(activeBox.totals.ft) ? { key: 'ft', label: 'FT', value: activeBox.totals.ft, sub: ftPct } : null,
+        isValidStatValue(activeBox.totals.reb) ? { key: 'reb', label: 'REB', value: activeBox.totals.reb } : null,
+        isValidStatValue(activeBox.totals.ast) ? { key: 'ast', label: 'AST', value: activeBox.totals.ast } : null,
+        isValidStatValue(activeBox.totals.to) ? { key: 'to', label: 'TO', value: activeBox.totals.to } : null,
+      ].filter((item): item is { key: string; label: string; value: string; sub?: string | null } => item !== null))
+    : [];
+
   return (
-    <div className="rounded-xl border border-white/10 bg-[#0c111b] overflow-hidden shadow-lg">
+    <>
+      {/* Mobile (< 640px): Edge-to-edge Real Sports stacked layout, no accordion wrapper or card border */}
+      <div className="sm:hidden">
+        {loading ? (
+          <div className="flex items-center justify-center gap-2 py-12 text-sm text-zinc-400">
+            <Loader2 className="h-4 w-4 animate-spin text-teal-400" />
+            <span>Loading {sportLabel} box score...</span>
+          </div>
+        ) : !hasAnyBox ? (
+          <div className="py-10 px-3 text-center text-sm text-zinc-400">
+            Player box score is not available yet.
+          </div>
+        ) : (
+          <div>
+            {/* Team Totals Summary Strip */}
+            {mobileTeamTotalItems.length > 0 && (
+              <div className="flex items-center gap-3.5 overflow-x-auto px-3 py-2.5 border-b border-white/[0.08] bg-white/[0.02] [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+                {activeTeam.logo ? (
+                  <Image
+                    src={activeTeam.logo}
+                    alt={activeTeam.name}
+                    width={28}
+                    height={28}
+                    unoptimized
+                    className="w-7 h-7 object-contain shrink-0"
+                  />
+                ) : (
+                  <span className="text-xs font-bold text-zinc-200 uppercase shrink-0">
+                    {selectedSide === 'away' ? awayCode : homeCode}
+                  </span>
+                )}
+                {mobileTeamTotalItems.map(item => (
+                  <div key={item.key} className="flex flex-col shrink-0 min-w-[30px]">
+                    <span className="text-xs font-bold text-white leading-tight tabular-nums whitespace-nowrap">
+                      {item.value}
+                    </span>
+                    {item.sub ? (
+                      <span className="text-[10px] font-medium text-zinc-400 leading-tight tabular-nums whitespace-nowrap">
+                        {item.sub}
+                      </span>
+                    ) : null}
+                    <span className="text-[9px] font-medium uppercase tracking-wide text-zinc-500 mt-0.5">
+                      {item.label}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Stacked Player List */}
+            <div className="px-3 divide-y divide-white/[0.06]">
+              {useOnCourtGrouping ? (
+                <>
+                  {onCourtPlayers.length > 0 && (
+                    <>
+                      <div className="-mx-3 px-3 py-1.5 bg-emerald-500/[0.08] text-[10px] font-bold uppercase tracking-[0.08em] text-emerald-300 border-b border-emerald-500/15">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                          On Court ({onCourtPlayers.length})
+                        </span>
+                      </div>
+                      {onCourtPlayers.map(p => renderMobilePlayerRow(p, true))}
+                    </>
+                  )}
+                  {benchPlayers.length > 0 && (
+                    <>
+                      <div className="-mx-3 px-3 py-1.5 bg-white/[0.04] text-[10px] font-bold uppercase tracking-[0.08em] text-zinc-400 border-b border-white/[0.06]">
+                        Bench ({benchPlayers.length})
+                      </div>
+                      {benchPlayers.map(p => renderMobilePlayerRow(p, false))}
+                    </>
+                  )}
+                </>
+              ) : (
+                flatSortedPlayers.map(p => renderMobilePlayerRow(p, isLive && p.onCourt))
+              )}
+
+              {dnp.length > 0 && (
+                <>
+                  <div className="-mx-3 px-3 py-1.5 bg-white/[0.025] text-[10px] font-bold uppercase tracking-[0.08em] text-zinc-500 border-b border-white/[0.06]">
+                    Did Not Play ({dnp.length})
+                  </div>
+                  {dnp.map(p => renderMobilePlayerRow(p, false))}
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Desktop (sm+): Existing Accordion Card + Horizontal Table */}
+      <div className="hidden sm:block rounded-xl border border-white/10 bg-[#0c111b] overflow-hidden shadow-lg">
       {/* Top Header Bar */}
       <div
         role="button"
@@ -1206,7 +1355,7 @@ function NbaBoxScoreSection({
         loading ? (
           <div className="flex items-center justify-center gap-2 border-t border-white/10 py-10 text-sm text-slate-400">
             <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
-            <span>Loading NBA box score...</span>
+            <span>Loading {sportLabel} box score...</span>
           </div>
         ) : !hasAnyBox ? (
           <div className="border-t border-white/10 py-8 text-center text-sm text-slate-400">
@@ -1305,7 +1454,7 @@ function NbaBoxScoreSection({
                     <th className="px-2.5 py-2.5 text-center whitespace-nowrap">BLK</th>
                     <th className="px-2.5 py-2.5 text-center whitespace-nowrap">TO</th>
                     <th className="px-2.5 py-2.5 text-center whitespace-nowrap">PF</th>
-                    <th className="pl-2 pr-3 py-2.5 text-center whitespace-nowrap">+/-</th>
+                    {hasPlusMinus && <th className="pl-2 pr-3 py-2.5 text-center whitespace-nowrap">+/-</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -1314,7 +1463,7 @@ function NbaBoxScoreSection({
                       {onCourtPlayers.length > 0 && (
                         <>
                           <tr className="bg-emerald-500/[0.09] border-t border-emerald-500/20">
-                            <td colSpan={13} className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-emerald-300">
+                            <td colSpan={boxColSpan} className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-emerald-300">
                               <span className="inline-flex items-center gap-1.5">
                                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                                 On Court ({onCourtPlayers.length})
@@ -1327,7 +1476,7 @@ function NbaBoxScoreSection({
                       {benchPlayers.length > 0 && (
                         <>
                           <tr className="bg-white/[0.04] border-t border-white/[0.08]">
-                            <td colSpan={13} className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-300">
+                            <td colSpan={boxColSpan} className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-300">
                               Bench ({benchPlayers.length})
                             </td>
                           </tr>
@@ -1342,7 +1491,7 @@ function NbaBoxScoreSection({
                   {dnp.length > 0 && (
                     <>
                       <tr className="bg-white/[0.025] border-t border-white/[0.08]">
-                        <td colSpan={13} className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">
+                        <td colSpan={boxColSpan} className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">
                           Did Not Play ({dnp.length})
                         </td>
                       </tr>
@@ -1376,7 +1525,7 @@ function NbaBoxScoreSection({
                       <td className="px-2.5 py-2.5 text-center font-mono tabular-nums">{activeBox.totals.blk}</td>
                       <td className="px-2.5 py-2.5 text-center font-mono tabular-nums">{activeBox.totals.to}</td>
                       <td className="px-2.5 py-2.5 text-center font-mono tabular-nums">{activeBox.totals.pf}</td>
-                      <td className="pl-2 pr-3 py-2.5 text-center font-mono text-slate-500">-</td>
+                      {hasPlusMinus && <td className="pl-2 pr-3 py-2.5 text-center font-mono text-slate-500">-</td>}
                     </tr>
                   </tfoot>
                 )}
@@ -1385,7 +1534,8 @@ function NbaBoxScoreSection({
           </div>
         )
       )}
-    </div>
+      </div>
+    </>
   );
 }
 
@@ -1399,6 +1549,8 @@ function NflBoxScoreSection({
   homeAltColor,
   loading,
   isLive,
+  selectedSide: controlledSide,
+  onSelectSide,
 }: {
   game: Game;
   awayNflBoxScore?: TeamNflBoxScore;
@@ -1409,15 +1561,25 @@ function NflBoxScoreSection({
   homeAltColor?: string;
   loading: boolean;
   isLive: boolean;
+  selectedSide?: 'away' | 'home';
+  onSelectSide?: (side: 'away' | 'home') => void;
 }) {
-  const [isOpen, setIsOpen] = useState(isLive);
-  const [selectedSide, setSelectedSide] = useState<'away' | 'home'>('away');
+  const [isOpen, setIsOpen] = useState(true);
+  const [internalSide, setInternalSide] = useState<'away' | 'home'>('away');
+
+  const selectedSide = controlledSide ?? internalSide;
+  const setSelectedSide = (side: 'away' | 'home') => {
+    setInternalSide(side);
+    onSelectSide?.(side);
+  };
 
   useEffect(() => {
-    setIsOpen(isLive);
-    setSelectedSide('away');
+    setIsOpen(true);
+    setInternalSide('away');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [game.id]);
+
+  const sportLabel = game.sport.toUpperCase();
 
   const activeBox = selectedSide === 'away' ? awayNflBoxScore : homeNflBoxScore;
   const activeTeam = selectedSide === 'away' ? game.awayTeam : game.homeTeam;
@@ -1430,7 +1592,101 @@ function NflBoxScoreSection({
   );
 
   return (
-    <div className="rounded-xl border border-white/10 bg-[#0c111b] overflow-hidden shadow-lg">
+    <>
+      {/* Mobile (< 640px): Edge-to-edge stacked NFL box score rows */}
+      <div className="sm:hidden">
+        {loading ? (
+          <div className="flex items-center justify-center gap-2 py-12 text-sm text-zinc-400">
+            <Loader2 className="h-4 w-4 animate-spin text-teal-400" />
+            <span>Loading {sportLabel} box score...</span>
+          </div>
+        ) : !hasAnyBox ? (
+          <div className="py-10 px-3 text-center text-sm text-zinc-400">
+            Player box score is not available yet.
+          </div>
+        ) : (
+          <div>
+            {(activeBox?.groups || []).map(group => (
+              <div key={group.key}>
+                <div className="bg-white/[0.04] px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-zinc-400 border-b border-white/[0.06]">
+                  {group.label} ({group.players.length})
+                </div>
+                <div className="px-3 divide-y divide-white/[0.06]">
+                  {group.players.map(p => {
+                    const metaParts = [p.position, p.jersey ? `#${p.jersey}` : ''].filter(Boolean).join(' · ');
+                    return (
+                      <div key={p.id} className="flex items-start gap-3 py-3">
+                        <div className="w-9 h-9 shrink-0 mt-0.5 flex items-center justify-center">
+                          <JerseyBadge
+                            meta={{
+                              athleteId: p.id,
+                              jersey: p.jersey || '',
+                              position: p.position || '',
+                              teamAbbr: activeBox?.teamAbbr || '',
+                              teamName: activeTeam.name,
+                              teamColor: activeColor,
+                              teamAltColor: activeAltColor,
+                              teamLogo: activeTeam.logo || null,
+                            }}
+                            fallbackLogo={activeTeam.logo || null}
+                          />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-sm font-medium text-zinc-100 truncate">
+                              {p.shortName}
+                            </span>
+                            {metaParts && (
+                              <span className="text-xs text-zinc-500 shrink-0 tabular-nums">
+                                · {metaParts}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-start gap-4 overflow-x-auto mt-1.5 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+                            {group.labels.map((lbl, i) => {
+                              const val = p.stats[i];
+                              if (!isValidStatValue(val)) return null;
+                              const isPmCol = lbl === '+/-';
+                              const pmVal = isPmCol ? parseFloat(val) : NaN;
+                              const colorClass = isPmCol && Number.isFinite(pmVal)
+                                ? pmVal > 0
+                                  ? 'text-emerald-400'
+                                  : pmVal < 0
+                                    ? 'text-rose-400'
+                                    : 'text-white'
+                                : i === group.highlightIdx
+                                  ? 'text-teal-300'
+                                  : 'text-white';
+                              return (
+                                <div key={`${p.id}-${lbl}`} className="flex flex-col shrink-0 min-w-[28px]">
+                                  <span
+                                    className={cn(
+                                      'text-[17px] font-bold leading-tight tabular-nums',
+                                      colorClass
+                                    )}
+                                  >
+                                    {val}
+                                  </span>
+                                  <span className="text-[10px] font-medium uppercase tracking-wide text-zinc-500 mt-0.5">
+                                    {lbl}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Desktop (sm+): Existing Accordion Card + Horizontal Table */}
+      <div className="hidden sm:block rounded-xl border border-white/10 bg-[#0c111b] overflow-hidden shadow-lg">
       {/* Top Header Bar */}
       <div
         role="button"
@@ -1463,7 +1719,7 @@ function NflBoxScoreSection({
         loading ? (
           <div className="flex items-center justify-center gap-2 border-t border-white/10 py-10 text-sm text-slate-400">
             <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
-            <span>Loading NFL box score...</span>
+            <span>Loading {sportLabel} box score...</span>
           </div>
         ) : !hasAnyBox ? (
           <div className="border-t border-white/10 py-8 text-center text-sm text-slate-400">
@@ -1657,7 +1913,8 @@ function NflBoxScoreSection({
           </div>
         )
       )}
-    </div>
+      </div>
+    </>
   );
 }
 
@@ -1668,6 +1925,10 @@ function LiveBoxScoreSection({
   showBasketballFinal = false,
   onLiveUpdate,
   onTeamClick,
+  selectedSide,
+  onSelectSide,
+  sortBy,
+  onSortByChange,
 }: {
   game: Game;
   defaultCollapsed?: boolean;
@@ -1675,6 +1936,10 @@ function LiveBoxScoreSection({
   showBasketballFinal?: boolean;
   onLiveUpdate?: (patch: GameLiveUpdate) => void;
   onTeamClick?: (teamName: string) => void;
+  selectedSide?: 'away' | 'home';
+  onSelectSide?: (side: 'away' | 'home') => void;
+  sortBy?: BoxSortKey;
+  onSortByChange?: (key: BoxSortKey) => void;
 }) {
   const [data, setData] = useState<BoxScoreData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1726,6 +1991,8 @@ function LiveBoxScoreSection({
               homeBoxScore: j.homeBoxScore,
               awayNflBoxScore: j.awayNflBoxScore,
               homeNflBoxScore: j.homeNflBoxScore,
+              awayNhlBoxScore: j.awayNhlBoxScore,
+              homeNhlBoxScore: j.homeNhlBoxScore,
             });
             setError(null);
             loadedKeyRef.current = key;
@@ -1791,15 +2058,17 @@ function LiveBoxScoreSection({
       )}
 
       {showBasketballFinal && (
-        <BasketballFinalSummary
-          game={game}
-          data={data}
-          loading={loading}
-          onTeamClick={onTeamClick}
-        />
+        <div className={cn(['NBA', 'NCAAM', 'WNBA', 'NFL', 'NHL'].includes(game.sport.toUpperCase()) && 'hidden sm:block')}>
+          <BasketballFinalSummary
+            game={game}
+            data={data}
+            loading={loading}
+            onTeamClick={onTeamClick}
+          />
+        </div>
       )}
 
-      {game.sport.toUpperCase() === 'NBA' && (
+      {['NBA', 'NCAAM', 'WNBA'].includes(game.sport.toUpperCase()) && (
         <NbaBoxScoreSection
           game={game}
           awayBoxScore={data?.awayBoxScore}
@@ -1811,24 +2080,37 @@ function LiveBoxScoreSection({
           statusDetail={data?.statusDetail || game.statusDetail}
           loading={loading}
           isLive={(data?.statusState || game.statusState) === 'in'}
+          selectedSide={selectedSide}
+          onSelectSide={onSelectSide}
+          sortBy={sortBy}
+          onSortByChange={onSortByChange}
         />
       )}
 
-      {game.sport.toUpperCase() === 'NFL' && (
+      {(game.sport.toUpperCase() === 'NFL' || game.sport.toUpperCase() === 'NHL') && (
         <NflBoxScoreSection
           game={game}
-          awayNflBoxScore={data?.awayNflBoxScore}
-          homeNflBoxScore={data?.homeNflBoxScore}
+          awayNflBoxScore={game.sport.toUpperCase() === 'NHL' ? data?.awayNhlBoxScore : data?.awayNflBoxScore}
+          homeNflBoxScore={game.sport.toUpperCase() === 'NHL' ? data?.homeNhlBoxScore : data?.homeNflBoxScore}
           awayColor={data?.awayColor}
           awayAltColor={data?.awayAltColor}
           homeColor={data?.homeColor}
           homeAltColor={data?.homeAltColor}
           loading={loading}
           isLive={(data?.statusState || game.statusState) === 'in'}
+          selectedSide={selectedSide}
+          onSelectSide={onSelectSide}
         />
       )}
 
-      <div className={cn('space-y-3', !defaultCollapsed && 'border-t border-white/10 pt-5')}>
+      <div
+        className={cn(
+          'space-y-3',
+          !defaultCollapsed && 'border-t border-white/10 pt-5',
+          ['NBA', 'NCAAM', 'WNBA', 'NFL', 'NHL'].includes(game.sport.toUpperCase()) &&
+            'px-3 sm:px-0 mt-3 sm:mt-0'
+        )}
+      >
         {defaultCollapsed ? (
           <button
             type="button"
@@ -2485,10 +2767,14 @@ export function GameDetailModal({ game, isOpen, onClose, onLiveUpdate }: GameDet
   const [inlineTableOpen, setInlineTableOpen] = useState(false);
   const [recentFormOpen, setRecentFormOpen] = useState(false);
   const [rosterTarget, setRosterTarget] = useState<{ name: string; teamId?: string } | null>(null);
+  const [selectedBoxSide, setSelectedBoxSide] = useState<'away' | 'home'>('away');
+  const [boxSortBy, setBoxSortBy] = useState<BoxSortKey>('pts');
 
   useEffect(() => {
     setInlineTableOpen(false);
     setRecentFormOpen(false);
+    setSelectedBoxSide('away');
+    setBoxSortBy('pts');
   }, [game?.id]);
   const { user } = useUser();
   const firestore = useFirestore();
@@ -2541,15 +2827,21 @@ export function GameDetailModal({ game, isOpen, onClose, onLiveUpdate }: GameDet
   const isHomeFav = favoriteTeams.includes(game.homeTeam.name);
   const isSoccer = ['EPL', 'UCL', 'MLS'].includes(game.sport.toUpperCase());
   const isFinalSoccer = isSoccer && (isLive || isFinal);
-  const isFinalRecap = ['NBA', 'NCAAM', 'WNBA', 'NFL'].includes(game.sport.toUpperCase()) && (isLive || isFinal);
+  const isBoxScoreSport = ['NBA', 'NCAAM', 'WNBA', 'NFL', 'NHL'].includes(game.sport.toUpperCase());
+  const isBasketballBoxSport = ['NBA', 'NCAAM', 'WNBA'].includes(game.sport.toUpperCase());
+  const isFinalRecap = isBoxScoreSport && (isLive || isFinal);
   const isCleanFinalView = isFinalSoccer || isFinalRecap;
+  const hasMobileBoxTabs = isBoxScoreSport && (isLive || isFinal);
+  const awayShortCode = getShortTeamCode(game.awayTeam.name);
+  const homeShortCode = getShortTeamCode(game.homeTeam.name);
 
   return (
     <>
     <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent
+        hideCloseButton
         onOpenAutoFocus={(e) => e.preventDefault()}
-        className="w-[95vw] max-w-5xl xl:max-w-6xl max-h-[90vh] flex flex-col p-0 gap-0 bg-[#0d111a] border border-white/10 text-slate-100 overflow-hidden"
+        className="fixed inset-0 left-0 top-0 translate-x-0 translate-y-0 z-50 w-full max-w-none h-[100dvh] max-h-[100dvh] rounded-none border-0 bg-zinc-950 flex flex-col p-0 gap-0 overflow-hidden sm:inset-auto sm:left-[50%] sm:top-[50%] sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-[95vw] sm:max-w-5xl xl:max-w-6xl sm:h-auto sm:max-h-[85vh] sm:rounded-2xl sm:border sm:border-white/10 sm:bg-[#0d111a] text-slate-100"
       >
         <DialogTitle className="sr-only">
           {game.awayTeam.name} @ {game.homeTeam.name}
@@ -2558,19 +2850,146 @@ export function GameDetailModal({ game, isOpen, onClose, onLiveUpdate }: GameDet
           Game lines, alternate lines, live game stats, model projection, and last 5 or last 10 games trends.
         </DialogDescription>
 
-        {/* Header — omit duplicate matchup names since the card below shows clickable team names */}
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-white/10 pl-5 sm:pl-6 pr-12 sm:pr-14 py-3">
+        {/* Mobile (< 640px): Slim Sticky Top Bar & Full-Width Team Switcher Tabs */}
+        <div className="sm:hidden shrink-0 bg-zinc-950/95 backdrop-blur border-b border-white/[0.08] px-3 pt-3 pb-0">
+          <div className={cn('flex items-center justify-between gap-2', hasMobileBoxTabs ? 'pb-2.5' : 'pb-3')}>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="rounded border border-white/15 bg-white/[0.05] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-200 shrink-0">
+                {game.sport}
+              </span>
+              {gameTimeOrStatus && (
+                <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400 truncate tabular-nums">
+                  {isLive && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />}
+                  <span className="truncate">{gameTimeOrStatus}</span>
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {isBasketballBoxSport && hasMobileBoxTabs && (
+                <div
+                  className="inline-flex items-center rounded-full bg-white/[0.06] border border-white/[0.08] p-0.5"
+                  role="group"
+                  aria-label="Sort box score"
+                >
+                  {BOX_SORT_OPTIONS.map(opt => {
+                    const active = boxSortBy === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => setBoxSortBy(opt.key)}
+                        className={cn(
+                          'px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide transition-colors cursor-pointer',
+                          active ? 'bg-teal-500/20 text-teal-300' : 'text-zinc-400 hover:text-zinc-200'
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close"
+                className="h-8 w-8 rounded-full bg-white/[0.06] text-zinc-300 hover:text-white hover:bg-white/10 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {hasMobileBoxTabs && (
+            <div className="grid grid-cols-2 -mx-3" role="tablist" aria-label="Switch team box score">
+              {([
+                {
+                  side: 'away' as const,
+                  team: game.awayTeam,
+                  code: awayShortCode,
+                  score: game.liveScore?.away,
+                },
+                {
+                  side: 'home' as const,
+                  team: game.homeTeam,
+                  code: homeShortCode,
+                  score: game.liveScore?.home,
+                },
+              ]).map(tab => {
+                const active = selectedBoxSide === tab.side;
+                return (
+                  <button
+                    key={tab.side}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setSelectedBoxSide(tab.side)}
+                    className={cn(
+                      'flex items-center justify-center gap-2 py-2.5 px-3 border-b-2 transition-colors cursor-pointer min-w-0',
+                      active
+                        ? 'border-teal-400 text-white'
+                        : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                    )}
+                  >
+                    {tab.team.logo ? (
+                      <Image
+                        src={tab.team.logo}
+                        alt={tab.team.name}
+                        width={20}
+                        height={20}
+                        unoptimized
+                        className="h-5 w-5 object-contain shrink-0"
+                      />
+                    ) : (
+                      <FallbackIcon className="h-4 w-4 text-zinc-400 shrink-0" />
+                    )}
+                    <span className="text-sm font-bold uppercase tracking-wide shrink-0">
+                      {tab.code}
+                    </span>
+                    {typeof tab.score === 'number' && (
+                      <span
+                        className={cn(
+                          'font-mono text-sm font-bold tabular-nums shrink-0',
+                          active ? 'text-white' : 'text-zinc-400'
+                        )}
+                      >
+                        {tab.score}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Desktop (sm+): Existing Header */}
+        <div className="hidden sm:flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-white/10 pl-6 pr-5 py-3 shrink-0">
           <div className="min-w-0" />
 
-          <div className="flex items-center gap-2.5 text-sm text-slate-300 tabular-nums shrink-0">
+          <div className="flex items-center gap-3 text-sm text-slate-300 tabular-nums shrink-0">
             <span className="rounded border border-white/15 bg-white/[0.05] px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-slate-200">
               {game.sport}
             </span>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="rounded-sm opacity-70 transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
         </div>
 
         {/* Scrollable Body */}
-        <div className="overflow-y-auto p-4 sm:p-6 space-y-3">
+        <div
+          className={cn(
+            'flex-1 overflow-y-auto overscroll-contain pb-8 sm:p-6 sm:pb-6 space-y-3',
+            hasMobileBoxTabs ? 'p-0' : 'p-4'
+          )}
+        >
           {!isCleanFinalView && (
             <>
               {/* Clean Centered Pre-Game Matchup Card */}
@@ -2661,6 +3080,10 @@ export function GameDetailModal({ game, isOpen, onClose, onLiveUpdate }: GameDet
               showBasketballFinal={isFinalRecap}
               onLiveUpdate={onLiveUpdate}
               onTeamClick={(name) => setRosterTarget({ name })}
+              selectedSide={selectedBoxSide}
+              onSelectSide={setSelectedBoxSide}
+              sortBy={boxSortBy}
+              onSortByChange={setBoxSortBy}
             />
           )}
 

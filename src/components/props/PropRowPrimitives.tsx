@@ -92,6 +92,10 @@ export function JerseyBadge({
   const badgeLogo = meta?.teamLogo || fallbackLogo || null;
   const jerseyNum = meta?.jersey ? String(meta.jersey).slice(0, 2) : '';
 
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [badgeLogo]);
+
   return (
     <div className="relative w-8 h-8 sm:w-10 sm:h-10 shrink-0 flex items-center justify-center">
       <div

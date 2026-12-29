@@ -483,7 +483,7 @@ export function OpportunityBadge({
       aria-expanded={isOpen}
       title={`${resolved.label}: ${buildAbsenceHeadline(opp, relevantCat || opp.primaryCategory)}`}
       className={cn(
-        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap transition-colors shrink-0',
+        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] sm:text-[10px] font-medium sm:font-semibold leading-tight whitespace-nowrap transition-colors shrink-0',
         styles.pill,
         isOpen && 'ring-1 ring-white/30'
       )}

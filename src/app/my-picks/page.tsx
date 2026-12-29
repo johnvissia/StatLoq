@@ -222,7 +222,9 @@ export default function MyPicksPage() {
   const today = useMemo(() => startOfDay(new Date(nowMs)), [nowMs]);
   const isAtOrAfterToday = selectedDate ? !isBefore(startOfDay(selectedDate), today) : true;
 
-  // Build request payload for any started pending player props on the visible day
+  // Build request payload for any started player props on active (pending) bets on the visible day.
+  // Include already-settled legs (won/lost/push) on active parlays so their final stat progress
+  // bar and hit/miss checkmark remain visible while the rest of the slip is still live.
   const livePropItems = useMemo(() => {
     if (!bets || bets.length === 0) return [];
     const items: Array<{
@@ -243,8 +245,7 @@ export default function MyPicksPage() {
       if (bet.status !== 'pending') continue;
       if (bet.betType === 'parlay' && Array.isArray(bet.legs)) {
         bet.legs.forEach((leg, idx) => {
-          const st = leg.legStatus || leg.status || 'pending';
-          if (st !== 'pending' || leg.betType !== 'player_prop' || !leg.commenceTime) return;
+          if (leg.betType !== 'player_prop' || !leg.commenceTime) return;
           const ms = new Date(leg.commenceTime).getTime();
           if (!Number.isFinite(ms) || nowMs < ms) return;
           items.push({
@@ -439,35 +440,60 @@ export default function MyPicksPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [livePropKeysSig]);
 
-  // Fetch team colors, jersey numbers, and logos for ALL player prop legs (including unstarted games)
+  // Fetch team colors, jersey numbers, and logos for ALL player prop legs (including unstarted & settled)
   const jerseyLookupPayload = useMemo(() => {
     const gamesMap = new Map<string, { id?: string; sport: string; homeTeam: string; awayTeam: string }>();
     const playersMap = new Map<string, { sport: string; playerName: string; athleteId?: string; matchup?: string }>();
 
-    const extractName = (playerName?: string, pick?: string): string => {
-      if (playerName && playerName.trim()) return playerName.trim();
-      const raw = (pick || '').trim();
-      const beforeDash = raw.split(' - ')[0] || raw;
-      return beforeDash
-        .replace(/\s+(over|under|\d+\+?|anytime).*$/i, '')
-        .trim();
+    const normalizePropSport = (raw?: string): string => {
+      const s = (raw || '').toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+      if (s === 'NBA' || s === 'BASKETBALL_NBA') return 'NBA';
+      if (s === 'NFL' || s === 'AMERICANFOOTBALL_NFL') return 'NFL';
+      if (s === 'EPL' || s === 'SOCCER_EPL') return 'EPL';
+      return '';
     };
 
-    const addLeg = (sportRaw: string | undefined, leg: { playerId?: string; playerName?: string; pick?: string; matchup?: string; gameId?: string; betType?: string }) => {
+    const extractName = (playerName?: string, pick?: string, market?: string, playerId?: string): string => {
+      if (playerName && playerName.trim()) return playerName.trim();
+      if (playerId && !/^\d+$/.test(playerId)) return playerId.replace(/_/g, ' ').trim();
+      const raw = (pick || '').trim();
+      const beforeDash = raw.split(' - ')[0] || raw;
+      let cleaned = beforeDash.replace(/\s+(over|under|\d+\+?|anytime).*$/i, '').trim();
+      if (market && market.trim()) {
+        const escaped = market.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        cleaned = cleaned.replace(new RegExp(`\\s+${escaped}$`, 'i'), '').trim() || cleaned;
+      }
+      // Fallback strip for known prop market suffixes when market field is absent
+      cleaned = cleaned
+        .replace(
+          /\s+(points|rebounds|assists|3-pointers|threes|three pointers made|steals|blocks|turnovers|pts\s*\+\s*reb\s*\+\s*ast|pra|passing yards|rushing yards|receiving yards|receptions|passing tds|touchdowns|goalscorer|anytime goal scorer|shots on target|total shots|shots)$/i,
+          ''
+        )
+        .trim();
+      return cleaned;
+    };
+
+    const addLeg = (
+      sportRaw: string | undefined,
+      leg: { playerId?: string; playerName?: string; pick?: string; market?: string; matchup?: string; gameId?: string; betType?: string }
+    ) => {
       if (leg.betType !== 'player_prop') return;
-      const sport = (sportRaw || '').toUpperCase();
-      if (!sport || !['NBA', 'NFL', 'EPL'].includes(sport)) return;
-      const name = extractName(leg.playerName, leg.pick);
+      const sport = normalizePropSport(sportRaw);
+      if (!sport) return;
+      const name = extractName(leg.playerName, leg.pick, leg.market, leg.playerId);
       const norm = normalizePlayerName(name);
-      if (!norm) return;
-      const pKey = `${sport}:${norm}`;
-      if (!playersMap.has(pKey)) {
+      if (!norm && !leg.playerId) return;
+      const pKey = `${sport}:${norm || leg.playerId}`;
+      const existing = playersMap.get(pKey);
+      if (!existing) {
         playersMap.set(pKey, {
           sport,
           playerName: name,
           athleteId: leg.playerId,
           matchup: leg.matchup,
         });
+      } else if (!existing.athleteId && leg.playerId) {
+        existing.athleteId = leg.playerId;
       }
       if (leg.matchup) {
         const parts = leg.matchup.split(/\s+@\s+|\s+vs\.?\s+/i);
@@ -511,6 +537,7 @@ export default function MyPicksPage() {
       body: JSON.stringify({
         games: jerseyLookupPayload.games,
         players: jerseyLookupPayload.players,
+        rostersOnly: true,
       }),
     })
       .then(r => (r.ok ? r.json() : null))
@@ -554,6 +581,7 @@ export default function MyPicksPage() {
         return bet.legs.some((leg, idx) => {
           const st = leg.legStatus || leg.status || 'pending';
           if (st === 'lost') return true;
+          if (st !== 'pending') return false;
           const key = `${bet.id}:${idx}`;
           const prog = leg.betType === 'player_prop' ? liveProgress[key] : undefined;
           if (prog && (prog.busted || (prog.isFinal && !prog.hit))) return true;

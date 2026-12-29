@@ -118,6 +118,8 @@ interface BoxScorePayload {
   homeBoxScore?: TeamPlayerBoxScore;
   awayNflBoxScore?: TeamNflBoxScore;
   homeNflBoxScore?: TeamNflBoxScore;
+  awayNhlBoxScore?: TeamNflBoxScore;
+  homeNhlBoxScore?: TeamNflBoxScore;
 }
 
 const BOXSCORE_CACHE = new Map<string, { expiresAt: number; payload: BoxScorePayload }>();
@@ -372,7 +374,7 @@ function extractNbaTeamBoxScore(entry: any, fallbackLogo?: string): TeamPlayerBo
       threePt: didNotPlay ? '-' : readAt(statsArr, idx3pt, '0-0'),
       ft: didNotPlay ? '-' : readAt(statsArr, idxFt, '0-0'),
       pf: didNotPlay ? '-' : readAt(statsArr, idxPf, '0'),
-      plusMinus: didNotPlay ? '-' : readAt(statsArr, idxPm, '0'),
+      plusMinus: didNotPlay || idxPm === -1 ? '-' : readAt(statsArr, idxPm, '0'),
     };
   });
 
@@ -478,6 +480,162 @@ function extractNflTeamBoxScore(entry: any, fallbackLogo?: string): TeamNflBoxSc
   };
 }
 
+const NHL_BOX_GROUPS: Array<{ key: string; label: string; isGoalie?: boolean }> = [
+  { key: 'forwards', label: 'Forwards' },
+  { key: 'defenses', label: 'Defense' },
+  { key: 'skaters', label: 'Skaters' },
+  { key: 'goalies', label: 'Goalies', isGoalie: true },
+];
+
+function extractNhlTeamBoxScore(entry: any, fallbackLogo?: string): TeamNflBoxScore | undefined {
+  const statGroups: any[] = Array.isArray(entry?.statistics) ? entry.statistics : [];
+  if (statGroups.length === 0) return undefined;
+
+  const groups: NflBoxScoreGroup[] = [];
+
+  for (const def of NHL_BOX_GROUPS) {
+    const sg = statGroups.find(g => String(g?.name || '').toLowerCase() === def.key);
+    if (!sg || !Array.isArray(sg.athletes) || sg.athletes.length === 0) continue;
+
+    const keys: string[] = Array.isArray(sg.keys) ? sg.keys.map((k: any) => String(k || '').toLowerCase()) : [];
+    const labels: string[] = Array.isArray(sg.labels) ? sg.labels.map((l: any) => String(l || '').toUpperCase()) : [];
+
+    const findIdx = (keyCandidates: string[], labelCandidates: string[]): number => {
+      for (const k of keyCandidates) {
+        const i = keys.indexOf(k.toLowerCase());
+        if (i !== -1) return i;
+      }
+      for (const l of labelCandidates) {
+        const i = labels.indexOf(l.toUpperCase());
+        if (i !== -1) return i;
+      }
+      return -1;
+    };
+
+    const readAt = (arr: any[] | undefined, idx: number, fallback = '-'): string => {
+      if (!Array.isArray(arr) || idx < 0 || idx >= arr.length) return fallback;
+      const v = arr[idx];
+      if (v === undefined || v === null || String(v).trim() === '') return fallback;
+      return String(v);
+    };
+
+    if (def.isGoalie) {
+      const idxSv = findIdx(['saves'], ['SV']);
+      const idxSa = findIdx(['shotsagainst'], ['SA']);
+      const idxGa = findIdx(['goalsagainst'], ['GA']);
+      const idxSvPct = findIdx(['savepct'], ['SV%']);
+      const idxToi = findIdx(['timeonice'], ['TOI']);
+      const idxPim = findIdx(['penaltyminutes'], ['PIM']);
+
+      const players: NflBoxScorePlayer[] = sg.athletes
+        .map((a: any) => {
+          const name = String(a?.athlete?.displayName || a?.athlete?.shortName || 'Unknown');
+          const shortName = a?.athlete?.shortName ? String(a.athlete.shortName) : toCompactName(name);
+          const statsArr: any[] | undefined = Array.isArray(a?.stats) ? a.stats : undefined;
+          const sv = readAt(statsArr, idxSv, '0');
+          const svNum = parseLeadingNumber(sv) ?? 0;
+
+          return {
+            id: `${def.key}_${String(a?.athlete?.id || name)}`,
+            name,
+            shortName,
+            jersey: a?.athlete?.jersey ? String(a.athlete.jersey).trim() : undefined,
+            position: a?.athlete?.position?.abbreviation ? String(a.athlete.position.abbreviation).trim() : 'G',
+            stats: [
+              sv,
+              readAt(statsArr, idxSa, '-'),
+              readAt(statsArr, idxGa, '-'),
+              readAt(statsArr, idxSvPct, '-'),
+              readAt(statsArr, idxToi, '-'),
+              readAt(statsArr, idxPim, '0'),
+            ],
+            sortValue: svNum,
+          };
+        })
+        .sort((a: NflBoxScorePlayer, b: NflBoxScorePlayer) => {
+          if (b.sortValue !== a.sortValue) return b.sortValue - a.sortValue;
+          return a.name.localeCompare(b.name);
+        });
+
+      if (players.length > 0) {
+        groups.push({
+          key: def.key,
+          label: def.label,
+          labels: ['SV', 'SA', 'GA', 'SV%', 'TOI', 'PIM'],
+          highlightIdx: 0,
+          players,
+        });
+      }
+      continue;
+    }
+
+    const idxG = findIdx(['goals'], ['G']);
+    const idxA = findIdx(['assists'], ['A']);
+    const idxPm = findIdx(['plusminus'], ['+/-']);
+    const idxShots = findIdx(['shotstotal'], ['S']);
+    const idxToi = findIdx(['timeonice'], ['TOI']);
+    const idxHt = findIdx(['hits'], ['HT']);
+    const idxBs = findIdx(['blockedshots'], ['BS']);
+    const idxPim = findIdx(['penaltyminutes'], ['PIM']);
+
+    const players: NflBoxScorePlayer[] = sg.athletes
+      .map((a: any) => {
+        const name = String(a?.athlete?.displayName || a?.athlete?.shortName || 'Unknown');
+        const shortName = a?.athlete?.shortName ? String(a.athlete.shortName) : toCompactName(name);
+        const statsArr: any[] | undefined = Array.isArray(a?.stats) ? a.stats : undefined;
+        const gStr = readAt(statsArr, idxG, '0');
+        const aStr = readAt(statsArr, idxA, '0');
+        const gNum = parseLeadingNumber(gStr) ?? 0;
+        const aNum = parseLeadingNumber(aStr) ?? 0;
+        const ptsNum = gNum + aNum;
+
+        return {
+          id: `${def.key}_${String(a?.athlete?.id || name)}`,
+          name,
+          shortName,
+          jersey: a?.athlete?.jersey ? String(a.athlete.jersey).trim() : undefined,
+          position: a?.athlete?.position?.abbreviation ? String(a.athlete.position.abbreviation).trim() : undefined,
+          stats: [
+            gStr,
+            aStr,
+            String(ptsNum),
+            idxPm === -1 ? '-' : readAt(statsArr, idxPm, '0'),
+            readAt(statsArr, idxShots, '-'),
+            readAt(statsArr, idxToi, '-'),
+            readAt(statsArr, idxHt, '0'),
+            readAt(statsArr, idxBs, '0'),
+            readAt(statsArr, idxPim, '0'),
+          ],
+          sortValue: ptsNum * 100 + gNum,
+        };
+      })
+      .sort((a: NflBoxScorePlayer, b: NflBoxScorePlayer) => {
+        if (b.sortValue !== a.sortValue) return b.sortValue - a.sortValue;
+        return a.name.localeCompare(b.name);
+      });
+
+    if (players.length > 0) {
+      groups.push({
+        key: def.key,
+        label: def.label,
+        labels: ['G', 'A', 'PTS', '+/-', 'SOG', 'TOI', 'HT', 'BS', 'PIM'],
+        highlightIdx: 2,
+        players,
+      });
+    }
+  }
+
+  if (groups.length === 0) return undefined;
+
+  return {
+    teamId: String(entry?.team?.id || ''),
+    teamName: String(entry?.team?.displayName || ''),
+    teamAbbr: String(entry?.team?.abbreviation || ''),
+    teamLogo: entry?.team?.logo || fallbackLogo || undefined,
+    groups,
+  };
+}
+
 export async function GET(request: NextRequest) {
   try {
     const sp = request.nextUrl.searchParams;
@@ -567,7 +725,9 @@ export async function GET(request: NextRequest) {
     let homeBoxScore: TeamPlayerBoxScore | undefined;
     let awayNflBoxScore: TeamNflBoxScore | undefined;
     let homeNflBoxScore: TeamNflBoxScore | undefined;
-    if (sport === 'NBA') {
+    let awayNhlBoxScore: TeamNflBoxScore | undefined;
+    let homeNhlBoxScore: TeamNflBoxScore | undefined;
+    if (sport === 'NBA' || sport === 'NCAAM' || sport === 'WNBA') {
       const playerBoxes: any[] = Array.isArray(data?.boxscore?.players) ? data.boxscore.players : [];
       const awayPlayerEntry = playerBoxes.find(p => String(p?.team?.id || '') === awayId) || playerBoxes[0];
       const homePlayerEntry = playerBoxes.find(p => String(p?.team?.id || '') === homeId) || playerBoxes[1];
@@ -579,6 +739,12 @@ export async function GET(request: NextRequest) {
       const homePlayerEntry = playerBoxes.find(p => String(p?.team?.id || '') === homeId) || playerBoxes[1];
       awayNflBoxScore = awayPlayerEntry ? extractNflTeamBoxScore(awayPlayerEntry, awayComp?.team?.logo) : undefined;
       homeNflBoxScore = homePlayerEntry ? extractNflTeamBoxScore(homePlayerEntry, homeComp?.team?.logo) : undefined;
+    } else if (sport === 'NHL') {
+      const playerBoxes: any[] = Array.isArray(data?.boxscore?.players) ? data.boxscore.players : [];
+      const awayPlayerEntry = playerBoxes.find(p => String(p?.team?.id || '') === awayId) || playerBoxes[0];
+      const homePlayerEntry = playerBoxes.find(p => String(p?.team?.id || '') === homeId) || playerBoxes[1];
+      awayNhlBoxScore = awayPlayerEntry ? extractNhlTeamBoxScore(awayPlayerEntry, awayComp?.team?.logo) : undefined;
+      homeNhlBoxScore = homePlayerEntry ? extractNhlTeamBoxScore(homePlayerEntry, homeComp?.team?.logo) : undefined;
     }
 
     const payload: BoxScorePayload = {
@@ -602,6 +768,8 @@ export async function GET(request: NextRequest) {
       ...(homeBoxScore ? { homeBoxScore } : {}),
       ...(awayNflBoxScore ? { awayNflBoxScore } : {}),
       ...(homeNflBoxScore ? { homeNflBoxScore } : {}),
+      ...(awayNhlBoxScore ? { awayNhlBoxScore } : {}),
+      ...(homeNhlBoxScore ? { homeNhlBoxScore } : {}),
     };
 
     const ttl = statusState === 'post' ? 24 * 60 * 60 * 1000 : 30 * 1000;

@@ -21,9 +21,9 @@ import {
   Settings,
   User as UserIcon,
   CalendarDays,
-  Target,
-  Layers,
-  Ticket,
+  Flame,
+  Zap,
+  ReceiptText,
   Menu,
   BarChart3,
   Cpu,
@@ -426,10 +426,10 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
         >
           <div className="grid grid-cols-5 h-16">
             {[
-              { href: '/dashboard', label: 'Games', icon: CalendarDays, active: pathname === '/dashboard' },
-              { href: '/player-props', label: 'Props', icon: Target, active: pathname === '/player-props' },
-              { href: '/parlay-builder', label: 'Parlays', icon: Layers, active: pathname === '/parlay-builder' },
-              { href: '/my-picks', label: 'Picks', icon: Ticket, active: pathname === '/my-picks' },
+              { href: '/dashboard', label: 'Games', icon: CalendarDays, active: pathname === '/dashboard', duotone: false },
+              { href: '/player-props', label: 'Props', icon: Flame, active: pathname === '/player-props', duotone: true },
+              { href: '/parlay-builder', label: 'Parlays', icon: Zap, active: pathname === '/parlay-builder', duotone: true },
+              { href: '/my-picks', label: 'Picks', icon: ReceiptText, active: pathname === '/my-picks', duotone: true },
             ].map(item => {
               const Icon = item.icon;
               return (
@@ -437,15 +437,34 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
                   key={item.href}
                   href={item.href}
                   className={cn(
-                    'flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors active:scale-95',
+                    'relative flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors active:scale-95',
                     item.active
                       ? isRealMoneyMode
                         ? 'text-emerald-400'
-                        : 'text-[#01BDC6]'
+                        : 'text-teal-400'
                       : 'text-slate-400'
                   )}
                 >
-                  <Icon className="h-5 w-5" />
+                  {item.active && (
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'absolute top-0 inset-x-4 h-[2px] rounded-full',
+                        isRealMoneyMode ? 'bg-emerald-400' : 'bg-teal-400'
+                      )}
+                    />
+                  )}
+                  <Icon
+                    strokeWidth={2.2}
+                    className={cn(
+                      'h-5 w-5',
+                      item.active &&
+                        item.duotone &&
+                        (isRealMoneyMode
+                          ? 'fill-emerald-400/20 text-emerald-400'
+                          : 'fill-teal-400/20 text-teal-400')
+                    )}
+                  />
                   <span>{item.label}</span>
                 </Link>
               );
@@ -456,15 +475,24 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
               aria-expanded={mobileMoreOpen}
               aria-label="More navigation options"
               className={cn(
-                'flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors active:scale-95',
+                'relative flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors active:scale-95',
                 mobileMoreOpen || isMoreRouteActive
                   ? isRealMoneyMode
                     ? 'text-emerald-400'
-                    : 'text-[#01BDC6]'
+                    : 'text-teal-400'
                   : 'text-slate-400'
               )}
             >
-              <Menu className="h-5 w-5" />
+              {(mobileMoreOpen || isMoreRouteActive) && (
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'absolute top-0 inset-x-4 h-[2px] rounded-full',
+                    isRealMoneyMode ? 'bg-emerald-400' : 'bg-teal-400'
+                  )}
+                />
+              )}
+              <Menu strokeWidth={2.2} className="h-5 w-5" />
               <span>More</span>
             </button>
           </div>
