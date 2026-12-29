@@ -93,12 +93,12 @@ export function JerseyBadge({
   const jerseyNum = meta?.jersey ? String(meta.jersey).slice(0, 2) : '';
 
   return (
-    <div className="relative w-10 h-10 shrink-0 flex items-center justify-center">
+    <div className="relative w-8 h-8 sm:w-10 sm:h-10 shrink-0 flex items-center justify-center">
       <div
         style={{ backgroundColor: circleBg, borderColor: circleBorder }}
-        className="w-10 h-10 rounded-full border flex items-center justify-center overflow-hidden"
+        className="w-8 h-8 sm:w-10 sm:h-10 rounded-full border flex items-center justify-center overflow-hidden"
       >
-        <svg viewBox="0 0 36 36" className="w-8 h-8" aria-hidden="true">
+        <svg viewBox="0 0 36 36" className="w-6 h-6 sm:w-8 sm:h-8" aria-hidden="true">
           <path
             d="M11 6 L14.5 6 C15.2 8.2 16.4 9.2 18 9.2 C19.6 9.2 20.8 8.2 21.5 6 L25 6 L31 11.5 L27.2 15.5 L25 13.8 L25 30 L11 30 L11 13.8 L8.8 15.5 L5 11.5 Z"
             fill={jerseyFill}
@@ -129,7 +129,7 @@ export function JerseyBadge({
       </div>
 
       {badgeLogo && !logoFailed && (
-        <div className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#0f121b] ring-1 ring-slate-700/90 flex items-center justify-center overflow-hidden p-[1px]">
+        <div className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-[#0f121b] ring-1 ring-slate-700/90 flex items-center justify-center overflow-hidden p-[1px]">
           <img
             src={badgeLogo}
             alt=""

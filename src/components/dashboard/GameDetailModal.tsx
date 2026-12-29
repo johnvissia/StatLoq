@@ -341,9 +341,12 @@ function ModelProjectionStrip({
   const favWinPct =
     homeWinProb !== null ? Math.round((favIsHome ? homeWinProb : 1 - homeWinProb) * 100) : null;
 
+  const betSig = (pred.betSignal || '').trim().toUpperCase();
+  const isExplicitNoPlay = betSig === 'NO PLAY' || betSig === 'PASS';
+
   let pickLabel = '';
   let pickIsHome = false;
-  if (pred.recommendedSide) {
+  if (!isExplicitNoPlay && pred.recommendedSide) {
     const recN = normTeam(pred.recommendedSide);
     const homeN = normTeam(game.homeTeam.name);
     const awayN = normTeam(game.awayTeam.name);
@@ -360,25 +363,12 @@ function ModelProjectionStrip({
           ? `${awayCode} ${formatSpreadLabel(-marketSpread)}`
           : awayCode;
     }
-  } else if (projSpread !== undefined && marketSpread !== undefined) {
-    pickIsHome = projSpread < marketSpread;
-    pickLabel = pickIsHome
-      ? `${homeCode} ${formatSpreadLabel(marketSpread)}`
-      : `${awayCode} ${formatSpreadLabel(-marketSpread)}`;
   }
 
   let edgeText = '';
-  if (homeWinProb !== null && pickLabel) {
-    const marketOdds = pickIsHome ? game.odds?.spread?.home : game.odds?.spread?.away;
-    const marketProb = americanToImpliedProb(marketOdds) ?? 0.5238;
-    const modelSideProb = pickIsHome ? homeWinProb : 1 - homeWinProb;
-    const diffPct = (modelSideProb - marketProb) * 100;
-    if (Number.isFinite(diffPct) && diffPct > 0.1) {
-      edgeText = `+${diffPct.toFixed(1)}% Edge`;
-    } else if (projSpread !== undefined && marketSpread !== undefined) {
-      const ptEdge = Math.abs(marketSpread - projSpread);
-      if (ptEdge >= 0.2) edgeText = `${ptEdge.toFixed(1)} pt edge`;
-    }
+  if (pickLabel && projSpread !== undefined && marketSpread !== undefined) {
+    const ptEdge = Math.abs(marketSpread - projSpread);
+    if (ptEdge >= 0.1) edgeText = `${ptEdge.toFixed(1)} pt edge`;
   }
 
   return (
@@ -426,11 +416,15 @@ function ModelProjectionStrip({
             )}
           </div>
 
-          {pickLabel && (
+          {pickLabel ? (
             <span className="inline-flex w-fit items-center gap-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300 tabular-nums shrink-0">
               <span>Pick:</span>
               <span className="font-semibold text-emerald-200">{pickLabel}</span>
               {edgeText && <span className="text-emerald-400/90">({edgeText})</span>}
+            </span>
+          ) : (
+            <span className="inline-flex w-fit items-center rounded-md border border-white/10 bg-white/[0.04] px-3 py-1 text-xs font-medium text-slate-400 shrink-0">
+              No Play
             </span>
           )}
         </div>

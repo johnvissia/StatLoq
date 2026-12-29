@@ -72,9 +72,17 @@ export async function GET(request: NextRequest) {
         return authResult.errorResponse!;
     }
 
-    // Derive base URL from the incoming request so we work on any port
+    // Derive base URL cleanly; route production *.vercel.app requests through custom domain to bypass SSO
     const reqUrl = new URL(request.url);
-    const baseUrl = `${reqUrl.protocol}//${reqUrl.host}`;
+    const configuredProdUrl = process.env.PROD_URL?.replace(/\/$/, '');
+    const isProtectedVercelAlias =
+        process.env.VERCEL_ENV === 'production' && reqUrl.hostname.endsWith('.vercel.app');
+    const baseUrl =
+        configuredProdUrl && reqUrl.hostname !== 'localhost' && reqUrl.hostname !== '127.0.0.1'
+            ? configuredProdUrl
+            : isProtectedVercelAlias
+              ? 'https://statloq.com'
+              : `${reqUrl.protocol}//${reqUrl.host}`;
 
     try {
         const now = new Date();
@@ -305,22 +313,31 @@ export async function GET(request: NextRequest) {
             if (isFinal && finalHomeScore !== null && finalAwayScore !== null) {
                 const actualSpread = finalAwayScore - finalHomeScore;
                 const marketSpread = Number(pred.marketSpread ?? 0);
-                const recNorm = normalizeTeamName(pred.recommendedSide || '').toLowerCase();
+                const recRaw = String(pred.recommendedSide || '').trim();
+                const isNoPlay = !recRaw || String(pred.betSignal || '').toLowerCase() === 'no play';
 
-                let isHomeSide = recNorm === hNorm || hNorm.includes(recNorm) || recNorm.includes(hNorm);
-                let isAwaySide = recNorm === aNorm || aNorm.includes(recNorm) || recNorm.includes(aNorm);
-                if (!isHomeSide && !isAwaySide) {
-                    if (pred.recommendedSide === pred.homeTeam) isHomeSide = true;
-                    else if (pred.recommendedSide === pred.awayTeam) isAwaySide = true;
-                }
+                let correct: boolean | null = null;
+                let isPush = false;
 
-                let correct = false;
-                if (isHomeSide) {
-                    if (actualSpread < marketSpread) correct = true;
-                } else if (isAwaySide) {
-                    if (actualSpread > marketSpread) correct = true;
-                } else if (pred.recommendedSide === 'Draw') {
-                    if (finalHomeScore === finalAwayScore) correct = true;
+                if (!isNoPlay) {
+                    const recNorm = normalizeTeamName(recRaw).toLowerCase();
+                    let isHomeSide = recNorm.length > 0 && hNorm.length > 0 && (recNorm === hNorm || hNorm.includes(recNorm) || recNorm.includes(hNorm));
+                    let isAwaySide = recNorm.length > 0 && aNorm.length > 0 && (recNorm === aNorm || aNorm.includes(recNorm) || recNorm.includes(aNorm));
+                    if (!isHomeSide && !isAwaySide) {
+                        if (recRaw === pred.homeTeam) isHomeSide = true;
+                        else if (recRaw === pred.awayTeam) isAwaySide = true;
+                    }
+
+                    isPush = actualSpread === marketSpread;
+                    if (isPush) {
+                        correct = null;
+                    } else if (isHomeSide) {
+                        correct = actualSpread < marketSpread;
+                    } else if (isAwaySide) {
+                        correct = actualSpread > marketSpread;
+                    } else if (recRaw === 'Draw') {
+                        correct = finalHomeScore === finalAwayScore;
+                    }
                 }
 
                 await resilientUpdateDoc('model_predictions', predId, {
@@ -328,12 +345,14 @@ export async function GET(request: NextRequest) {
                     actualScore: { home: finalHomeScore, away: finalAwayScore },
                     actualSpread: actualSpread,
                     correct: correct,
+                    isPush,
                     gradedAt: now.toISOString(),
                     isFrozen: true
                 });
 
-                results.graded.push(`${pred.sport}: ${pred.awayTeam} ${finalAwayScore} - ${finalHomeScore} ${pred.homeTeam} (${correct ? 'HIT' : 'MISS'})`);
-                console.log(`[sync-accuracy] GRADED ${pred.sport}: ${pred.awayTeam} ${finalAwayScore} - ${finalHomeScore} ${pred.homeTeam} => ${correct ? 'HIT' : 'MISS'}`);
+                const outcomeLabel = correct === true ? 'HIT' : correct === false ? 'MISS' : 'NO PLAY / PUSH';
+                results.graded.push(`${pred.sport}: ${pred.awayTeam} ${finalAwayScore} - ${finalHomeScore} ${pred.homeTeam} (${outcomeLabel})`);
+                console.log(`[sync-accuracy] GRADED ${pred.sport}: ${pred.awayTeam} ${finalAwayScore} - ${finalHomeScore} ${pred.homeTeam} => ${outcomeLabel}`);
             }
         }
 

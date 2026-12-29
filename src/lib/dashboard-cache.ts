@@ -1079,7 +1079,7 @@ async function computeDashboardPayload(options?: { forceRebuildFromCollections?:
   const dailyGamesCount = lockedLines.size;
 
   const toLightPred = (pred: any) =>
-    pred
+    pred && (pred.isFrozen === true || pred.status === 'graded')
       ? {
           recommendedSide: pred.recommendedSide,
           projectedSpread: pred.projectedSpread,

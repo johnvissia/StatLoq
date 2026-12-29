@@ -1,0 +1,171 @@
+import type { Game } from '@/lib/types';
+import { normalizeTeamName } from '@/lib/team-names';
+
+export interface LiveModelPrediction {
+  recommendedSide: string | null;
+  projectedSpread: number;
+  marketSpread: number;
+  betSignal: string;
+  zScore: number;
+  confidence?: string;
+  homeWinProb?: number;
+  awayWinProb?: number;
+  isLocked?: boolean;
+  raw?: any;
+}
+
+const CACHE_TTL_MS = 5 * 60 * 1000;
+const PRED_CACHE = new Map<string, { expiresAt: number; value: LiveModelPrediction }>();
+const INFLIGHT = new Map<string, Promise<LiveModelPrediction | null>>();
+
+export function getModelEndpoint(sport: string): string | null {
+  switch ((sport || '').toUpperCase()) {
+    case 'NFL': return '/api/predict-nfl';
+    case 'NBA': return '/api/predict-game';
+    case 'MLB': return '/api/predict-mlb';
+    case 'NCAAM': return '/api/predict-ncaam';
+    case 'UCL': return '/api/predict-soccer?league=UCL';
+    case 'EPL': return '/api/predict-soccer?league=EPL';
+    default: return null;
+  }
+}
+
+export function getGameMarketSpread(game: Game): number {
+  const pts = game.odds?.spread?.points;
+  return typeof pts === 'number' && Number.isFinite(pts) && Math.abs(pts) <= 50 ? pts : 0;
+}
+
+export function getPredictionCacheKey(game: Game, spreadOverride?: number): string {
+  const hName = normalizeTeamName(game.homeTeam.name);
+  const aName = normalizeTeamName(game.awayTeam.name);
+  const spread = spreadOverride !== undefined ? spreadOverride : getGameMarketSpread(game);
+  return `${(game.sport || '').toUpperCase()}::${hName}::${aName}::${spread}`;
+}
+
+export function hasActionableModelPick(
+  pred?: { recommendedSide?: string | null; betSignal?: string | null } | null
+): boolean {
+  if (!pred) return false;
+  const sig = (pred.betSignal || '').trim().toUpperCase();
+  const rec = (pred.recommendedSide || '').trim();
+  if (!rec || sig === 'NO PLAY' || sig === 'PASS' || sig === 'NONE') return false;
+  return true;
+}
+
+export function getCachedLiveModelPrediction(
+  game: Game,
+  spreadOverride?: number
+): LiveModelPrediction | null {
+  const key = getPredictionCacheKey(game, spreadOverride);
+  const hit = PRED_CACHE.get(key);
+  if (hit && hit.expiresAt > Date.now()) return hit.value;
+  return null;
+}
+
+function normalizeEndpointResponse(
+  json: any,
+  spreadPoints: number,
+  isLocked: boolean
+): LiveModelPrediction {
+  const inner = json?.prediction || {};
+  const projectedSpread = Number(
+    inner.projectedSpread ??
+      json?.projectedSpread ??
+      (json?.predictedMargin !== undefined ? -Number(json.predictedMargin) : 0)
+  );
+  const marketSpread = Number(inner.marketSpread ?? json?.marketSpread ?? spreadPoints);
+  const zScore = Number(inner.zScore ?? json?.zScore ?? 0);
+  const betSignal = String(inner.betSignal ?? json?.betSignal ?? 'No Play');
+  const rawRec = inner.recommendedSide ?? json?.recommendedSide ?? json?.modelPick ?? null;
+  const recommendedSide =
+    typeof rawRec === 'string' && rawRec.trim() && betSignal.trim().toUpperCase() !== 'NO PLAY'
+      ? rawRec.trim()
+      : null;
+
+  const predPayload = json?.prediction
+    ? {
+        ...json,
+        prediction: {
+          ...inner,
+          projectedSpread: Number.isFinite(projectedSpread) ? projectedSpread : 0,
+          marketSpread: Number.isFinite(marketSpread) ? marketSpread : spreadPoints,
+          zScore: Number.isFinite(zScore) ? zScore : 0,
+          betSignal,
+          recommendedSide,
+        },
+        isLocked,
+      }
+    : {
+        prediction: {
+          projectedSpread: Number.isFinite(projectedSpread) ? projectedSpread : 0,
+          recommendedSide,
+          marketSpread: Number.isFinite(marketSpread) ? marketSpread : spreadPoints,
+          zScore: Number.isFinite(zScore) ? zScore : 0,
+          betSignal,
+          confidence: json?.confidence ?? 'Medium',
+        },
+        ...json,
+        isLocked,
+      };
+
+  return {
+    recommendedSide,
+    projectedSpread: Number.isFinite(projectedSpread) ? projectedSpread : 0,
+    marketSpread: Number.isFinite(marketSpread) ? marketSpread : spreadPoints,
+    betSignal,
+    zScore: Number.isFinite(zScore) ? zScore : 0,
+    confidence: inner.confidence ?? json?.confidence ?? 'Medium',
+    homeWinProb: Number.isFinite(Number(inner.homeWinProb)) ? Number(inner.homeWinProb) : undefined,
+    awayWinProb: Number.isFinite(Number(inner.awayWinProb)) ? Number(inner.awayWinProb) : undefined,
+    isLocked,
+    raw: predPayload,
+  };
+}
+
+export async function fetchLiveModelPrediction({
+  game,
+  idToken,
+  spreadOverride,
+  isLocked = false,
+}: {
+  game: Game;
+  idToken?: string | null;
+  spreadOverride?: number;
+  isLocked?: boolean;
+}): Promise<LiveModelPrediction | null> {
+  const endpoint = getModelEndpoint(game.sport);
+  if (!endpoint) return null;
+
+  const spreadPoints = spreadOverride !== undefined ? spreadOverride : getGameMarketSpread(game);
+  const key = getPredictionCacheKey(game, spreadPoints);
+
+  const cached = PRED_CACHE.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
+  const inflight = INFLIGHT.get(key);
+  if (inflight) return inflight;
+
+  const hName = normalizeTeamName(game.homeTeam.name);
+  const aName = normalizeTeamName(game.awayTeam.name);
+  const paramChar = endpoint.includes('?') ? '&' : '?';
+  const url = `${endpoint}${paramChar}home=${encodeURIComponent(hName)}&away=${encodeURIComponent(aName)}&marketSpread=${spreadPoints}`;
+  const headers: Record<string, string> = idToken ? { Authorization: `Bearer ${idToken}` } : {};
+
+  const promise = fetch(url, { headers })
+    .then(async res => {
+      if (!res.ok) return null;
+      const json = await res.json();
+      const normalized = normalizeEndpointResponse(json, spreadPoints, isLocked);
+      PRED_CACHE.set(key, { expiresAt: Date.now() + CACHE_TTL_MS, value: normalized });
+      return normalized;
+    })
+    .catch(() => null)
+    .finally(() => {
+      INFLIGHT.delete(key);
+    });
+
+  INFLIGHT.set(key, promise);
+  return promise;
+}

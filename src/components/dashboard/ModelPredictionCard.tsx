@@ -74,8 +74,16 @@ export function ModelPredictionCard({
                 }
 
                 const token = await user!.getIdToken().catch(() => null);
+                const endpoint =
+                    game.sport === 'NFL'
+                        ? '/api/predict-nfl'
+                        : game.sport === 'MLB'
+                            ? '/api/predict-mlb'
+                            : game.sport === 'NCAAM'
+                                ? '/api/predict-ncaam'
+                                : '/api/predict-game';
                 const response = await fetch(
-                    `/api/predict-game?home=${encodeURIComponent(game.homeTeam.name)}&away=${encodeURIComponent(game.awayTeam.name)}&marketSpread=${spreadPoints}`,
+                    `${endpoint}?home=${encodeURIComponent(game.homeTeam.name)}&away=${encodeURIComponent(game.awayTeam.name)}&marketSpread=${spreadPoints}`,
                     { headers: token ? { Authorization: `Bearer ${token}` } : {} }
                 );
                 const result = await response.json();

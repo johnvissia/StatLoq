@@ -12,6 +12,7 @@ import {
   Calculator,
 } from 'lucide-react';
 import { normalizeTeamName } from '@/lib/team-names';
+import { fetchLiveModelPrediction } from '@/lib/model-predictions-client';
 import { GameDetailSheet } from '@/components/dashboard/GameDetailSheet';
 import { ProLockGate } from '@/components/shared/ProLockGate';
 import { useProAccess } from '@/hooks/use-pro-access';
@@ -88,10 +89,14 @@ function injuryPriority(status: string): number {
   return 5;
 }
 
-function extractRealInjuries(
+function extractInjuriesByTeam(
   item: PredictionResult,
   liveInjuriesMap: Record<string, InjuryItem[]>
-): Array<InjuryItem & { team: string }> {
+): {
+  away: Array<InjuryItem & { team: string }>;
+  home: Array<InjuryItem & { team: string }>;
+  all: Array<InjuryItem & { team: string }>;
+} {
   const awayKey = normTeamKey(item.game.awayTeam.name);
   const homeKey = normTeamKey(item.game.homeTeam.name);
   const awayRawKey = item.game.awayTeam.name.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -107,12 +112,16 @@ function extractRealInjuries(
   const pickList = (live: InjuryItem[], model: InjuryItem[], team: string) =>
     (live.length > 0 ? live : model)
       .filter(i => !isHealthyEntry(i))
-      .map(i => ({ ...i, team }));
+      .map(i => ({ ...i, team }))
+      .sort((a, b) => injuryPriority(a.status) - injuryPriority(b.status) || a.name.localeCompare(b.name));
 
-  return [
-    ...pickList(liveAway, modelAway, item.game.awayTeam.name),
-    ...pickList(liveHome, modelHome, item.game.homeTeam.name),
-  ].sort((a, b) => injuryPriority(a.status) - injuryPriority(b.status));
+  const away = pickList(liveAway, modelAway, item.game.awayTeam.name);
+  const home = pickList(liveHome, modelHome, item.game.homeTeam.name);
+  const all = [...away, ...home].sort(
+    (a, b) => injuryPriority(a.status) - injuryPriority(b.status) || a.name.localeCompare(b.name)
+  );
+
+  return { away, home, all };
 }
 
 function ModelPageContent() {
@@ -231,11 +240,15 @@ function ModelPageContent() {
             game.statusState === 'in' ||
             game.statusState === 'post';
 
-          if (lockedPredictionsMap.has(game.id)) {
+          const cachedPred = lockedPredictionsMap.get(game.id);
+          const isCachedLocked = Boolean(
+            cachedPred && (cachedPred.isFrozen === true || cachedPred.status === 'graded' || isLocked)
+          );
+          if (cachedPred && isCachedLocked) {
             return {
               game,
               prediction: {
-                prediction: lockedPredictionsMap.get(game.id),
+                prediction: cachedPred,
                 isLocked: true,
               },
             };
@@ -266,45 +279,17 @@ function ModelPageContent() {
             }
           }
 
-          let endpoint = '/api/predict-game';
-          if (selectedSport === 'NFL') endpoint = '/api/predict-nfl';
-          else if (selectedSport === 'NCAAM') endpoint = '/api/predict-ncaam';
-          else if (selectedSport === 'MLB') endpoint = '/api/predict-mlb';
-          else if (selectedSport === 'UCL') endpoint = '/api/predict-soccer?league=UCL';
-          else if (selectedSport === 'EPL') endpoint = '/api/predict-soccer?league=EPL';
-
-          const paramChar = endpoint.includes('?') ? '&' : '?';
-
           try {
-            const res = await fetch(
-              `${endpoint}${paramChar}home=${encodeURIComponent(hName)}&away=${encodeURIComponent(aName)}&marketSpread=${spreadPoints}`,
-              { headers: authHeaders }
-            );
-            const json = await res.json();
-
-            if (res.ok) {
-              const predPayload = json.prediction
-                ? json
-                : {
-                    prediction: {
-                      projectedSpread:
-                        json.projectedSpread ??
-                        (json.predictedMargin !== undefined ? -json.predictedMargin : 0),
-                      recommendedSide: json.recommendedSide ?? json.modelPick ?? null,
-                      marketSpread: json.marketSpread ?? spreadPoints,
-                      zScore: json.zScore ?? 0,
-                      betSignal: json.betSignal ?? 'No Play',
-                      confidence: json.confidence ?? 'Medium',
-                    },
-                    ...json,
-                  };
-
+            const livePred = await fetchLiveModelPrediction({
+              game,
+              idToken: token,
+              spreadOverride: spreadPoints,
+              isLocked,
+            });
+            if (livePred?.raw) {
               return {
                 game,
-                prediction: {
-                  ...predPayload,
-                  isLocked,
-                },
+                prediction: livePred.raw,
               };
             }
           } catch {
@@ -501,7 +486,12 @@ function ModelPageContent() {
                   <th className="py-2.5 px-3">Model Pick</th>
                   <th className="py-2.5 px-3">Vegas vs. Model</th>
                   <th className="py-2.5 px-3 text-right">Edge</th>
-                  <th className="py-2.5 pl-3 pr-4 text-right w-32">Action</th>
+                  <th className="py-2.5 pl-3 pr-4 text-right w-36">
+                    <div className="inline-flex items-center justify-end gap-2">
+                      <span className="w-[72px] text-center">Action</span>
+                      <span className="w-6 shrink-0" aria-hidden="true" />
+                    </div>
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
@@ -542,8 +532,12 @@ function ModelPageContent() {
 
                   const isExpanded = expandedGameId === item.game.id;
                   const showAllInjuries = expandedInjuriesIds.has(item.game.id);
-                  const allInjuries = extractRealInjuries(item, liveInjuriesMap);
-                  const displayedInjuries = showAllInjuries ? allInjuries : allInjuries.slice(0, 4);
+                  const {
+                    away: awayInjuries,
+                    home: homeInjuries,
+                    all: allInjuries,
+                  } = extractInjuriesByTeam(item, liveInjuriesMap);
+                  const displayedInjuries = allInjuries.slice(0, 4);
 
                   const pickLogo = isHomePick
                     ? item.game.homeTeam.logo
@@ -673,7 +667,7 @@ function ModelPageContent() {
                                 onClick={() =>
                                   handleAddToSlip(item, pred.recommendedSide, vegasOnPick, isHomePick)
                                 }
-                                className={`h-7 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
+                                className={`h-7 w-[72px] rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors ${
                                   isInSlip
                                     ? 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-300'
                                     : 'bg-indigo-600 hover:bg-indigo-500 text-white'
@@ -692,14 +686,16 @@ function ModelPageContent() {
                                 )}
                               </button>
                             ) : (
-                              <span className="text-[11px] text-slate-600 w-12 text-center">—</span>
+                              <span className="text-[11px] text-slate-600 w-[72px] h-7 inline-flex items-center justify-center">
+                                —
+                              </span>
                             )}
 
                             <button
                               type="button"
                               aria-label={isExpanded ? 'Collapse details' : 'Expand details'}
                               onClick={() => setExpandedGameId(isExpanded ? null : item.game.id)}
-                              className="p-1 text-slate-500 hover:text-slate-200 transition-colors"
+                              className="w-6 h-6 inline-flex items-center justify-center text-slate-500 hover:text-slate-200 transition-colors shrink-0"
                             >
                               <ChevronDown
                                 className={`w-4 h-4 transition-transform duration-150 ${
@@ -711,17 +707,27 @@ function ModelPageContent() {
                         </td>
                       </tr>
 
-                      {/* Minimal 2-Column Expanded Drawer */}
+                      {/* Minimal Expanded Drawer */}
                       {isExpanded && (
                         <tr className="bg-[#0b0e17]">
                           <td colSpan={5} className="px-4 sm:px-6 py-4">
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                              {/* Left: Compact Model Summary */}
+                            <div
+                              className={`grid gap-6 ${
+                                showAllInjuries ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2'
+                              }`}
+                            >
+                              {/* Left / Top: Compact Model Summary */}
                               <div className="space-y-2">
                                 <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                                   Model Summary
                                 </div>
-                                <dl className="space-y-1.5 text-xs">
+                                <dl
+                                  className={
+                                    showAllInjuries
+                                      ? 'flex flex-wrap items-center gap-x-6 gap-y-1.5 text-xs'
+                                      : 'space-y-1.5 text-xs'
+                                  }
+                                >
                                   {hasProjScore && (
                                     <div className="flex items-center justify-between gap-4">
                                       <dt className="text-slate-400">Projected Score</dt>
@@ -764,13 +770,85 @@ function ModelPageContent() {
                                 )}
                               </div>
 
-                              {/* Right: Key Injuries (clean text list, capped at 4 with View all toggle) */}
-                              <div className="space-y-2">
-                                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                                  Key Injuries
+                              {/* Right / Full-width when expanded: Key Injuries */}
+                              <div
+                                className={`space-y-2 ${
+                                  showAllInjuries ? 'border-t border-slate-800/70 pt-4' : ''
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-3">
+                                  <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                                    Key Injuries{showAllInjuries ? ` (${allInjuries.length})` : ''}
+                                  </div>
+                                  {showAllInjuries && allInjuries.length > 4 && (
+                                    <button
+                                      type="button"
+                                      onClick={e => {
+                                        e.stopPropagation();
+                                        toggleShowAllInjuries(item.game.id);
+                                      }}
+                                      className="text-[11px] font-medium text-indigo-400 hover:text-indigo-300 transition-colors"
+                                    >
+                                      Show less
+                                    </button>
+                                  )}
                                 </div>
                                 {allInjuries.length === 0 ? (
                                   <p className="text-xs text-slate-500">No key injuries reported.</p>
+                                ) : showAllInjuries ? (
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-1">
+                                    {[
+                                      { team: item.game.awayTeam, injuries: awayInjuries },
+                                      { team: item.game.homeTeam, injuries: homeInjuries },
+                                    ].map(({ team, injuries }, sideIdx) => (
+                                      <div
+                                        key={team.name}
+                                        className={`space-y-2 min-w-0 ${
+                                          sideIdx === 1
+                                            ? 'sm:border-l sm:border-slate-800/70 sm:pl-6'
+                                            : ''
+                                        }`}
+                                      >
+                                        <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-800/70">
+                                          <div className="flex items-center gap-1.5 min-w-0">
+                                            {team.logo && (
+                                              // eslint-disable-next-line @next/next/no-img-element
+                                              <img
+                                                src={team.logo}
+                                                alt=""
+                                                className="w-4 h-4 object-contain shrink-0"
+                                              />
+                                            )}
+                                            <span className="text-xs font-semibold text-slate-100 truncate">
+                                              {team.name}
+                                            </span>
+                                          </div>
+                                          <span className="text-[11px] font-mono text-slate-500 tabular-nums shrink-0">
+                                            {injuries.length}
+                                          </span>
+                                        </div>
+                                        {injuries.length === 0 ? (
+                                          <p className="text-xs text-slate-500">No key injuries reported.</p>
+                                        ) : (
+                                          <div className="space-y-1.5">
+                                            {injuries.map((inj, i) => (
+                                              <div
+                                                key={`${team.name}-${inj.name}-${i}`}
+                                                className="flex items-center justify-between gap-3 text-xs"
+                                              >
+                                                <span className="min-w-0 truncate text-slate-200">
+                                                  {inj.name}
+                                                </span>
+                                                <span className="text-[11px] text-rose-400/90 shrink-0">
+                                                  {inj.status || inj.impact}
+                                                </span>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
                                 ) : (
                                   <div className="space-y-1">
                                     {displayedInjuries.map((inj, i) => (
@@ -798,9 +876,7 @@ function ModelPageContent() {
                                         }}
                                         className="pt-1 text-[11px] font-medium text-indigo-400 hover:text-indigo-300 transition-colors"
                                       >
-                                        {showAllInjuries
-                                          ? 'Show less'
-                                          : `View all (${allInjuries.length})`}
+                                        View all ({allInjuries.length})
                                       </button>
                                     )}
                                   </div>

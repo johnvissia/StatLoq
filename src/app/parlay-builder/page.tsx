@@ -19,6 +19,7 @@ import {
   Search,
   X,
   AlertTriangle,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -75,6 +76,21 @@ import {
   fetchNbaOpportunity,
   OpportunityBreakdownCard,
 } from '@/components/shared/NbaOpportunityPanel';
+import {
+  fetchAllNflBundle,
+  NflMatchupBadge,
+  NflMatchupMiniCard,
+  type NflClientBundle,
+} from '@/components/shared/NflMatchupPanel';
+import {
+  fetchAllNbaTeamStats,
+  NbaMatchupBadge,
+  NbaMatchupMiniLine,
+  type NbaClientBundle,
+} from '@/components/shared/NbaMatchupPanel';
+import {
+  getOutlierMatchupBadge,
+} from '@/lib/nfl-matchup';
 import { JerseyBadge, PlayerTrendPanel, TeamLogoImg } from '@/components/props/PropRowPrimitives';
 import {
   type HitRateFilter,
@@ -361,8 +377,44 @@ export default function ParlayBuilderPage() {
   const { picks: betSlipPicks, addPick, addPicks } = useBetSlip();
   const { formatOdds } = useOddsFormat();
   const { getTeamLogo } = useRetroLogos();
-  const { isPro } = useProAccess();
+  const { isPro, isLoading: isProLoading, user } = useProAccess();
   const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [nflTeamBundle, setNflTeamBundle] = useState<NflClientBundle | null>(null);
+  const [nbaTeamBundle, setNbaTeamBundle] = useState<NbaClientBundle | null>(null);
+  const [matchupStatsResolvedFor, setMatchupStatsResolvedFor] = useState<string | null>(null);
+  const waitingForProMatchup = isPro && Boolean(user) && matchupStatsResolvedFor !== user?.uid;
+
+  // Pro-only: load live NFL & NBA offense/defense (+ DvP) rankings once per session
+  useEffect(() => {
+    let active = true;
+    if (!isPro || !user) {
+      setNflTeamBundle(null);
+      setNbaTeamBundle(null);
+      setMatchupStatsResolvedFor(null);
+      return;
+    }
+    const uid = user.uid;
+    user
+      .getIdToken()
+      .then(token => Promise.all([fetchAllNflBundle(token), fetchAllNbaTeamStats(token)]))
+      .then(([nflStats, nbaStats]) => {
+        if (!active) return;
+        if (nflStats) setNflTeamBundle(nflStats);
+        if (nbaStats) setNbaTeamBundle(nbaStats);
+      })
+      .catch(() => {
+        if (active) {
+          setNflTeamBundle(null);
+          setNbaTeamBundle(null);
+        }
+      })
+      .finally(() => {
+        if (active) setMatchupStatsResolvedFor(uid);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isPro, user]);
 
   // Controls state
   const [targetMultiplier, setTargetMultiplier] = useState<number>(2);
@@ -378,7 +430,9 @@ export default function ParlayBuilderPage() {
   const [propTypeFilter, setPropTypeFilter] = useState<PropTypeFilter>('all');
   const [allowSameGame, setAllowSameGame] = useState<boolean>(false);
   const [requireUniquePlayers, setRequireUniquePlayers] = useState<boolean>(true);
+  const [includeUnders, setIncludeUnders] = useState<boolean>(false);
   const [moreOptionsOpen, setMoreOptionsOpen] = useState<boolean>(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
   const [showQualifyingPool, setShowQualifyingPool] = useState<boolean>(false);
   const [poolSort, setPoolSort] = useState<CandidateSortMode>('ev');
   const [gamesOpen, setGamesOpen] = useState(false);
@@ -991,9 +1045,12 @@ export default function ParlayBuilderPage() {
       gamesById,
       rosterMap: normRoster,
       gamelogMap: GAMELOG_CACHE,
+      nflTeamStatsByKey: isPro ? nflTeamBundle?.byKey : null,
+      nflDvp: isPro ? nflTeamBundle?.dvp : null,
+      nbaTeamBundle: isPro ? nbaTeamBundle : null,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rawPropsByGame, gamesById, rosterMap, gamelogVersion]);
+  }, [rawPropsByGame, gamesById, rosterMap, gamelogVersion, isPro, nflTeamBundle, nbaTeamBundle]);
 
   const singleGameTeams = useMemo(() => {
     if (selectedGames.length !== 1) return [];
@@ -1091,7 +1148,8 @@ export default function ParlayBuilderPage() {
         effectiveSelectedTeam,
         customHitRate,
         selectedStatSport,
-        selectedStats
+        selectedStats,
+        includeUnders
       ),
     [
       candidatePool,
@@ -1103,6 +1161,7 @@ export default function ParlayBuilderPage() {
       customHitRate,
       selectedStatSport,
       selectedStats,
+      includeUnders,
     ]
   );
 
@@ -1120,7 +1179,8 @@ export default function ParlayBuilderPage() {
       effectiveSelectedTeam,
       customHitRate,
       selectedStatSport,
-      selectedStats
+      selectedStats,
+      includeUnders
     );
     const q = replaceSearch.trim().toLowerCase();
     if (!q) return base;
@@ -1139,6 +1199,7 @@ export default function ParlayBuilderPage() {
     customHitRate,
     selectedStatSport,
     selectedStats,
+    includeUnders,
     replaceSearch,
   ]);
 
@@ -1193,6 +1254,7 @@ export default function ParlayBuilderPage() {
       propTypeFilter?: PropTypeFilter;
       allowSameGame?: boolean;
       requireUniquePlayers?: boolean;
+      includeUnders?: boolean;
       keepLocks?: boolean;
       preferRandomness?: boolean;
       isAuto?: boolean;
@@ -1214,6 +1276,7 @@ export default function ParlayBuilderPage() {
       const nextPropType = overrides?.propTypeFilter ?? propTypeFilter;
       const nextAllowSameGame = overrides?.allowSameGame ?? allowSameGame;
       const nextRequireUnique = overrides?.requireUniquePlayers ?? requireUniquePlayers;
+      const nextIncludeUnders = overrides?.includeUnders ?? includeUnders;
       const keepLocks = overrides?.keepLocks ?? true;
       const preferRandomness = overrides?.preferRandomness ?? false;
 
@@ -1239,6 +1302,8 @@ export default function ParlayBuilderPage() {
         preferRandomness,
         allowSameGame: nextAllowSameGame,
         requireUniquePlayers: nextRequireUnique,
+        includeUnders: nextIncludeUnders,
+        prioritizeEv: isPro,
       });
 
       swapHistoryRef.current.clear();
@@ -1248,6 +1313,8 @@ export default function ParlayBuilderPage() {
     },
     [
       allowSameGame,
+      includeUnders,
+      isPro,
       candidatePool,
       currentLegs,
       customHitRate,
@@ -1265,10 +1332,11 @@ export default function ParlayBuilderPage() {
     ]
   );
 
-  // Auto-generate once the full candidate pool (including per-game alt ladders & trend logs) finishes loading
+  // Auto-generate once the full candidate pool (including per-game alt ladders, trend logs & Pro EV context) finishes loading
   useEffect(() => {
     if (autoGeneratedRef.current || userTouchedControlsRef.current) return;
     if (gamesLoading || cachedPropsLoading || altSnapshotsLoading || trendsLoading) return;
+    if (isProLoading || waitingForProMatchup) return;
     if (candidatePool.length < 3) return;
     autoGeneratedRef.current = true;
     runGenerate({ keepLocks: false, isAuto: true });
@@ -1277,8 +1345,10 @@ export default function ParlayBuilderPage() {
     cachedPropsLoading,
     candidatePool.length,
     gamesLoading,
+    isProLoading,
     runGenerate,
     trendsLoading,
+    waitingForProMatchup,
   ]);
 
   // Optional manual fetch for games missing from Firestore cache
@@ -1445,6 +1515,8 @@ export default function ParlayBuilderPage() {
       recentlySeenIds: history,
       allowSameGame,
       requireUniquePlayers,
+      includeUnders,
+      prioritizeEv: isPro,
     });
 
     // Cycle back if every option was seen
@@ -1467,6 +1539,8 @@ export default function ParlayBuilderPage() {
         recentlySeenIds: history,
         allowSameGame,
         requireUniquePlayers,
+        includeUnders,
+        prioritizeEv: isPro,
       });
     }
 
@@ -1649,7 +1723,8 @@ export default function ParlayBuilderPage() {
   const moreOptionsCount =
     (propTypeFilter !== 'all' ? 1 : 0) +
     (allowSameGame ? 1 : 0) +
-    (!requireUniquePlayers ? 1 : 0);
+    (!requireUniquePlayers ? 1 : 0) +
+    (includeUnders ? 1 : 0);
 
   const currentLegIds = new Set(currentLegs.map(l => l.id));
 
@@ -1709,9 +1784,9 @@ export default function ParlayBuilderPage() {
   const replacingLeg = replaceLegIdx !== null ? currentLegs[replaceLegIdx] : null;
 
   return (
-    <div className="container mx-auto px-4 py-5 md:px-6 md:py-7 max-w-6xl space-y-6">
+    <div className="container mx-auto px-2.5 sm:px-4 py-3 sm:py-5 md:px-6 md:py-7 max-w-6xl space-y-3 sm:space-y-6">
       {/* Minimalist Header */}
-      <header className="flex items-center justify-between gap-4 pb-4 border-b border-white/5">
+      <header className="flex items-center justify-between gap-4 pb-2.5 sm:pb-4 border-b border-white/5">
         <div className="flex items-center gap-3 min-w-0">
           <Link
             href="/player-props"
@@ -1741,9 +1816,9 @@ export default function ParlayBuilderPage() {
       </header>
 
       {/* Modern 2-Column Desktop Layout: Left Filter Panel | Right Parlay + Pool */}
-      <div className="grid grid-cols-1 lg:grid-cols-[304px_minmax(0,1fr)] gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[304px_minmax(0,1fr)] gap-3 sm:gap-6 items-start">
         {/* LEFT RAIL: Clean Elevated Controls */}
-        <aside className="lg:sticky lg:top-16 rounded-xl bg-white/[0.025] p-5 space-y-5">
+        <aside className="lg:sticky lg:top-16 rounded-xl bg-white/[0.025] p-3 sm:p-5 space-y-3 sm:space-y-5">
           {/* Target Payout */}
           <div className="space-y-2.5">
             <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400 block">
@@ -1799,7 +1874,7 @@ export default function ParlayBuilderPage() {
           </div>
 
           {/* Number of Picks */}
-          <div className="space-y-2.5 pt-4 border-t border-white/5">
+          <div className="space-y-2 sm:space-y-2.5 pt-3 sm:pt-4 border-t border-white/5">
             <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400 block">
               Picks
             </span>
@@ -1847,8 +1922,39 @@ export default function ParlayBuilderPage() {
             </div>
           </div>
 
+          {/* Compact Mobile Filters Drawer Toggle (Desktop always expanded) */}
+          <div className="sm:hidden pt-2.5 border-t border-white/5">
+            <button
+              type="button"
+              onClick={() => setMobileFiltersOpen(v => !v)}
+              aria-expanded={mobileFiltersOpen}
+              className="w-full h-9 px-3 rounded-lg bg-white/[0.04] hover:bg-white/[0.07] border border-white/5 text-xs font-medium text-slate-200 flex items-center justify-between gap-2 transition-colors"
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span>Filters</span>
+                <span className="text-[11px] text-slate-400 truncate">
+                  · {hitRateFilter === 'custom' ? `${customHitRate.minHits}/${customHitRate.windowGames}` : hitRateFilter}
+                  {selectedDates.length > 0 ? ` · ${selectedDates.length}d` : ''}
+                  {selectedGames.length > 0 ? ` · ${selectedGames.length}g` : ''}
+                  {selectedStats.length > 0 ? ` · ${selectedStats.length}s` : ''}
+                </span>
+              </span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-slate-500 shrink-0 transition-transform duration-150 ${
+                  mobileFiltersOpen ? 'rotate-180 text-slate-300' : ''
+                }`}
+              />
+            </button>
+          </div>
+
+          <div
+            className={`${
+              mobileFiltersOpen ? 'block' : 'hidden'
+            } sm:block space-y-3 sm:space-y-5`}
+          >
           {/* Player Hit Rate */}
-          <div className="space-y-2.5 pt-4 border-t border-white/5">
+          <div className="space-y-2 sm:space-y-2.5 pt-3 sm:pt-4 border-t border-white/5">
             <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400 block">
               Player Hit Rate
             </span>
@@ -1935,9 +2041,17 @@ export default function ParlayBuilderPage() {
             )}
           </div>
 
+          {/* Date & Game Filters: side-by-side on mobile, stacked on desktop */}
+          <div
+            className={`${
+              availableDates.length > 0
+                ? 'grid grid-cols-2 gap-2 sm:grid-cols-1 sm:gap-0 sm:space-y-5 pt-3 sm:pt-0 border-t border-white/5 sm:border-t-0'
+                : 'space-y-3 sm:space-y-5'
+            }`}
+          >
           {/* Date Filter (expandable multi-select dropdown matching Game and Stats) */}
           {availableDates.length > 0 && (
-            <div className="space-y-2.5 pt-4 border-t border-white/5">
+            <div className="space-y-1.5 sm:space-y-2.5 sm:pt-4 sm:border-t sm:border-white/5 min-w-0">
               <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400 block">
                 Date
               </span>
@@ -2045,7 +2159,7 @@ export default function ParlayBuilderPage() {
           )}
 
           {/* Game Filter (always visible) */}
-          <div className="space-y-2.5 pt-4 border-t border-white/5">
+          <div className={`space-y-1.5 sm:space-y-2.5 min-w-0 ${availableDates.length > 0 ? 'sm:pt-4 sm:border-t sm:border-white/5' : 'pt-3 sm:pt-4 border-t border-white/5'}`}>
             <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400 block">
               Game
             </span>
@@ -2300,7 +2414,8 @@ export default function ParlayBuilderPage() {
           </div>
 
           {/* Sport-first Stat Filter (dropdown, no pills) */}
-          <div className="space-y-2.5 pt-4 border-t border-white/5">
+          </div>
+          <div className="space-y-2 sm:space-y-2.5 pt-3 sm:pt-4 border-t border-white/5">
             <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400 block">
               Stat
             </span>
@@ -2473,6 +2588,34 @@ export default function ParlayBuilderPage() {
 
             {moreOptionsOpen && (
               <div className="mt-4 space-y-4">
+                {/* Include Unders toggle (off by default to keep picks focused on Overs) */}
+                <label className="flex items-center justify-between gap-2 cursor-pointer select-none">
+                  <span className="text-xs text-slate-300 leading-tight">
+                    Include unders
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={includeUnders}
+                    onClick={() => {
+                      const checked = !includeUnders;
+                      setIncludeUnders(checked);
+                      if (candidatePool.length > 0) {
+                        runGenerate({ includeUnders: checked, keepLocks: false });
+                      }
+                    }}
+                    className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/30 ${
+                      includeUnders ? 'bg-emerald-500/80' : 'bg-white/10'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none block h-3 w-3 rounded-full bg-[#F8FAFC] shadow-sm transition-transform duration-150 ${
+                        includeUnders ? 'translate-x-3.5' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </button>
+                </label>
+
                 {/* Bet Style */}
                 <div className="space-y-1.5">
                   <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500 block">
@@ -2567,6 +2710,7 @@ export default function ParlayBuilderPage() {
                 </div>
               </div>
             )}
+          </div>
           </div>
         </aside>
 
@@ -2673,9 +2817,9 @@ export default function ParlayBuilderPage() {
               )}
             </div>
           ) : (
-            <div className="rounded-xl bg-white/[0.025] overflow-hidden">
+            <div className="rounded-xl bg-white/[0.025] sm:overflow-hidden">
               {/* Minimalist Result Header */}
-              <div className="px-5 py-4 border-b border-white/5 flex flex-wrap items-baseline justify-between gap-3">
+              <div className="px-3 sm:px-5 py-3 sm:py-4 border-b border-white/5 flex flex-wrap items-baseline justify-between gap-2 sm:gap-3 rounded-t-xl">
                 <div className="flex items-center gap-3 flex-wrap">
                   <span className="text-2xl font-semibold tracking-tight text-[#F8FAFC] tabular-nums leading-none">
                     {combinedDecimalDisplay}x
@@ -2769,17 +2913,18 @@ export default function ParlayBuilderPage() {
                             setExpandedLegId(isExpanded ? null : leg.id);
                           }
                         }}
-                        className="group px-3.5 sm:px-5 py-3 sm:py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4 cursor-pointer hover:bg-white/[0.02] transition-colors focus:outline-none focus-visible:bg-white/[0.04]"
+                        className="group px-3 sm:px-5 py-2.5 sm:py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-4 cursor-pointer hover:bg-white/[0.02] transition-colors focus:outline-none focus-visible:bg-white/[0.04]"
                       >
                         {/* Left: Jersey + Name · TEAM + Prop · Alt · Matchup */}
-                        <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+                        <div className="flex items-start sm:items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
                           <div className="shrink-0 mt-0.5 sm:mt-0">
                             <JerseyBadge meta={leg.meta} />
                           </div>
                           <div className="min-w-0 flex-1">
+                            {/* Line 1: Player name · TEAM (left) + Odds (right on mobile) */}
                             <div className="flex items-baseline justify-between gap-2 min-w-0">
                               <div className="flex items-center gap-1.5 min-w-0">
-                                <span className="text-sm font-semibold text-[#F8FAFC] leading-tight sm:truncate">
+                                <span className="text-sm font-semibold text-[#F8FAFC] leading-tight truncate">
                                   {leg.playerName}
                                 </span>
                                 {teamBadge && (
@@ -2792,8 +2937,9 @@ export default function ParlayBuilderPage() {
                                 {oddsLabel}
                               </span>
                             </div>
-                            <div className="flex flex-wrap sm:flex-nowrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-400 mt-0.5 min-w-0">
-                              <span className="text-slate-200 font-medium sm:font-normal sm:text-slate-300">
+                            {/* Line 2: Single truncated line combining prop · Alt · matchup */}
+                            <div className="flex flex-nowrap items-center gap-1.5 text-xs text-slate-400 mt-0.5 min-w-0 overflow-hidden">
+                              <span className="text-slate-200 font-medium sm:font-normal sm:text-slate-300 shrink-0">
                                 {leg.displayProp}
                               </span>
                               {leg.isAlt && (
@@ -2802,13 +2948,13 @@ export default function ParlayBuilderPage() {
                                   <span className="text-slate-500 shrink-0">Alt</span>
                                 </>
                               )}
-                              <span className="hidden sm:inline text-slate-600 shrink-0">·</span>
-                              <span className="w-full sm:w-auto text-[11px] sm:text-xs text-slate-500 sm:truncate">
+                              <span className="text-slate-600 shrink-0">·</span>
+                              <span className="text-[11px] sm:text-xs text-slate-500 truncate min-w-0">
                                 {formatShortMatchup(leg)}
                               </span>
                             </div>
                             {underTrapOpp && (
-                              <div className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-300 max-w-full">
+                              <div className="mt-1 inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-300 max-w-full">
                                 <AlertTriangle className="w-3 h-3 shrink-0 text-amber-400" />
                                 <span className="truncate">
                                   {underTrapOpp.isWatchOnly
@@ -2817,11 +2963,21 @@ export default function ParlayBuilderPage() {
                                 </span>
                               </div>
                             )}
+                            {isPro && getOutlierMatchupBadge(leg.nflMatchupEdge) && (
+                              <div className="mt-1">
+                                <NflMatchupBadge edge={leg.nflMatchupEdge} />
+                              </div>
+                            )}
+                            {isPro && leg.nbaMatchupEdge?.badgeText && (
+                              <div className="mt-1">
+                                <NbaMatchupBadge edge={leg.nbaMatchupEdge} />
+                              </div>
+                            )}
                           </div>
                         </div>
 
-                        {/* Right: Single horizontal line — Hit Rate + Odds + (Pro EV) + Ghost Icons */}
-                        <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-4 pl-[52px] sm:pl-0 shrink-0">
+                        {/* Line 3 (mobile) / Right column (desktop): Hit Rate + (Pro EV) + Ghost Icons */}
+                        <div className="flex items-center justify-between sm:justify-end gap-2.5 sm:gap-4 pl-[42px] sm:pl-0 shrink-0">
                           <div className="flex items-center gap-3 shrink-0">
                             <span className="text-xs font-medium text-emerald-400 tabular-nums whitespace-nowrap">
                               {compactHit}
@@ -2924,6 +3080,16 @@ export default function ParlayBuilderPage() {
                       {/* Expandable Trend Chart + Under Usage Trap Breakdown */}
                       {isExpanded && (
                         <div className="border-t border-white/5 bg-white/[0.015]">
+                          {isPro && leg.nflMatchupEdge && (
+                            <div className="px-4 sm:px-5 pt-3.5 pb-1">
+                              <NflMatchupMiniCard edge={leg.nflMatchupEdge} />
+                            </div>
+                          )}
+                          {isPro && leg.nbaMatchupEdge && (
+                            <div className="px-4 sm:px-5 pt-3.5 pb-1">
+                              <NbaMatchupMiniLine edge={leg.nbaMatchupEdge} />
+                            </div>
+                          )}
                           {underTrapOpp && (
                             <div className="px-4 sm:px-5 pt-3.5 pb-1">
                               <OpportunityBreakdownCard
@@ -2952,8 +3118,8 @@ export default function ParlayBuilderPage() {
                 })}
               </div>
 
-              {/* Clean Card Footer — Reroll + Add All to Slip aligned right */}
-              <div className="px-5 py-3.5 border-t border-white/5 flex items-center justify-end gap-2">
+              {/* Sticky Mobile Action Footer (static on desktop) */}
+              <div className="sticky bottom-16 z-20 bg-zinc-950/90 backdrop-blur-md border-t border-white/10 py-2.5 px-3 sm:static sm:z-auto sm:bg-transparent sm:backdrop-blur-none sm:border-white/5 sm:px-5 sm:py-3.5 rounded-b-xl flex items-center justify-end gap-2">
                 <button
                   type="button"
                   disabled={unlockedCount === 0}
@@ -3086,6 +3252,16 @@ export default function ParlayBuilderPage() {
                                   {formatShortMatchup(c)}
                                 </span>
                               </p>
+                              {isPro && getOutlierMatchupBadge(c.nflMatchupEdge) && (
+                                <div className="mt-1">
+                                  <NflMatchupBadge edge={c.nflMatchupEdge} compact />
+                                </div>
+                              )}
+                              {isPro && c.nbaMatchupEdge?.badgeText && (
+                                <div className="mt-1">
+                                  <NbaMatchupBadge edge={c.nbaMatchupEdge} />
+                                </div>
+                              )}
                             </div>
                           </div>
 

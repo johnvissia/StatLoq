@@ -5,6 +5,12 @@ import { GameCard } from '@/components/dashboard/game-card';
 import { useToast } from '@/hooks/use-toast';
 import { useFirestore, useUser } from '@/firebase';
 import { useProAccess } from '@/hooks/use-pro-access';
+import {
+  fetchLiveModelPrediction,
+  getCachedLiveModelPrediction,
+  getModelEndpoint,
+  type LiveModelPrediction,
+} from '@/lib/model-predictions-client';
 import { useRetroLogos } from '@/context/RetroLogosContext';
 import { getConference } from '@/lib/ncaa-conferences';
 import { isLiveStateRegression } from '@/lib/live-score-guard';
@@ -346,6 +352,7 @@ export default function DashboardPage() {
   const [serverCachedAt, setServerCachedAt] = useState<string | undefined>(
     () => clientDashboardCache?.serverCachedAt
   );
+  const [liveModelPreds, setLiveModelPreds] = useState<Record<string, LiveModelPrediction>>({});
 
   const [favoriteTeams, setFavoriteTeams] = useState<string[]>(() => clientUserMetaCache?.favoriteTeams || []);
   const [profileFavoriteLeagues, setProfileFavoriteLeagues] = useState<string[] | null>(
@@ -780,9 +787,29 @@ export default function DashboardPage() {
       .map(game => {
         const homeLogo = getTeamLogo(game.homeTeam.name, game.sport, game.homeTeam.logo);
         const awayLogo = getTeamLogo(game.awayTeam.name, game.sport, game.awayTeam.logo);
-        if (homeLogo === game.homeTeam.logo && awayLogo === game.awayTeam.logo) return game;
+        const livePred =
+          isPro && game.statusState === 'pre'
+            ? (liveModelPreds[game.id] || getCachedLiveModelPrediction(game))
+            : null;
+        const nextModelPrediction = livePred
+          ? {
+              recommendedSide: livePred.recommendedSide ?? undefined,
+              projectedSpread: livePred.projectedSpread,
+              betSignal: livePred.betSignal,
+              zScore: livePred.zScore,
+            }
+          : game.modelPrediction;
+
+        if (
+          homeLogo === game.homeTeam.logo &&
+          awayLogo === game.awayTeam.logo &&
+          nextModelPrediction === game.modelPrediction
+        ) {
+          return game;
+        }
         return {
           ...game,
+          modelPrediction: nextModelPrediction,
           homeTeam: { ...game.homeTeam, logo: homeLogo },
           awayTeam: { ...game.awayTeam, logo: awayLogo },
         };
@@ -798,7 +825,62 @@ export default function DashboardPage() {
     selectedDateOffset,
     dateOptions,
     getTeamLogo,
+    isPro,
+    liveModelPreds,
   ]);
+
+  // Keep Games tab 100% synced with Model Rankings by fetching live model predictions for visible pre-game rows
+  const visiblePreGameKey = useMemo(
+    () =>
+      filteredAndSortedGames
+        .filter(g => g.statusState === 'pre' && Boolean(getModelEndpoint(g.sport)))
+        .map(g => `${g.id}:${g.odds?.spread?.points ?? ''}`)
+        .join('|'),
+    [filteredAndSortedGames]
+  );
+
+  useEffect(() => {
+    if (!isPro || !user) return;
+    const targets = filteredAndSortedGames.filter(
+      g =>
+        g.statusState === 'pre' &&
+        Boolean(getModelEndpoint(g.sport)) &&
+        !getCachedLiveModelPrediction(g)
+    );
+    if (targets.length === 0) return;
+
+    let cancelled = false;
+    user
+      .getIdToken()
+      .then(async token => {
+        if (!token || cancelled) return;
+        const CONCURRENCY = 6;
+        for (let i = 0; i < targets.length; i += CONCURRENCY) {
+          if (cancelled) break;
+          const batch = targets.slice(i, i + CONCURRENCY);
+          const results = await Promise.all(
+            batch.map(async game => {
+              const pred = await fetchLiveModelPrediction({ game, idToken: token });
+              return pred ? ([game.id, pred] as const) : null;
+            })
+          );
+          if (cancelled) break;
+          const patch: Record<string, LiveModelPrediction> = {};
+          for (const entry of results) {
+            if (entry) patch[entry[0]] = entry[1];
+          }
+          if (Object.keys(patch).length > 0) {
+            setLiveModelPreds(prev => ({ ...prev, ...patch }));
+          }
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPro, user, visiblePreGameKey]);
 
   const groupedGames = useMemo(() => {
     const groups: Record<string, Game[]> = {};

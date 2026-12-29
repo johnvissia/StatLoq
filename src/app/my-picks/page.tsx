@@ -12,8 +12,15 @@ import { Ticket, ChevronLeft, ChevronRight, Loader, RefreshCw } from 'lucide-rea
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { format, isSameDay, addDays, subDays, startOfDay, endOfDay, isBefore } from 'date-fns';
-import { BetTicket, type TicketLiveProgress, type TicketLiveGameScore } from '@/components/bets/bet-ticket';
-import type { Game } from '@/lib/types';
+import {
+  BetTicket,
+  isGamePickLiveLost,
+  type TicketLiveProgress,
+  type TicketLiveGameScore,
+} from '@/components/bets/bet-ticket';
+import type { Game, ParlayLeg } from '@/lib/types';
+import type { PlayerMeta } from '@/lib/prop-shared';
+import { normalizePlayerName } from '@/lib/prop-utils';
 import { normalizeTeamName } from '@/lib/team-names';
 import { useToast } from '@/hooks/use-toast';
 
@@ -52,6 +59,8 @@ export default function MyPicksPage() {
   const [isCheckingResults, setIsCheckingResults] = useState(false);
   const [liveProgress, setLiveProgress] = useState<Record<string, TicketLiveProgress>>({});
   const [liveScores, setLiveScores] = useState<Record<string, TicketLiveGameScore>>({});
+  const [playerJerseys, setPlayerJerseys] = useState<Record<string, PlayerMeta>>({});
+  const [activeTab, setActiveTab] = useState<'active' | 'closed'>('active');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // Periodically refresh current time so the delete button disappears automatically at kickoff/tipoff
@@ -430,7 +439,94 @@ export default function MyPicksPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [livePropKeysSig]);
 
-  const filteredBets = useMemo(() => {
+  // Fetch team colors, jersey numbers, and logos for ALL player prop legs (including unstarted games)
+  const jerseyLookupPayload = useMemo(() => {
+    const gamesMap = new Map<string, { id?: string; sport: string; homeTeam: string; awayTeam: string }>();
+    const playersMap = new Map<string, { sport: string; playerName: string; athleteId?: string; matchup?: string }>();
+
+    const extractName = (playerName?: string, pick?: string): string => {
+      if (playerName && playerName.trim()) return playerName.trim();
+      const raw = (pick || '').trim();
+      const beforeDash = raw.split(' - ')[0] || raw;
+      return beforeDash
+        .replace(/\s+(over|under|\d+\+?|anytime).*$/i, '')
+        .trim();
+    };
+
+    const addLeg = (sportRaw: string | undefined, leg: { playerId?: string; playerName?: string; pick?: string; matchup?: string; gameId?: string; betType?: string }) => {
+      if (leg.betType !== 'player_prop') return;
+      const sport = (sportRaw || '').toUpperCase();
+      if (!sport || !['NBA', 'NFL', 'EPL'].includes(sport)) return;
+      const name = extractName(leg.playerName, leg.pick);
+      const norm = normalizePlayerName(name);
+      if (!norm) return;
+      const pKey = `${sport}:${norm}`;
+      if (!playersMap.has(pKey)) {
+        playersMap.set(pKey, {
+          sport,
+          playerName: name,
+          athleteId: leg.playerId,
+          matchup: leg.matchup,
+        });
+      }
+      if (leg.matchup) {
+        const parts = leg.matchup.split(/\s+@\s+|\s+vs\.?\s+/i);
+        if (parts.length === 2) {
+          const gKey = `${sport}:${parts[0].trim()}@${parts[1].trim()}`;
+          if (!gamesMap.has(gKey)) {
+            gamesMap.set(gKey, {
+              id: leg.gameId,
+              sport,
+              awayTeam: parts[0].trim(),
+              homeTeam: parts[1].trim(),
+            });
+          }
+        }
+      }
+    };
+
+    for (const bet of modeBets) {
+      if (bet.betType === 'parlay' && Array.isArray(bet.legs)) {
+        for (const leg of bet.legs) {
+          addLeg(leg.sport || bet.sport, leg);
+        }
+      } else {
+        addLeg(bet.sport, bet);
+      }
+    }
+
+    return {
+      games: Array.from(gamesMap.values()),
+      players: Array.from(playersMap.values()),
+      sig: Array.from(playersMap.keys()).sort().join('|'),
+    };
+  }, [modeBets]);
+
+  useEffect(() => {
+    if (!jerseyLookupPayload.sig || jerseyLookupPayload.players.length === 0) return;
+    let active = true;
+    fetch('/api/parlay-trends', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        games: jerseyLookupPayload.games,
+        players: jerseyLookupPayload.players,
+      }),
+    })
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (active && d?.rosters && typeof d.rosters === 'object') {
+          setPlayerJerseys(prev => ({ ...prev, ...d.rosters }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jerseyLookupPayload.sig]);
+
+  const dayBets = useMemo(() => {
     if (!selectedDate) return [];
 
     // Always group bets strictly under the day they were placed (never duplicate across game days)
@@ -440,19 +536,64 @@ export default function MyPicksPage() {
       return !isNaN(placedDate.getTime()) && isSameDay(placedDate, selectedDate);
     });
 
-    // Sort pending bets to the top, then most recent placedAt first
     betsToShow.sort((a, b) => {
-        const aIsPending = a.status === 'pending';
-        const bIsPending = b.status === 'pending';
-
-        if (aIsPending && !bIsPending) return -1;
-        if (!aIsPending && bIsPending) return 1;
-
-        return new Date(b.placedAt).getTime() - new Date(a.placedAt).getTime();
+      return new Date(b.placedAt).getTime() - new Date(a.placedAt).getTime();
     });
 
     return betsToShow;
   }, [modeBets, selectedDate]);
+
+  const { activeBets, closedBets } = useMemo(() => {
+    const active: UserBet[] = [];
+    const closed: UserBet[] = [];
+
+    const isBetClosed = (bet: UserBet): boolean => {
+      if (bet.status !== 'pending') return true;
+
+      if (bet.betType === 'parlay' && Array.isArray(bet.legs)) {
+        return bet.legs.some((leg, idx) => {
+          const st = leg.legStatus || leg.status || 'pending';
+          if (st === 'lost') return true;
+          const key = `${bet.id}:${idx}`;
+          const prog = leg.betType === 'player_prop' ? liveProgress[key] : undefined;
+          if (prog && (prog.busted || (prog.isFinal && !prog.hit))) return true;
+          const score = leg.betType !== 'player_prop' ? liveScores[key] : undefined;
+          if (score && isGamePickLiveLost(leg, score)) return true;
+          return false;
+        });
+      }
+
+      const key = `${bet.id}:0`;
+      const prog = bet.betType === 'player_prop' ? liveProgress[key] : undefined;
+      if (prog && (prog.busted || (prog.isFinal && !prog.hit))) return true;
+      const score = bet.betType !== 'player_prop' ? liveScores[key] : undefined;
+      if (score) {
+        const syntheticLeg: ParlayLeg = {
+          gameId: bet.gameId,
+          matchup: bet.matchup || '',
+          commenceTime: bet.commenceTime || '',
+          pick: bet.pick,
+          betType: bet.betType as ParlayLeg['betType'],
+          odds: bet.odds,
+          status: bet.status,
+          sport: bet.sport,
+          line: bet.line,
+        };
+        if (isGamePickLiveLost(syntheticLeg, score)) return true;
+      }
+
+      return false;
+    };
+
+    for (const bet of dayBets) {
+      if (isBetClosed(bet)) closed.push(bet);
+      else active.push(bet);
+    }
+
+    return { activeBets: active, closedBets: closed };
+  }, [dayBets, liveProgress, liveScores]);
+
+  const filteredBets = activeTab === 'active' ? activeBets : closedBets;
 
   const dailyNet = useMemo(() => {
     if (!selectedDate) return 0;
@@ -509,10 +650,10 @@ export default function MyPicksPage() {
   }
 
   return (
-    <div className="px-0 py-1 sm:p-4 md:p-8">
-      <header className="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <h1 className="text-3xl font-bold tracking-tight text-foreground flex items-center gap-2">
-            <Ticket className="h-8 w-8 text-primary"/> My Picks
+    <div className="px-2.5 py-2 sm:p-4 md:p-8">
+      <header className="mb-4 sm:mb-6 flex items-center justify-between gap-3">
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground flex items-center gap-2">
+          <Ticket className="h-6 w-6 sm:h-8 sm:w-8 text-primary" /> My Picks
         </h1>
         <div className="flex items-center gap-2 flex-wrap">
           {hasMaturePendingBet && (
@@ -528,22 +669,6 @@ export default function MyPicksPage() {
               {isCheckingResults ? 'Checking...' : 'Check Results'}
             </Button>
           )}
-          <span
-            className={cn(
-              "text-xs inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-medium",
-              isRealMoneyMode
-                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
-                : "bg-indigo-500/10 border-indigo-500/30 text-indigo-300"
-            )}
-          >
-            <span
-              className={cn(
-                "w-2 h-2 rounded-full",
-                isRealMoneyMode ? "bg-emerald-400" : "bg-indigo-400"
-              )}
-            />
-            {isRealMoneyMode ? 'Live Mode' : 'Simulation Mode'}
-          </span>
         </div>
       </header>
 
@@ -579,13 +704,54 @@ export default function MyPicksPage() {
         </Button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+      <div className="flex items-center justify-center mb-5">
+        <div
+          className="inline-flex items-center rounded-xl bg-zinc-900/80 border border-white/[0.08] p-1 gap-1"
+          role="tablist"
+          aria-label="Filter picks by status"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'active'}
+            onClick={() => setActiveTab('active')}
+            className={cn(
+              'px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors tabular-nums',
+              activeTab === 'active'
+                ? 'bg-white/[0.12] text-white'
+                : 'text-zinc-400 hover:text-zinc-200'
+            )}
+          >
+            Active ({activeBets.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'closed'}
+            onClick={() => setActiveTab('closed')}
+            className={cn(
+              'px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors tabular-nums',
+              activeTab === 'closed'
+                ? 'bg-white/[0.12] text-white'
+                : 'text-zinc-400 hover:text-zinc-200'
+            )}
+          >
+            Closed ({closedBets.length})
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-5">
         {filteredBets.length === 0 ? (
-            <Card className="col-span-full">
-                <CardContent className="p-6 text-center text-muted-foreground">
-                    {isRealMoneyMode
-                      ? 'No live real-money picks logged for this date.'
-                      : 'No simulation picks or slips for this date.'}
+            <Card className="col-span-full bg-zinc-900/70 border-white/[0.08] rounded-2xl">
+                <CardContent className="p-6 text-center text-sm text-zinc-400">
+                    {activeTab === 'active'
+                      ? isRealMoneyMode
+                        ? 'No active live picks for this date.'
+                        : 'No active simulation picks for this date.'
+                      : isRealMoneyMode
+                        ? 'No closed live picks for this date.'
+                        : 'No closed simulation picks for this date.'}
                 </CardContent>
             </Card>
         ) : (
@@ -598,6 +764,7 @@ export default function MyPicksPage() {
                   isDeleting={deletingBetId === bet.id}
                   liveProgress={liveProgress}
                   liveScores={liveScores}
+                  playerJerseys={playerJerseys}
                   onDelete={handleDeleteBet}
                 />
             ))

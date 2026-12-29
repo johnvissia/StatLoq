@@ -19,16 +19,20 @@ export interface PropValueInput {
   seasonGames?: number;
   mainLine?: number | null;
   statValues?: number[]; // Recent game stat values (e.g. L10) for std dev / mean cross-check
+  matchupProbDelta?: number; // Optional signed matchup adjustment (e.g. NFL Off vs Def edge, -0.06..+0.06)
 }
 
 export interface PropValueResult {
   decimalOdds: number;
   impliedProb: number; // 0..1
-  trueProb: number; // 0..1
+  baseTrueProb: number; // 0..1 before matchup adjustment
+  trueProb: number; // 0..1 after matchup adjustment
   empiricalProb: number; // 0..1 (Laplace-smoothed hit rate)
   distributionProb: number | null; // 0..1 when Normal/Poisson cross-check applied
+  baseEvPercent: number; // EV% before matchup adjustment
   evPercent: number; // ((trueProb * decimalOdds) - 1) * 100
   edgePercent: number; // (trueProb - impliedProb) * 100
+  matchupProbDelta: number; // signed probability boost/penalty applied
   tier: ValueTier;
   label: ValueTierLabel;
   usedDistributionCheck: boolean;
@@ -194,6 +198,7 @@ export function evaluatePropValue(input: PropValueInput): PropValueResult {
     seasonGames = 0,
     mainLine = null,
     statValues,
+    matchupProbDelta = 0,
   } = input;
 
   const decimalOdds = americanToDecimalOdds(odds);
@@ -235,13 +240,20 @@ export function evaluatePropValue(input: PropValueInput): PropValueResult {
   }
 
   const usedDistributionCheck = distributionProb !== null;
-  const trueProb = clampProb(
+  const baseTrueProb = clampProb(
     distributionProb !== null
       ? empiricalProb * 0.6 + distributionProb * 0.4
       : empiricalProb
   );
 
+  const safeMatchupDelta =
+    typeof matchupProbDelta === 'number' && Number.isFinite(matchupProbDelta)
+      ? Math.max(-0.08, Math.min(0.08, matchupProbDelta))
+      : 0;
+  const trueProb = clampProb(baseTrueProb + safeMatchupDelta);
+
   // 3. EV% & Edge%
+  const baseEvPercent = (baseTrueProb * decimalOdds - 1) * 100;
   const evPercent = (trueProb * decimalOdds - 1) * 100;
   const edgePercent = (trueProb - impliedProb) * 100;
   const { tier, label } = getValueTier(evPercent);
@@ -249,11 +261,14 @@ export function evaluatePropValue(input: PropValueInput): PropValueResult {
   return {
     decimalOdds,
     impliedProb,
+    baseTrueProb,
     trueProb,
     empiricalProb,
     distributionProb,
+    baseEvPercent,
     evPercent,
     edgePercent,
+    matchupProbDelta: safeMatchupDelta,
     tier,
     label,
     usedDistributionCheck,
@@ -270,10 +285,20 @@ export function formatEvTooltip(leg: {
   impliedProb: number;
   odds: number;
   usedDistributionCheck?: boolean;
+  matchupProbDelta?: number;
 }): string {
   const truePct = Math.round(leg.trueProb * 100);
   const impliedPct = Math.round(leg.impliedProb * 100);
   const oddsStr = leg.odds > 0 ? `+${Math.round(leg.odds)}` : `${Math.round(leg.odds)}`;
-  const prefix = leg.usedDistributionCheck ? 'Model/Trend' : 'Trend';
-  return `${prefix} estimates ${truePct}% chance vs. ${impliedPct}% implied by ${oddsStr} odds.`;
+  const hasMatchup =
+    typeof leg.matchupProbDelta === 'number' && Math.abs(leg.matchupProbDelta) >= 0.004;
+  const prefix = hasMatchup
+    ? 'Matchup-Adjusted'
+    : leg.usedDistributionCheck
+      ? 'Model/Trend'
+      : 'Trend';
+  const matchupNote = hasMatchup
+    ? ` (includes ${leg.matchupProbDelta! > 0 ? '+' : ''}${(leg.matchupProbDelta! * 100).toFixed(1)}% NFL matchup shift)`
+    : '';
+  return `${prefix} estimates ${truePct}% chance vs. ${impliedPct}% implied by ${oddsStr} odds${matchupNote}.`;
 }

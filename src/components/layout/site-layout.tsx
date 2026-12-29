@@ -176,7 +176,7 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
                 draggable={false}
                 className="h-6 md:h-7 w-auto object-contain transition-transform group-hover:scale-105"
               />
-              <span className="text-[14px] md:text-[15px] font-extrabold tracking-[0.04em] uppercase text-white whitespace-nowrap">
+              <span className="hidden sm:inline text-[14px] md:text-[15px] font-extrabold tracking-[0.04em] uppercase text-white whitespace-nowrap">
                 Stat{' '}
                 <span
                   className={cn(

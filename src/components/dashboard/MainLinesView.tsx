@@ -3,6 +3,7 @@
 import type { Game } from '@/lib/types';
 import { useBetSlip } from '@/context/BetSlipContext';
 import { useOddsFormat } from '@/context/OddsFormatContext';
+import { useProAccess } from '@/hooks/use-pro-access';
 import { sportIconMap } from '@/lib/team-logos';
 import Image from 'next/image';
 import { cn } from '@/lib/utils';
@@ -12,11 +13,13 @@ const OddsButton = ({
   children,
   disabled = false,
   isSelected = false,
+  isModelPick = false,
 }: {
   onClick: (e: React.MouseEvent) => void;
   children: React.ReactNode;
   disabled?: boolean;
   isSelected?: boolean;
+  isModelPick?: boolean;
 }) => (
   <button
     type="button"
@@ -29,12 +32,29 @@ const OddsButton = ({
       'w-full h-12 rounded-lg border flex flex-col items-center justify-center px-2 text-xs leading-tight transition-colors disabled:opacity-40 disabled:pointer-events-none',
       isSelected
         ? 'bg-indigo-500/20 border-indigo-400/70 text-white'
-        : 'bg-white/[0.03] border-white/10 text-slate-100 hover:border-white/25 hover:bg-white/[0.06]'
+        : isModelPick
+          ? 'bg-emerald-500/10 border-emerald-500/60 text-emerald-300 hover:bg-emerald-500/15'
+          : 'bg-white/[0.03] border-white/10 text-slate-100 hover:border-white/25 hover:bg-white/[0.06]'
     )}
   >
     {children}
   </button>
 );
+
+const normTeamKey = (s: string) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+function getPickedTeamName(game: Game): string | null {
+  if (game.sport === 'NHL' || !game.modelPrediction) return null;
+  const sig = (game.modelPrediction.betSignal || '').trim().toUpperCase();
+  const rec = (game.modelPrediction.recommendedSide || '').trim();
+  if (!rec || sig === 'NO PLAY' || sig === 'PASS') return null;
+  const recN = normTeamKey(rec);
+  const homeN = normTeamKey(game.homeTeam.name);
+  const awayN = normTeamKey(game.awayTeam.name);
+  if (recN && (recN.includes(homeN) || homeN.includes(recN))) return game.homeTeam.name;
+  if (recN && (recN.includes(awayN) || awayN.includes(recN))) return game.awayTeam.name;
+  return null;
+}
 
 const formatSpread = (pts?: number) => {
   if (pts === undefined || pts === null) return '-';
@@ -45,8 +65,12 @@ const formatSpread = (pts?: number) => {
 export function MainLinesView({ game }: { game: Game }) {
   const { addPick, picks } = useBetSlip();
   const { formatOdds } = useOddsFormat();
+  const { isPro } = useProAccess();
   const { odds, homeTeam, awayTeam, sport, statusState } = game;
   const canBet = statusState === 'pre';
+  const modelPickTeamName = isPro && canBet ? getPickedTeamName(game) : null;
+  const isAwaySpreadModelPick = Boolean(modelPickTeamName && modelPickTeamName === awayTeam.name);
+  const isHomeSpreadModelPick = Boolean(modelPickTeamName && modelPickTeamName === homeTeam.name);
 
   if (!odds) {
     return (
@@ -129,8 +153,16 @@ export function MainLinesView({ game }: { game: Game }) {
               onClick={() => handlePick(awaySpreadPick, odds.spread.away, 'spread')}
               disabled={!canBet || odds.spread.away === 0}
               isSelected={isPickInSlip('spread', awaySpreadPick)}
+              isModelPick={isAwaySpreadModelPick}
             >
-              <span className="font-mono font-semibold tabular-nums">{awaySpreadLabel}</span>
+              <span
+                className={cn(
+                  'font-mono font-semibold tabular-nums',
+                  isAwaySpreadModelPick && !isPickInSlip('spread', awaySpreadPick) && 'text-emerald-300'
+                )}
+              >
+                {awaySpreadLabel}
+              </span>
               <span className="mt-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
                 {formatOdds(odds.spread.away)}
               </span>
@@ -230,8 +262,16 @@ export function MainLinesView({ game }: { game: Game }) {
               onClick={() => handlePick(homeSpreadPick, odds.spread.home, 'spread')}
               disabled={!canBet || odds.spread.home === 0}
               isSelected={isPickInSlip('spread', homeSpreadPick)}
+              isModelPick={isHomeSpreadModelPick}
             >
-              <span className="font-mono font-semibold tabular-nums">{homeSpreadLabel}</span>
+              <span
+                className={cn(
+                  'font-mono font-semibold tabular-nums',
+                  isHomeSpreadModelPick && !isPickInSlip('spread', homeSpreadPick) && 'text-emerald-300'
+                )}
+              >
+                {homeSpreadLabel}
+              </span>
               <span className="mt-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
                 {formatOdds(odds.spread.home)}
               </span>

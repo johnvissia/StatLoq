@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/firebase';
 import { normalizeTeamName } from '@/lib/team-names';
 import { NFL_TEAMS, nflTeamNameToAbbreviation, normalizeNFLTeamAbbreviation } from '@/lib/nfl-data';
+import { getLiveNflTeamStatsPair } from '@/lib/nfl-live-stats';
 import { checkProOrInternal, proRequiredResponse } from '@/lib/server-pro';
 
 export const dynamic = 'force-dynamic';
@@ -54,86 +55,111 @@ export async function GET(request: NextRequest) {
             }
         }
 
-        // 2. If cached document exists, use it
+        // 2. Only reuse a cached model_predictions doc if it is already frozen/locked/graded AND NOT a legacy hardcoded ±2.5 row
         if (cachedDoc) {
+            const isLegacyFake =
+                Math.abs(Math.abs(Number(cachedDoc.marketSpread ?? 0) - Number(cachedDoc.projectedSpread ?? 0)) - 2.5) < 0.01 &&
+                cachedDoc.modelSource !== 'predict-nfl-live';
             const gameTime = cachedDoc.startTime ? new Date(cachedDoc.startTime).getTime() : 0;
             const timeUntilStart = gameTime - Date.now();
             const isWithinLockdown = (timeUntilStart <= 15 * 60 * 1000 && timeUntilStart > -4 * 3600 * 1000) || cachedDoc.isFrozen === true;
-
-            return NextResponse.json({
-                matchup: `${awayInfo.name} @ ${homeInfo.name}`,
-                prediction: {
-                    projectedSpread: cachedDoc.projectedSpread,
-                    marketSpread: hasMarketSpread ? marketSpread : cachedDoc.marketSpread,
-                    zScore: cachedDoc.zScore,
-                    betSignal: cachedDoc.betSignal,
-                    recommendedSide: cachedDoc.recommendedSide,
-                    confidence: cachedDoc.confidence || 'High',
-                    projectedTotal: cachedDoc.projectedTotal,
-                    marketTotal: cachedDoc.marketTotal,
-                    homeWinProb: cachedDoc.winProbHome,
-                    awayWinProb: cachedDoc.winProbAway,
-                    isLocked: isWithinLockdown,
-                    isFrozen: cachedDoc.isFrozen ?? isWithinLockdown,
-                    frozenAt: cachedDoc.frozenAt || null,
-                },
-                components: {
-                    home: {
-                        baseRating: Math.round(homeInfo.baseEPA.passOffEPA * 30 + homeInfo.baseEPA.rushOffEPA * 20),
-                        injuryPenalty: 0,
-                        finalTPR: cachedDoc.predictedHomeScore || 24.5,
-                        passOffEPA: homeInfo.baseEPA.passOffEPA,
-                        rushOffEPA: homeInfo.baseEPA.rushOffEPA,
-                        successRate: Math.round(homeInfo.baseEPA.successRate * 100),
+            if (!isLegacyFake && (cachedDoc.isFrozen === true || cachedDoc.status === 'graded' || isWithinLockdown)) {
+                return NextResponse.json({
+                    matchup: `${awayInfo.name} @ ${homeInfo.name}`,
+                    prediction: {
+                        projectedSpread: cachedDoc.projectedSpread,
+                        marketSpread: hasMarketSpread ? marketSpread : cachedDoc.marketSpread,
+                        zScore: cachedDoc.zScore,
+                        betSignal: cachedDoc.betSignal,
+                        recommendedSide: cachedDoc.recommendedSide,
+                        confidence: cachedDoc.confidence || 'High',
+                        projectedTotal: cachedDoc.projectedTotal,
+                        marketTotal: cachedDoc.marketTotal,
+                        homeWinProb: cachedDoc.winProbHome,
+                        awayWinProb: cachedDoc.winProbAway,
+                        isLocked: isWithinLockdown,
+                        isFrozen: cachedDoc.isFrozen ?? isWithinLockdown,
+                        frozenAt: cachedDoc.frozenAt || null,
                     },
-                    away: {
-                        baseRating: Math.round(awayInfo.baseEPA.passOffEPA * 30 + awayInfo.baseEPA.rushOffEPA * 20),
-                        injuryPenalty: 0,
-                        finalTPR: cachedDoc.predictedAwayScore || 21.0,
-                        passOffEPA: awayInfo.baseEPA.passOffEPA,
-                        rushOffEPA: awayInfo.baseEPA.rushOffEPA,
-                        successRate: Math.round(awayInfo.baseEPA.successRate * 100),
+                    components: {
+                        home: {
+                            baseRating: Math.round(homeInfo.baseEPA.passOffEPA * 30 + homeInfo.baseEPA.rushOffEPA * 20),
+                            injuryPenalty: 0,
+                            finalTPR: cachedDoc.predictedHomeScore || 24.5,
+                            passOffEPA: homeInfo.baseEPA.passOffEPA,
+                            rushOffEPA: homeInfo.baseEPA.rushOffEPA,
+                            successRate: Math.round(homeInfo.baseEPA.successRate * 100),
+                        },
+                        away: {
+                            baseRating: Math.round(awayInfo.baseEPA.passOffEPA * 30 + awayInfo.baseEPA.rushOffEPA * 20),
+                            injuryPenalty: 0,
+                            finalTPR: cachedDoc.predictedAwayScore || 21.0,
+                            passOffEPA: awayInfo.baseEPA.passOffEPA,
+                            rushOffEPA: awayInfo.baseEPA.rushOffEPA,
+                            successRate: Math.round(awayInfo.baseEPA.successRate * 100),
+                        },
+                        hca: {
+                            total: 1.65,
+                            breakdown: { base: 1.65 },
+                        },
+                        weather: {
+                            venue: cachedDoc.weatherVenue || homeInfo.stadium.name,
+                            isDome: cachedDoc.weatherIsDome ?? homeInfo.stadium.isDome,
+                            windMph: cachedDoc.weatherWindMph ?? 6,
+                        }
                     },
-                    hca: {
-                        total: 1.65,
-                        breakdown: { base: 1.65 },
+                    injuries: {
+                        home: [],
+                        away: [],
                     },
-                    weather: {
-                        venue: cachedDoc.weatherVenue || homeInfo.stadium.name,
-                        isDome: cachedDoc.weatherIsDome ?? homeInfo.stadium.isDome,
-                        windMph: cachedDoc.weatherWindMph ?? 6,
+                    bestBet: {
+                        selection: cachedDoc.bestBetSelection,
+                        ev: `+${cachedDoc.bestBetEV || 0}%`,
+                        signal: cachedDoc.betSignal,
                     }
-                },
-                injuries: {
-                    home: [],
-                    away: [],
-                },
-                bestBet: {
-                    selection: cachedDoc.bestBetSelection,
-                    ev: `+${cachedDoc.bestBetEV || 0}%`,
-                    signal: cachedDoc.betSignal,
-                }
-            });
+                });
+            }
         }
 
-        // 3. Fallback Dynamic Handicapping (matches Python engine)
-        const LEAGUE_AVG_PASS = 0.05;
-        const LEAGUE_AVG_RUSH = -0.02;
-
-        const homePassEPA = homeInfo.baseEPA.passOffEPA + awayInfo.baseEPA.passDefEPA - LEAGUE_AVG_PASS;
-        const homeRushEPA = homeInfo.baseEPA.rushOffEPA + awayInfo.baseEPA.rushDefEPA - LEAGUE_AVG_RUSH;
-        const homeBlendedEPA = (homeInfo.baseEPA.neutralPassRate * homePassEPA) + ((1 - homeInfo.baseEPA.neutralPassRate) * homeRushEPA);
-
-        const awayPassEPA = awayInfo.baseEPA.passOffEPA + homeInfo.baseEPA.passDefEPA - LEAGUE_AVG_PASS;
-        const awayRushEPA = awayInfo.baseEPA.rushOffEPA + homeInfo.baseEPA.rushDefEPA - LEAGUE_AVG_RUSH;
-        const awayBlendedEPA = (awayInfo.baseEPA.neutralPassRate * awayPassEPA) + ((1 - awayInfo.baseEPA.neutralPassRate) * awayRushEPA);
-
+        // 3. Real Dynamic Handicapping from live ESPN season team stats (net points + yards efficiency + HFA)
         const hca = 1.65;
-        const homeExpectedPts = 21.8 + (homeBlendedEPA * 63.5) + (hca * 0.55);
-        const awayExpectedPts = 21.8 + (awayBlendedEPA * 63.5) - (hca * 0.45);
+        let homeExpectedPts = 21.8;
+        let awayExpectedPts = 21.8;
+        let usedLiveStats = false;
+
+        try {
+            const { awayStats, homeStats } = await getLiveNflTeamStatsPair(awayInfo.name, homeInfo.name);
+            if (awayStats && homeStats) {
+                usedLiveStats = true;
+                const leagueAvgPpg = 22.5;
+                const homePtsBase = (homeStats.scoringOffPpg + awayStats.scoringDefPpg) / 2;
+                const awayPtsBase = (awayStats.scoringOffPpg + homeStats.scoringDefPpg) / 2;
+                // Blend in modest yards-per-game efficiency signal (regresses lucky TD/turnover variance)
+                const homeYdsAdj = (((homeStats.totalOffYpg + awayStats.totalDefYpg) / 2) - 335) * 0.035;
+                const awayYdsAdj = (((awayStats.totalOffYpg + homeStats.totalDefYpg) / 2) - 335) * 0.035;
+                const homeToAdj = (homeStats.turnoverDiff - awayStats.turnoverDiff) * 0.12;
+                homeExpectedPts = Math.max(10, Math.min(42, homePtsBase * 0.72 + (leagueAvgPpg + homeYdsAdj) * 0.28 + hca * 0.55 + homeToAdj));
+                awayExpectedPts = Math.max(10, Math.min(42, awayPtsBase * 0.72 + (leagueAvgPpg + awayYdsAdj) * 0.28 - hca * 0.45 - homeToAdj));
+            }
+        } catch {
+            // Fall back to static EPA baselines below if ESPN is momentarily unreachable
+        }
+
+        if (!usedLiveStats) {
+            const LEAGUE_AVG_PASS = 0.05;
+            const LEAGUE_AVG_RUSH = -0.02;
+            const homePassEPA = homeInfo.baseEPA.passOffEPA + awayInfo.baseEPA.passDefEPA - LEAGUE_AVG_PASS;
+            const homeRushEPA = homeInfo.baseEPA.rushOffEPA + awayInfo.baseEPA.rushDefEPA - LEAGUE_AVG_RUSH;
+            const homeBlendedEPA = (homeInfo.baseEPA.neutralPassRate * homePassEPA) + ((1 - homeInfo.baseEPA.neutralPassRate) * homeRushEPA);
+            const awayPassEPA = awayInfo.baseEPA.passOffEPA + homeInfo.baseEPA.passDefEPA - LEAGUE_AVG_PASS;
+            const awayRushEPA = awayInfo.baseEPA.rushOffEPA + homeInfo.baseEPA.rushDefEPA - LEAGUE_AVG_RUSH;
+            const awayBlendedEPA = (awayInfo.baseEPA.neutralPassRate * awayPassEPA) + ((1 - awayInfo.baseEPA.neutralPassRate) * awayRushEPA);
+            homeExpectedPts = 21.8 + (homeBlendedEPA * 63.5) + (hca * 0.55);
+            awayExpectedPts = 21.8 + (awayBlendedEPA * 63.5) - (hca * 0.45);
+        }
 
         const projectedMargin = homeExpectedPts - awayExpectedPts;
-        const projectedSpread = -Math.round(projectedMargin * 2) / 2; // StatLoq convention
+        const projectedSpread = -Math.round(projectedMargin * 2) / 2; // StatLoq convention (negative = home favored)
         const projectedTotal = Math.round((homeExpectedPts + awayExpectedPts) * 2) / 2;
 
         const spreadEdge = marketSpread - projectedSpread;

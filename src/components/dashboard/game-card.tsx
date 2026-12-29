@@ -101,51 +101,32 @@ const getModelPick = (game: Game) => {
   };
 
   if (game.modelPrediction) {
+    const betSig = (game.modelPrediction.betSignal || '').trim().toUpperCase();
+    const isExplicitNoPlay = betSig === 'NO PLAY' || betSig === 'PASS';
     const recSide = game.modelPrediction.recommendedSide ? norm(game.modelPrediction.recommendedSide) : '';
 
-    if (recSide) {
-      if (recSide.includes(homeNorm) || homeNorm.includes(recSide)) {
-        const mascot = getMascot(game.homeTeam.name);
-        const spreadText = formatPts(homeSpread);
-        return {
-          teamName: game.homeTeam.name,
-          mascot,
-          spreadText,
-          text: `${mascot} ${spreadText}`.trim(),
-        };
-      } else if (recSide.includes(awayNorm) || awayNorm.includes(recSide)) {
-        const mascot = getMascot(game.awayTeam.name);
-        const spreadText = formatPts(awaySpread);
-        return {
-          teamName: game.awayTeam.name,
-          mascot,
-          spreadText,
-          text: `${mascot} ${spreadText}`.trim(),
-        };
-      }
+    if (isExplicitNoPlay || !recSide) {
+      return null;
     }
 
-    if (game.modelPrediction.projectedSpread !== undefined && homeSpread !== undefined) {
-      const edge = homeSpread - game.modelPrediction.projectedSpread;
-      if (edge >= 0.3) {
-        const mascot = getMascot(game.homeTeam.name);
-        const spreadText = formatPts(homeSpread);
-        return {
-          teamName: game.homeTeam.name,
-          mascot,
-          spreadText,
-          text: `${mascot} ${spreadText}`.trim(),
-        };
-      } else if (edge <= -0.3) {
-        const mascot = getMascot(game.awayTeam.name);
-        const spreadText = formatPts(awaySpread);
-        return {
-          teamName: game.awayTeam.name,
-          mascot,
-          spreadText,
-          text: `${mascot} ${spreadText}`.trim(),
-        };
-      }
+    if (recSide.includes(homeNorm) || homeNorm.includes(recSide)) {
+      const mascot = getMascot(game.homeTeam.name);
+      const spreadText = formatPts(homeSpread);
+      return {
+        teamName: game.homeTeam.name,
+        mascot,
+        spreadText,
+        text: `${mascot} ${spreadText}`.trim(),
+      };
+    } else if (recSide.includes(awayNorm) || awayNorm.includes(recSide)) {
+      const mascot = getMascot(game.awayTeam.name);
+      const spreadText = formatPts(awaySpread);
+      return {
+        teamName: game.awayTeam.name,
+        mascot,
+        spreadText,
+        text: `${mascot} ${spreadText}`.trim(),
+      };
     }
   }
 

@@ -320,20 +320,31 @@ async function phase1GradeAccuracy(token) {
 
       const actualSpread = awayScore - homeScore;
       const marketSpread = Number(pred.marketSpread ?? 0);
-      const recNorm = normalize(pred.recommendedSide || '');
-      const hNorm = normalize(pred.homeTeam || '');
-      const aNorm = normalize(pred.awayTeam || '');
+      const recRaw = String(pred.recommendedSide || '').trim();
+      const betSig = String(pred.betSignal || '').toLowerCase();
+      const isNoPlay = !recRaw || betSig === 'no play';
 
-      const isHomeSide = recNorm === hNorm || hNorm.includes(recNorm) || recNorm.includes(hNorm);
-      const isAwaySide = recNorm === aNorm || aNorm.includes(recNorm) || recNorm.includes(aNorm);
+      let correct = null;
+      let isPush = false;
 
-      let correct = false;
-      if (isHomeSide) {
-        if (actualSpread < marketSpread) correct = true;
-      } else if (isAwaySide) {
-        if (actualSpread > marketSpread) correct = true;
-      } else if (pred.recommendedSide === 'Draw') {
-        if (homeScore === awayScore) correct = true;
+      if (!isNoPlay) {
+        const recNorm = normalize(recRaw);
+        const hNorm = normalize(pred.homeTeam || '');
+        const aNorm = normalize(pred.awayTeam || '');
+
+        const isHomeSide = recNorm.length > 0 && hNorm.length > 0 && (recNorm === hNorm || hNorm.includes(recNorm) || recNorm.includes(hNorm));
+        const isAwaySide = recNorm.length > 0 && aNorm.length > 0 && (recNorm === aNorm || aNorm.includes(recNorm) || recNorm.includes(aNorm));
+
+        isPush = actualSpread === marketSpread;
+        if (isPush) {
+          correct = null;
+        } else if (isHomeSide) {
+          correct = actualSpread < marketSpread;
+        } else if (isAwaySide) {
+          correct = actualSpread > marketSpread;
+        } else if (recRaw === 'Draw') {
+          correct = homeScore === awayScore;
+        }
       }
 
       updates.push({
@@ -344,16 +355,16 @@ async function phase1GradeAccuracy(token) {
           actualScore: { home: homeScore, away: awayScore },
           actualSpread,
           correct,
-          isPush: actualSpread === marketSpread,
+          isPush,
           gradedAt: new Date().toISOString(),
           isFrozen: true
         }
       });
 
       gradedCount++;
-      if (correct) hits++;
-      else misses++;
-      console.log(`  ✓ Graded [${pred.sport}] ${pred.awayTeam} ${awayScore} - ${homeScore} ${pred.homeTeam} => ${correct ? 'HIT 🎯' : 'MISS ❌'}`);
+      if (correct === true) hits++;
+      else if (correct === false) misses++;
+      console.log(`  ✓ Graded [${pred.sport}] ${pred.awayTeam} ${awayScore} - ${homeScore} ${pred.homeTeam} => ${correct === true ? 'HIT 🎯' : correct === false ? 'MISS ❌' : 'NO PLAY / PUSH'}`);
     } catch (e) {
       // Non-blocking
     }
@@ -615,30 +626,62 @@ async function phase3RunModels(token) {
         }
       }
 
-      // Mathematical Fair-Spread Calculation
-      // Derived from baseline power ratings & Poisson distribution
-      let projSpread = 0;
-      let edge = 0;
-      let betSignal = 'No Play';
-      let pick = null;
-
-      if (item.sport === 'NFL') {
-        // NFL Key Number Handicapping
-        projSpread = spreadPoints > 0 ? spreadPoints - 2.5 : spreadPoints + 2.5;
-        edge = Math.abs(spreadPoints - projSpread);
-        pick = projSpread < spreadPoints ? homeTeam : awayTeam;
-      } else if (item.sport === 'NBA') {
-        projSpread = spreadPoints > 0 ? spreadPoints - 3.2 : spreadPoints + 3.2;
-        edge = Math.abs(spreadPoints - projSpread);
-        pick = projSpread < spreadPoints ? homeTeam : awayTeam;
-      } else {
-        projSpread = spreadPoints;
-        edge = 0.5;
+      // Use the EXACT real model API endpoints when PROD_URL + CRON_SECRET are available.
+      // NEVER fabricate hardcoded ±2.5 (NFL) / ±3.2 (NBA) underdog edges!
+      const prodUrl = process.env.PROD_URL ? process.env.PROD_URL.replace(/\/$/, '') : '';
+      const cronSecret = process.env.CRON_SECRET || '';
+      if (!prodUrl || !cronSecret) {
+        skippedExisting++;
+        continue;
       }
 
-      if (edge >= 5.0) betSignal = 'ELITE VALUE';
-      else if (edge >= 3.0) betSignal = 'STRONG VALUE';
-      else if (edge >= 1.5) betSignal = 'PLAYABLE';
+      let modelEndpoint = '';
+      if (item.sport === 'NFL') {
+        modelEndpoint = `/api/predict-nfl?home=${encodeURIComponent(homeTeam)}&away=${encodeURIComponent(awayTeam)}&marketSpread=${spreadPoints}`;
+      } else if (item.sport === 'NBA') {
+        modelEndpoint = `/api/predict-game?home=${encodeURIComponent(homeTeam)}&away=${encodeURIComponent(awayTeam)}&marketSpread=${spreadPoints}`;
+      } else if (item.sport === 'EPL' || item.sport === 'UCL') {
+        modelEndpoint = `/api/predict-soccer?home=${encodeURIComponent(homeTeam)}&away=${encodeURIComponent(awayTeam)}&league=${item.sport}`;
+      } else {
+        skippedExisting++;
+        continue;
+      }
+
+      let projSpread = null;
+      let betSignal = 'No Play';
+      let pick = null;
+      let zScore = 0;
+      let confidence = 'Low';
+      let modelSource = item.sport === 'NFL' ? 'predict-nfl-live' : item.sport === 'NBA' ? 'predict-game' : 'predict-soccer';
+
+      try {
+        const predRes = await fetch(`${prodUrl}${modelEndpoint}`, {
+          headers: { Authorization: `Bearer ${cronSecret}` },
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!predRes.ok) {
+          console.warn(`  ⚠️ [${item.sport}] Model API returned HTTP ${predRes.status} for ${awayTeam} @ ${homeTeam} — skipping placeholder.`);
+          continue;
+        }
+        const predJson = await predRes.json();
+        const prediction = predJson.prediction || (predJson.modelPick ? {
+          projectedSpread: -(predJson.predictedMargin ?? 0),
+          zScore: predJson.zScore ?? 0,
+          betSignal: predJson.betSignal ?? 'No Play',
+          recommendedSide: predJson.modelPick,
+          confidence: predJson.confidence ?? 'Low',
+        } : null);
+        if (!prediction || typeof prediction.projectedSpread !== 'number') continue;
+
+        projSpread = Number(prediction.projectedSpread.toFixed(1));
+        betSignal = prediction.betSignal || 'No Play';
+        pick = prediction.recommendedSide || null;
+        zScore = Number(prediction.zScore ?? 0);
+        confidence = prediction.confidence || 'Low';
+      } catch (e) {
+        console.warn(`  ⚠️ [${item.sport}] Model fetch failed for ${awayTeam} @ ${homeTeam}: ${e.message}`);
+        continue;
+      }
 
       signalsSummary[betSignal] = (signalsSummary[betSignal] || 0) + 1;
 
@@ -653,14 +696,16 @@ async function phase3RunModels(token) {
           snapshotTime: new Date().toISOString(),
           marketSpread: spreadPoints,
           spreadSource,
-          projectedSpread: Number(projSpread.toFixed(1)),
+          projectedSpread: projSpread,
+          zScore,
           betSignal,
           recommendedSide: pick,
+          modelSource,
           status: 'pending',
           isFrozen: false,
           actualScore: null,
           correct: null,
-          confidence: edge >= 4 ? 'High' : edge >= 2 ? 'Medium' : 'Low'
+          confidence,
         }
       });
     }

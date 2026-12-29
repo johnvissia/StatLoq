@@ -15,6 +15,24 @@ import {
   type ValueTier,
   type ValueTierLabel,
 } from '@/lib/propValue';
+import {
+  evaluateNflPropMatchup,
+  findTeamStats,
+  normalizeNflTeamKey,
+  summarizeNflPlayerSeason,
+  type NflDvpByPos,
+  type NflPropMatchupEdge,
+  type NflTeamUnitStats,
+} from '@/lib/nfl-matchup';
+import {
+  canonicalNbaAbbr,
+  evaluateNbaPropMatchup,
+  findNbaTeamStats,
+  normalizeNbaTeamKey,
+  type NbaDvpByPos,
+  type NbaPropMatchupEdge,
+  type NbaTeamStats,
+} from '@/lib/nba-matchup';
 
 export type HitRateFilter = '5/5' | '4/5+' | '8/10+' | '9/10+' | 'custom';
 export interface CustomHitRate {
@@ -87,9 +105,14 @@ export interface ParlayCandidate {
   l10Total: number;
   hitRateScore: number; // 0..1 weighted for tie-breaking
   impliedProb: number; // 0..1 sportsbook implied probability
+  baseTrueProb: number; // 0..1 before NFL matchup adjustment
   trueProb: number; // 0..1 smoothed/model estimated probability
+  baseEvPercent: number; // EV% before NFL matchup adjustment
   evPercent: number; // ((trueProb * decimalOdds) - 1) * 100
   edgePercent: number; // (trueProb - impliedProb) * 100
+  matchupProbDelta: number; // signed NFL/NBA matchup probability shift
+  nflMatchupEdge?: NflPropMatchupEdge | null;
+  nbaMatchupEdge?: NbaPropMatchupEdge | null;
   valueTier: ValueTier;
   valueLabel: ValueTierLabel;
   usedDistributionCheck: boolean;
@@ -242,11 +265,17 @@ export function buildCandidatePool({
   gamesById,
   rosterMap,
   gamelogMap,
+  nflTeamStatsByKey,
+  nflDvp,
+  nbaTeamBundle,
 }: {
   rawPropsByGame: Map<string, LoadedProp[]>;
   gamesById: Map<string, GameTile>;
   rosterMap: Record<string, PlayerMeta>;
   gamelogMap: Map<string, any[]>;
+  nflTeamStatsByKey?: Record<string, NflTeamUnitStats> | null;
+  nflDvp?: NflDvpByPos | null;
+  nbaTeamBundle?: { byKey: Record<string, NbaTeamStats>; dvp: NbaDvpByPos } | null;
 }): ParlayCandidate[] {
   const candidates: ParlayCandidate[] = [];
   const seenIds = new Set<string>();
@@ -339,6 +368,68 @@ export function buildCandidatePool({
         const hitRateScore =
           (l5Total > 0 ? l5Hits / l5Total : 0) * 0.55 + (l10Total > 0 ? l10Hits / l10Total : 0) * 0.45;
 
+        // Pro-only NFL Offense vs. Defense matchup adjustment (only populated when `nflTeamStatsByKey` is provided)
+        let nflMatchupEdge: NflPropMatchupEdge | null = null;
+        if (game.sport === 'NFL' && nflTeamStatsByKey && Object.keys(nflTeamStatsByKey).length > 0) {
+          const homeStats = findTeamStats(nflTeamStatsByKey, game.homeTeam);
+          const awayStats = findTeamStats(nflTeamStatsByKey, game.awayTeam);
+          if (homeStats && awayStats) {
+            const pTeamAbbr = (meta?.teamAbbr || '').toUpperCase();
+            const pTeamNorm = normalizeNflTeamKey(meta?.teamName);
+            const isAway =
+              (pTeamAbbr && pTeamAbbr === awayStats.abbr) ||
+              (pTeamNorm && pTeamNorm === normalizeNflTeamKey(awayStats.name));
+            const isHome =
+              (pTeamAbbr && pTeamAbbr === homeStats.abbr) ||
+              (pTeamNorm && pTeamNorm === normalizeNflTeamKey(homeStats.name));
+            const offStats = isAway ? awayStats : isHome ? homeStats : null;
+            const defStats = isAway ? homeStats : isHome ? awayStats : null;
+            if (offStats && defStats) {
+              const avgWindow = l10StatValues.length >= 3 ? l10StatValues : games.map(g => getTrendStatValue(g, marketKey));
+              const playerAvg =
+                avgWindow.length > 0 ? avgWindow.reduce((a, b) => a + b, 0) / avgWindow.length : null;
+              const playerSeason = summarizeNflPlayerSeason(games);
+              nflMatchupEdge = evaluateNflPropMatchup({
+                offStats,
+                defStats,
+                dvp: nflDvp,
+                marketKey,
+                side,
+                playerPosition: meta?.position,
+                playerAvg,
+                playerSeason,
+              });
+            }
+          }
+        }
+
+        // Pro-only NBA Defense-vs-Position (DvP) + 3PT/Reb/Ast matchup adjustment
+        let nbaMatchupEdge: NbaPropMatchupEdge | null = null;
+        if (game.sport === 'NBA' && nbaTeamBundle && Object.keys(nbaTeamBundle.byKey).length > 0) {
+          const homeStats = findNbaTeamStats(nbaTeamBundle.byKey, game.homeTeam);
+          const awayStats = findNbaTeamStats(nbaTeamBundle.byKey, game.awayTeam);
+          if (homeStats && awayStats) {
+            const pAbbr = canonicalNbaAbbr(meta?.teamAbbr);
+            const pNorm = normalizeNbaTeamKey(meta?.teamName);
+            const isAway =
+              (pAbbr && pAbbr === awayStats.abbr) ||
+              (pNorm && pNorm === normalizeNbaTeamKey(awayStats.name));
+            const isHome =
+              (pAbbr && pAbbr === homeStats.abbr) ||
+              (pNorm && pNorm === normalizeNbaTeamKey(homeStats.name));
+            if (isAway || isHome) {
+              nbaMatchupEdge = evaluateNbaPropMatchup({
+                offStats: isAway ? awayStats : homeStats,
+                defStats: isAway ? homeStats : awayStats,
+                dvp: nbaTeamBundle.dvp,
+                marketKey,
+                side,
+                playerPosition: meta?.position,
+              });
+            }
+          }
+        }
+
         const value = evaluatePropValue({
           odds,
           marketKey,
@@ -351,7 +442,23 @@ export function buildCandidatePool({
           l10Total,
           mainLine: resolvedMainLine,
           statValues: l10StatValues,
+          matchupProbDelta: nflMatchupEdge?.probDelta ?? nbaMatchupEdge?.probDelta ?? 0,
         });
+
+        if (nflMatchupEdge) {
+          nflMatchupEdge = {
+            ...nflMatchupEdge,
+            baseEvPercent: value.baseEvPercent,
+            adjustedEvPercent: value.evPercent,
+          };
+        }
+        if (nbaMatchupEdge) {
+          nbaMatchupEdge = {
+            ...nbaMatchupEdge,
+            baseEvPercent: value.baseEvPercent,
+            adjustedEvPercent: value.evPercent,
+          };
+        }
 
         candidates.push({
           id,
@@ -380,9 +487,14 @@ export function buildCandidatePool({
           l10Total,
           hitRateScore,
           impliedProb: value.impliedProb,
+          baseTrueProb: value.baseTrueProb,
           trueProb: value.trueProb,
+          baseEvPercent: value.baseEvPercent,
           evPercent: value.evPercent,
           edgePercent: value.edgePercent,
+          matchupProbDelta: value.matchupProbDelta,
+          nflMatchupEdge,
+          nbaMatchupEdge,
           valueTier: value.tier,
           valueLabel: value.label,
           usedDistributionCheck: value.usedDistributionCheck,
@@ -489,12 +601,14 @@ function getCandidatePoolForFilters(
   selectedTeam?: string | null,
   customHitRate?: CustomHitRate,
   selectedSport?: ActivePropSport | null,
-  selectedStats?: string[]
+  selectedStats?: string[],
+  includeUnders = false
 ): ParlayCandidate[] {
   const gameSet = selectedGames.length > 0 ? new Set(selectedGames) : null;
   const activeTeam = selectedGames.length === 1 ? selectedTeam : null;
   const statsSet = selectedStats && selectedStats.length > 0 ? new Set(selectedStats) : null;
   return candidates.filter(c => {
+    if (!includeUnders && c.side === 'under') return false;
     if (gameSet && !gameSet.has(c.gameId)) return false;
     if (selectedSport && c.sport !== selectedSport) return false;
     if (statsSet && !statsSet.has(normalizeBaseMarketKey(c.marketKey))) return false;
@@ -512,6 +626,16 @@ function getCandidatePoolForFilters(
 
 function getEvScoreNorm(evPercent: number): number {
   return Math.max(-0.2, Math.min(0.4, evPercent / 100));
+}
+
+function getLegEvLog(evPercent: number): number {
+  return Math.log(Math.max(0.05, 1 + evPercent / 100));
+}
+
+function getCombinedEvLog(legs: ParlayCandidate[]): number {
+  let sum = 0;
+  for (const l of legs) sum += getLegEvLog(l.evPercent);
+  return sum;
 }
 
 function isCompatibleLeg(
@@ -549,6 +673,7 @@ function searchBestCombination({
   requireUniquePlayers = true,
   excludeIds,
   preferRandomness = false,
+  prioritizeEv = false,
 }: {
   pool: ParlayCandidate[];
   lockedLegs: ParlayCandidate[];
@@ -558,7 +683,9 @@ function searchBestCombination({
   requireUniquePlayers?: boolean;
   excludeIds?: Set<string>;
   preferRandomness?: boolean;
+  prioritizeEv?: boolean;
 }): SearchOutcome {
+  const maxEvMode = prioritizeEv && !preferRandomness;
   const lockedDecimal = lockedLegs.reduce((acc, l) => acc * l.decimalOdds, 1);
   const remaining = Math.max(0, legCount - lockedLegs.length);
 
@@ -584,6 +711,8 @@ function searchBestCombination({
   }
 
   const targetLog = Math.log(Math.max(1.01, targetMultiplier));
+  const targetLogLow = Math.log(Math.max(1.01, targetMultiplier * (1 - TOLERANCE_RATIO)));
+  const targetLogHigh = Math.log(Math.max(1.02, targetMultiplier * (1 + TOLERANCE_RATIO)));
   const lockedLog = Math.log(Math.max(1.0, lockedDecimal));
   const neededLog = targetLog - lockedLog;
   const idealStepLog = neededLog / remaining;
@@ -607,7 +736,9 @@ function searchBestCombination({
   interface BeamState {
     legs: ParlayCandidate[];
     logSum: number;
+    evLogSum: number;
     score: number;
+    evScore: number;
     excludedCount: number;
   }
 
@@ -615,12 +746,14 @@ function searchBestCombination({
     {
       legs: [],
       logSum: lockedLog,
+      evLogSum: getCombinedEvLog(lockedLegs),
       score: 0,
+      evScore: -getCombinedEvLog(lockedLegs),
       excludedCount: 0,
     },
   ];
 
-  // Limit candidate breadth to keep UI snappy (<25ms) while still covering extreme ends (min/max odds)
+  // Limit candidate breadth to keep UI snappy while still covering top-EV legs and extreme odds ends
   const workingCandidates: ParlayCandidate[] = [];
   const addedIds = new Set<string>();
   const pushUnique = (c: ParlayCandidate) => {
@@ -630,12 +763,41 @@ function searchBestCombination({
     }
   };
 
-  for (const item of scoredPool.slice(0, 65)) pushUnique(item.c);
   const byAscOdds = [...usable].sort((a, b) => a.decimalOdds - b.decimalOdds);
-  for (const c of byAscOdds.slice(0, 18)) pushUnique(c);
-  for (const c of byAscOdds.slice(-18)) pushUnique(c);
 
-  const BEAM_WIDTH = 160;
+  if (maxEvMode) {
+    const byEvDesc = [...usable].sort((a, b) => {
+      if (Math.abs(b.evPercent - a.evPercent) > 0.01) return b.evPercent - a.evPercent;
+      if (Math.abs(b.hitRateScore - a.hitRateScore) > 0.0001) return b.hitRateScore - a.hitRateScore;
+      return Math.abs(Math.log(a.decimalOdds) - idealStepLog) - Math.abs(Math.log(b.decimalOdds) - idealStepLog);
+    });
+    // First add diverse top-EV legs (max 2 lines per player/market so one player doesn't crowd out the pool)
+    const bucketCounts = new Map<string, number>();
+    let diverseAdded = 0;
+    for (const c of byEvDesc) {
+      if (diverseAdded >= 50) break;
+      const bucket = `${c.gameId}::${c.playerKey}::${c.marketKey}`;
+      const count = bucketCounts.get(bucket) || 0;
+      if (count >= 2) continue;
+      bucketCounts.set(bucket, count + 1);
+      pushUnique(c);
+      diverseAdded += 1;
+    }
+    // Also ensure raw top-EV legs + target-fit legs + low/high odds anchors are available
+    for (const c of byEvDesc.slice(0, 15)) pushUnique(c);
+    for (const item of scoredPool.slice(0, 28)) pushUnique(item.c);
+    for (const c of byAscOdds.slice(0, 12)) pushUnique(c);
+    for (const c of byAscOdds.slice(-12)) pushUnique(c);
+  } else {
+    for (const item of scoredPool.slice(0, 65)) pushUnique(item.c);
+    for (const c of byAscOdds.slice(0, 18)) pushUnique(c);
+    for (const c of byAscOdds.slice(-18)) pushUnique(c);
+  }
+
+  const workingLogs = workingCandidates.map(c => Math.log(c.decimalOdds));
+  const minAvailLog = workingLogs.length > 0 ? Math.min(...workingLogs) : 0;
+  const maxAvailLog = workingLogs.length > 0 ? Math.max(...workingLogs) : 0;
+  const BEAM_WIDTH = maxEvMode ? 180 : 160;
 
   for (let step = 0; step < remaining; step++) {
     const stepsLeft = remaining - step - 1;
@@ -653,6 +815,7 @@ function searchBestCombination({
 
         const nextLegs = [...state.legs, cand];
         const nextLogSum = state.logSum + Math.log(cand.decimalOdds);
+        const nextEvLogSum = state.evLogSum + getLegEvLog(cand.evPercent);
         const nextExcluded = state.excludedCount + (excludeIds?.has(cand.id) ? 1 : 0);
 
         const logErr = Math.abs(nextLogSum - targetSoFarLog);
@@ -660,6 +823,23 @@ function searchBestCombination({
         const varietyPenalty = nextExcluded * (stepsLeft === 0 ? 0.14 : 0.08);
         const heavyJuicePenalty = cand.decimalOdds < 1.12 ? 0.18 : 0;
         const qualityBonus = getEvScoreNorm(cand.evPercent) * 0.06 + cand.hitRateScore * 0.015;
+
+        // Feasibility check for Pro EV mode: can the remaining steps still reach ±15% of target?
+        const reachMin = nextLogSum + stepsLeft * minAvailLog;
+        const reachMax = nextLogSum + stepsLeft * maxAvailLog;
+        const feasibilityGap =
+          reachMax < targetLogLow
+            ? targetLogLow - reachMax
+            : reachMin > targetLogHigh
+              ? reachMin - targetLogHigh
+              : 0;
+        const avgHitSoFar = nextLegs.reduce((a, l) => a + l.hitRateScore, 0) / nextLegs.length;
+        const evScore =
+          (feasibilityGap > 0 ? 10 + feasibilityGap * 5 : 0) -
+          nextEvLogSum +
+          heavyJuicePenalty -
+          avgHitSoFar * 0.005 +
+          (stepsLeft === 0 && feasibilityGap === 0 ? Math.abs(nextLogSum - targetLog) * 0.02 : 0);
 
         // Deduplicate identical unordered sets
         const sig = nextLegs
@@ -672,7 +852,9 @@ function searchBestCombination({
         nextStates.push({
           legs: nextLegs,
           logSum: nextLogSum,
+          evLogSum: nextEvLogSum,
           score: logErr + varietyPenalty + heavyJuicePenalty + randomNoise - qualityBonus,
+          evScore,
           excludedCount: nextExcluded,
         });
       }
@@ -680,11 +862,35 @@ function searchBestCombination({
 
     if (nextStates.length === 0) break;
 
-    nextStates.sort((a, b) => a.score - b.score);
-    beam = nextStates.slice(0, BEAM_WIDTH);
+    if (maxEvMode) {
+      // Hybrid beam: reserve half for highest-EV target-feasible states, half for best target-fit states
+      const nextBeam: BeamState[] = [];
+      const pickedBeam = new Set<BeamState>();
+      const half = Math.floor(BEAM_WIDTH / 2);
+
+      nextStates.sort((a, b) => a.evScore - b.evScore);
+      for (const st of nextStates) {
+        if (nextBeam.length >= half) break;
+        pickedBeam.add(st);
+        nextBeam.push(st);
+      }
+
+      nextStates.sort((a, b) => a.score - b.score);
+      for (const st of nextStates) {
+        if (nextBeam.length >= BEAM_WIDTH) break;
+        if (pickedBeam.has(st)) continue;
+        pickedBeam.add(st);
+        nextBeam.push(st);
+      }
+
+      beam = nextBeam;
+    } else {
+      nextStates.sort((a, b) => a.score - b.score);
+      beam = nextStates.slice(0, BEAM_WIDTH);
+    }
   }
 
-  // Pick the best final state prioritizing full leg count, then ±15% tolerance + freshness
+  // Pick the best final state prioritizing full leg count, then ±15% tolerance + (Pro: max combined EV)
   let best = beam[0];
   let bestRank = Infinity;
 
@@ -696,11 +902,24 @@ function searchBestCombination({
     const freshPenalty = excludeIds && excludeIds.size > 0 && st.legs.length > 0 ? st.excludedCount * 0.18 : 0;
     const avgHit =
       st.legs.length > 0 ? st.legs.reduce((a, l) => a + l.hitRateScore, 0) / st.legs.length : 0;
-    const avgEvNorm =
-      st.legs.length > 0 ? st.legs.reduce((a, l) => a + getEvScoreNorm(l.evPercent), 0) / st.legs.length : 0;
     const fillerPenalty = st.legs.filter(l => l.decimalOdds < 1.12).length * 0.16;
-    const rank =
-      missingPenalty + outOfTolPenalty + relErr + freshPenalty + fillerPenalty - avgEvNorm * 0.25 - avgHit * 0.02;
+
+    let rank: number;
+    if (maxEvMode) {
+      rank =
+        missingPenalty +
+        outOfTolPenalty +
+        (relErr > TOLERANCE_RATIO ? relErr : relErr * 0.02) +
+        freshPenalty +
+        fillerPenalty -
+        st.evLogSum -
+        avgHit * 0.005;
+    } else {
+      const avgEvNorm =
+        st.legs.length > 0 ? st.legs.reduce((a, l) => a + getEvScoreNorm(l.evPercent), 0) / st.legs.length : 0;
+      rank =
+        missingPenalty + outOfTolPenalty + relErr + freshPenalty + fillerPenalty - avgEvNorm * 0.25 - avgHit * 0.02;
+    }
 
     if (rank < bestRank) {
       bestRank = rank;
@@ -767,7 +986,8 @@ export function getQualifyingCandidates(
   selectedTeam?: string | null,
   customHitRate?: CustomHitRate,
   selectedSport?: ActivePropSport | null,
-  selectedStats?: string[]
+  selectedStats?: string[],
+  includeUnders = false
 ): ParlayCandidate[] {
   // Show ALL qualifying props (including lower-odds -400/-500 alt lines), sorted by EV% by default
   const pool = getCandidatePoolForFilters(
@@ -780,7 +1000,8 @@ export function getQualifyingCandidates(
     selectedTeam,
     customHitRate,
     selectedSport,
-    selectedStats
+    selectedStats,
+    includeUnders
   );
 
   return pool.sort((a, b) => {
@@ -821,6 +1042,8 @@ export function matchTrendParlay({
   preferRandomness = false,
   allowSameGame = false,
   requireUniquePlayers = true,
+  includeUnders = false,
+  prioritizeEv = false,
 }: {
   candidates: ParlayCandidate[];
   targetMultiplier: number;
@@ -838,6 +1061,8 @@ export function matchTrendParlay({
   preferRandomness?: boolean;
   allowSameGame?: boolean;
   requireUniquePlayers?: boolean;
+  includeUnders?: boolean;
+  prioritizeEv?: boolean;
 }): ParlayMatchResult {
   const safeTarget = Math.max(1.1, Number.isFinite(targetMultiplier) ? targetMultiplier : 2);
   const clampedLocked = lockedLegs.slice(0, legCount);
@@ -852,7 +1077,8 @@ export function matchTrendParlay({
     selectedTeam,
     customHitRate,
     selectedSport,
-    selectedStats
+    selectedStats,
+    includeUnders
   );
   const nonPoorPool = getCandidatePoolForFilters(
     candidates,
@@ -864,7 +1090,8 @@ export function matchTrendParlay({
     selectedTeam,
     customHitRate,
     selectedSport,
-    selectedStats
+    selectedStats,
+    includeUnders
   );
   const fullPool = getCandidatePoolForFilters(
     candidates,
@@ -876,7 +1103,8 @@ export function matchTrendParlay({
     selectedTeam,
     customHitRate,
     selectedSport,
-    selectedStats
+    selectedStats,
+    includeUnders
   );
 
   const runWithPool = (activePool: ParlayCandidate[]) => {
@@ -896,6 +1124,7 @@ export function matchTrendParlay({
       requireUniquePlayers,
       excludeIds,
       preferRandomness,
+      prioritizeEv,
     });
     return { activePool, dGames, relaxedSameGame, sgMode, out };
   };
@@ -905,14 +1134,27 @@ export function matchTrendParlay({
   let evMode: 'positive_ev' | 'exclude_poor' | 'all' = 'positive_ev';
   let evRelaxedNote: string | null = null;
 
-  // 2. Gracefully relax to include Fair / Neutral legs (>= -2% EV) if +EV alone can't meet leg count/target
-  if (!selectedRun.out.withinTolerance || selectedRun.out.legs.length < legCount) {
+  // 2. Gracefully relax to include Fair / Neutral legs (>= -2% EV) if +EV alone can't meet leg count/target,
+  //    or when prioritizeEv is enabled and a fair leg unlocks a strictly higher-EV on-target combo.
+  if (
+    !selectedRun.out.withinTolerance ||
+    selectedRun.out.legs.length < legCount ||
+    (prioritizeEv && !preferRandomness)
+  ) {
     const fairRun = runWithPool(nonPoorPool);
+    const fairBeatsByEv =
+      prioritizeEv &&
+      !preferRandomness &&
+      selectedRun.out.withinTolerance &&
+      fairRun.out.withinTolerance &&
+      fairRun.out.legs.length === legCount &&
+      getCombinedEvLog(fairRun.out.legs) > getCombinedEvLog(selectedRun.out.legs) + 0.005;
     const fairImproves =
       fairRun.out.legs.length > selectedRun.out.legs.length ||
       (fairRun.out.legs.length === legCount &&
-        (fairRun.out.withinTolerance ||
-          (!selectedRun.out.withinTolerance && fairRun.out.relativeError < selectedRun.out.relativeError - 0.005)));
+        ((fairRun.out.withinTolerance && !selectedRun.out.withinTolerance) ||
+          (!selectedRun.out.withinTolerance && fairRun.out.relativeError < selectedRun.out.relativeError - 0.005))) ||
+      fairBeatsByEv;
     if (fairImproves || selectedRun.out.legs.length === 0) {
       selectedRun = fairRun;
       evMode = 'exclude_poor';
@@ -1004,12 +1246,28 @@ export function matchTrendParlay({
         selectedMarket,
         propTypeFilter,
         EV_THRESHOLD_FAIR_FLOOR,
-        selectedTeam
+        selectedTeam,
+        undefined,
+        selectedSport,
+        selectedStats,
+        includeUnders
       );
       const relaxedPool =
         relaxedNonPoor.length >= legCount
           ? relaxedNonPoor
-          : getCandidatePoolForFilters(candidates, '4/5+', selectedGames, selectedMarket, propTypeFilter, undefined, selectedTeam);
+          : getCandidatePoolForFilters(
+              candidates,
+              '4/5+',
+              selectedGames,
+              selectedMarket,
+              propTypeFilter,
+              undefined,
+              selectedTeam,
+              undefined,
+              selectedSport,
+              selectedStats,
+              includeUnders
+            );
       const relaxedOutcome = searchBestCombination({
         pool: relaxedPool,
         lockedLegs: clampedLocked,
@@ -1107,6 +1365,8 @@ export function swapSingleLeg({
   recentlySeenIds,
   allowSameGame = false,
   requireUniquePlayers = true,
+  includeUnders = false,
+  prioritizeEv = false,
 }: {
   candidates: ParlayCandidate[];
   currentLegs: ParlayCandidate[];
@@ -1123,6 +1383,8 @@ export function swapSingleLeg({
   recentlySeenIds?: Set<string>;
   allowSameGame?: boolean;
   requireUniquePlayers?: boolean;
+  includeUnders?: boolean;
+  prioritizeEv?: boolean;
 }): ParlayCandidate | null {
   const legToSwap = currentLegs[legIndex];
   if (!legToSwap) return null;
@@ -1138,9 +1400,10 @@ export function swapSingleLeg({
     selectedTeam,
     customHitRate,
     selectedSport,
-    selectedStats
+    selectedStats,
+    includeUnders
   );
-  const allPool = getCandidatePoolForFilters(candidates, hitRateFilter, selectedGames, selectedMarket, propTypeFilter, undefined, selectedTeam, customHitRate, selectedSport, selectedStats);
+  const allPool = getCandidatePoolForFilters(candidates, hitRateFilter, selectedGames, selectedMarket, propTypeFilter, undefined, selectedTeam, customHitRate, selectedSport, selectedStats, includeUnders);
   // In `swapSingleLeg`, include allPool (alt lines) when needed so swaps can hit target multiplier
   const pool =
     nonPoorPool.length >= currentLegs.length * 2
@@ -1166,8 +1429,12 @@ export function swapSingleLeg({
     .map(c => {
       const err = Math.abs(Math.log(c.decimalOdds) - idealLog);
       const seenPenalty = recentlySeenIds?.has(c.id) ? 0.5 : 0;
-      const evBonus = getEvScoreNorm(c.evPercent) * 0.35;
-      return { c, err, score: err + seenPenalty - evBonus - c.hitRateScore * 0.02 };
+      const withinTol =
+        targetMultiplier > 0 &&
+        Math.abs(otherDecimal * c.decimalOdds - targetMultiplier) / targetMultiplier <= TOLERANCE_RATIO;
+      const evBonus = prioritizeEv ? getLegEvLog(c.evPercent) : getEvScoreNorm(c.evPercent) * 0.35;
+      const fitScore = prioritizeEv ? (withinTol ? err * 0.02 : 2 + err * 5) : err;
+      return { c, err, score: fitScore + seenPenalty - evBonus - c.hitRateScore * 0.02 };
     })
     .sort((a, b) => a.score - b.score);
 

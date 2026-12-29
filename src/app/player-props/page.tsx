@@ -50,6 +50,32 @@ import {
   OpportunityBreakdownCard,
   fetchNbaOpportunity,
 } from '@/components/shared/NbaOpportunityPanel';
+import {
+  NflMatchupBadge,
+  NflMatchupBreakdownPanel,
+  fetchNflMatchup,
+} from '@/components/shared/NflMatchupPanel';
+import {
+  NbaMatchupBadge,
+  NbaMatchupBreakdownPanel,
+  fetchNbaMatchup,
+} from '@/components/shared/NbaMatchupPanel';
+import {
+  canonicalNbaAbbr,
+  evaluateNbaPropMatchup,
+  normalizeNbaTeamKey,
+  type NbaGameMatchupReport,
+} from '@/lib/nba-matchup';
+import {
+  evaluateNflPropMatchup,
+  getOutlierMatchupBadge,
+  normalizeNflTeamKey,
+  summarizeNflPlayerSeason,
+  type NflGameMatchupReport,
+  type NflPlayerSeasonSummary,
+} from '@/lib/nfl-matchup';
+import { useProAccess } from '@/hooks/use-pro-access';
+import { ProUpgradeModal } from '@/components/dashboard/ProUpgradeModal';
 
 interface GameTile {
   id: string;
@@ -627,7 +653,14 @@ export default function PlayerPropsPage() {
   const [playerSearch, setPlayerSearch] = useState('');
   const [expandedRowKey, setExpandedRowKey] = useState<string | null>(null);
   const [expandedOppRowKey, setExpandedOppRowKey] = useState<string | null>(null);
+  const { isPro, user } = useProAccess();
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [opportunityMap, setOpportunityMap] = useState<Record<string, BeneficiaryOpportunity>>({});
+  const [nflMatchupReport, setNflMatchupReport] = useState<NflGameMatchupReport | null>(null);
+  const [nflMatchupLoading, setNflMatchupLoading] = useState(false);
+  const [nbaMatchupReport, setNbaMatchupReport] = useState<NbaGameMatchupReport | null>(null);
+  const [nbaMatchupLoading, setNbaMatchupLoading] = useState(false);
+  const [nflPlayerSeasons, setNflPlayerSeasons] = useState<Record<string, NflPlayerSeasonSummary>>({});
   const [rosterMap, setRosterMap] = useState<Record<string, PlayerMeta>>({});
   const [logoIndex, setLogoIndex] = useState<Map<string, string>>(new Map());
   const cachedSlatePropsRef = useRef<LoadedProp[] | null>(null);
@@ -678,6 +711,167 @@ export default function PlayerPropsPage() {
       active = false;
     };
   }, [selectedGame]);
+
+  // Pro-only: Fetch live NFL offense vs. defense matchup report for the active NFL game
+  useEffect(() => {
+    let active = true;
+    if (!selectedGame || selectedGame.sport !== 'NFL' || !isPro || !user) {
+      setNflMatchupReport(null);
+      setNflMatchupLoading(false);
+      return;
+    }
+    setNflMatchupLoading(true);
+    user
+      .getIdToken()
+      .then(token => fetchNflMatchup(selectedGame.awayTeam, selectedGame.homeTeam, token))
+      .then(report => {
+        if (active) setNflMatchupReport(report);
+      })
+      .catch(() => {
+        if (active) setNflMatchupReport(null);
+      })
+      .finally(() => {
+        if (active) setNflMatchupLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedGame, isPro, user]);
+
+  // Pro-only: Fetch live NBA offense vs. defense & DvP matchup report for the active NBA game
+  useEffect(() => {
+    let active = true;
+    if (!selectedGame || selectedGame.sport !== 'NBA' || !isPro || !user) {
+      setNbaMatchupReport(null);
+      setNbaMatchupLoading(false);
+      return;
+    }
+    setNbaMatchupLoading(true);
+    user
+      .getIdToken()
+      .then(token => fetchNbaMatchup(selectedGame.awayTeam, selectedGame.homeTeam, token))
+      .then(report => {
+        if (active) setNbaMatchupReport(report);
+      })
+      .catch(() => {
+        if (active) setNbaMatchupReport(null);
+      })
+      .finally(() => {
+        if (active) setNbaMatchupLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedGame, isPro, user]);
+
+  const getNbaRowMatchupEdge = useCallback(
+    (marketKey: string, meta?: PlayerMeta) => {
+      if (!isPro || !nbaMatchupReport || selectedGame?.sport !== 'NBA') return null;
+      const pAbbr = canonicalNbaAbbr(meta?.teamAbbr);
+      const pNorm = normalizeNbaTeamKey((meta as any)?.teamName);
+      const isAway =
+        (pAbbr && pAbbr === nbaMatchupReport.awayAbbr) ||
+        (pNorm && pNorm === normalizeNbaTeamKey(nbaMatchupReport.awayTeam));
+      const isHome =
+        (pAbbr && pAbbr === nbaMatchupReport.homeAbbr) ||
+        (pNorm && pNorm === normalizeNbaTeamKey(nbaMatchupReport.homeTeam));
+      if (!isAway && !isHome) return null;
+      return evaluateNbaPropMatchup({
+        offStats: isAway ? nbaMatchupReport.awayStats : nbaMatchupReport.homeStats,
+        defStats: isAway ? nbaMatchupReport.homeStats : nbaMatchupReport.awayStats,
+        dvp: nbaMatchupReport.dvp,
+        marketKey,
+        side: 'over',
+        playerPosition: meta?.position,
+      });
+    },
+    [isPro, nbaMatchupReport, selectedGame]
+  );
+
+  // Pro-only: load real ESPN season gamelog summaries for NFL players in the active game
+  // so TD badges can lead with player output (e.g. "21 TDs · 12/13 games") instead of team ranks alone.
+  useEffect(() => {
+    let active = true;
+    if (!selectedGame || selectedGame.sport !== 'NFL' || !isPro || loadedProps.length === 0) {
+      setNflPlayerSeasons({});
+      return;
+    }
+    const seen = new Set<string>();
+    const players: Array<{ sport: string; playerName: string; matchup: string }> = [];
+    const matchup = `${selectedGame.awayTeam} @ ${selectedGame.homeTeam}`;
+    for (const p of loadedProps) {
+      const k = normalizePlayerName(p.playerName);
+      if (!k || seen.has(k) || p.playerName.includes('D/ST')) continue;
+      seen.add(k);
+      players.push({ sport: 'NFL', playerName: p.playerName, matchup });
+    }
+    if (players.length === 0) return;
+
+    fetch('/api/parlay-trends', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        games: [{
+          id: selectedGame.id,
+          sport: 'NFL',
+          homeTeam: selectedGame.homeTeam,
+          awayTeam: selectedGame.awayTeam,
+        }],
+        players: players.slice(0, 60),
+      }),
+    })
+      .then(async res => {
+        if (!res.ok) return null;
+        return res.json();
+      })
+      .then(data => {
+        if (!active || !data?.logs || typeof data.logs !== 'object') return;
+        const next: Record<string, NflPlayerSeasonSummary> = {};
+        for (const [key, games] of Object.entries(data.logs)) {
+          if (!Array.isArray(games) || games.length === 0) continue;
+          const summary = summarizeNflPlayerSeason(games);
+          if (!summary) continue;
+          const rawKey = key.includes(':') ? key.split(':').slice(1).join(':') : key;
+          next[rawKey] = summary;
+        }
+        setNflPlayerSeasons(next);
+      })
+      .catch(() => {
+        if (active) setNflPlayerSeasons({});
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedGame, isPro, loadedProps]);
+
+  const getNflRowMatchupEdge = useCallback(
+    (playerName: string, marketKey: string, meta?: PlayerMeta) => {
+      if (!isPro || !nflMatchupReport || selectedGame?.sport !== 'NFL') return null;
+      const pAbbr = (meta?.teamAbbr || '').toUpperCase();
+      const pNorm = normalizeNflTeamKey((meta as any)?.teamName);
+      const isAway =
+        (pAbbr && pAbbr === nflMatchupReport.awayAbbr) ||
+        (pNorm && pNorm === normalizeNflTeamKey(nflMatchupReport.awayTeam));
+      const isHome =
+        (pAbbr && pAbbr === nflMatchupReport.homeAbbr) ||
+        (pNorm && pNorm === normalizeNflTeamKey(nflMatchupReport.homeTeam));
+      if (!isAway && !isHome) return null;
+      const seasonSummary =
+        (meta?.athleteId ? nflPlayerSeasons[meta.athleteId] : undefined) ||
+        nflPlayerSeasons[normalizePlayerName(playerName)] ||
+        null;
+      return evaluateNflPropMatchup({
+        offStats: isAway ? nflMatchupReport.awayStats : nflMatchupReport.homeStats,
+        defStats: isAway ? nflMatchupReport.homeStats : nflMatchupReport.awayStats,
+        dvp: nflMatchupReport.dvp,
+        marketKey,
+        side: 'over',
+        playerPosition: meta?.position,
+        playerSeason: seasonSummary,
+      });
+    },
+    [isPro, nflMatchupReport, selectedGame, nflPlayerSeasons]
+  );
 
   useEffect(() => {
     fetchAllTeamLogos()
@@ -1089,11 +1283,31 @@ export default function PlayerPropsPage() {
 
       const byPlayer = new Map<string, { playerName: string; playerId: string; lines: LoadedProp[] }>();
       for (const p of marketProps) {
-        const pKey = normalizePlayerName(p.playerName);
+        const rawNameKey = normalizePlayerName(p.playerName);
+        const pMeta = findMetaForPlayer(p.playerName);
+        // Deduplicate feed aliases like "Cameron Skattebo" & "Cam Skattebo" via shared ESPN athleteId
+        const pKey = pMeta?.athleteId ? `id:${pMeta.athleteId}` : rawNameKey;
         if (!byPlayer.has(pKey)) {
-          byPlayer.set(pKey, { playerName: p.playerName, playerId: p.playerId, lines: [] });
+          byPlayer.set(pKey, {
+            playerName: p.playerName,
+            playerId: pMeta?.athleteId || p.playerId,
+            lines: [],
+          });
         }
-        byPlayer.get(pKey)!.lines.push(p);
+        const entry = byPlayer.get(pKey)!;
+        // Prefer the more complete display name if two aliases map to the same athleteId
+        if (p.playerName.length > entry.playerName.length && !p.playerName.includes('.')) {
+          entry.playerName = p.playerName;
+        }
+        const isAlt = Boolean(p.isAlt);
+        const existingIdx = entry.lines.findIndex(l => l.line === p.line && Boolean(l.isAlt) === isAlt);
+        if (existingIdx !== -1) {
+          if ((p.overOdds ?? -Infinity) > (entry.lines[existingIdx].overOdds ?? -Infinity)) {
+            entry.lines[existingIdx] = p;
+          }
+        } else {
+          entry.lines.push(p);
+        }
       }
 
       if (isOneSided) {
@@ -1273,7 +1487,7 @@ export default function PlayerPropsPage() {
     });
 
     return sections;
-  }, [loadedProps, selectedGame]);
+  }, [loadedProps, selectedGame, findMetaForPlayer]);
 
   // Handle deep links like /player-props?sport=NBA&gameId=...&awayTeam=...&homeTeam=...&player=Jalen+Pickett
   useEffect(() => {
@@ -1356,16 +1570,20 @@ export default function PlayerPropsPage() {
 
     for (const section of marketSections) {
       for (const row of section.rows) {
-        const key = normalizePlayerKey(row.playerName);
+        const rowMeta = findMetaForPlayer(row.playerName);
+        const key = rowMeta?.athleteId ? `id:${rowMeta.athleteId}` : normalizePlayerKey(row.playerName);
         if (!byNorm.has(key)) {
           byNorm.set(key, {
             playerName: row.playerName,
-            playerId: row.playerId,
+            playerId: rowMeta?.athleteId || row.playerId,
             marketCount: 0,
             entries: [],
           });
         }
         const entry = byNorm.get(key)!;
+        if (row.playerName.length > entry.playerName.length && !row.playerName.includes('.')) {
+          entry.playerName = row.playerName;
+        }
         entry.marketCount += 1;
         entry.entries.push({ section, row });
       }
@@ -1375,7 +1593,7 @@ export default function PlayerPropsPage() {
       if (b.marketCount !== a.marketCount) return b.marketCount - a.marketCount;
       return a.playerName.localeCompare(b.playerName);
     });
-  }, [marketSections]);
+  }, [marketSections, findMetaForPlayer]);
 
   const resolvedSelectedPlayer = useMemo(() => {
     if (!selectedPlayerName || playersDirectory.length === 0) return null;
@@ -1599,6 +1817,28 @@ export default function PlayerPropsPage() {
           </div>
         ) : (
           <div className="space-y-4">
+            {/* Pro NFL / NBA Matchup Breakdown */}
+            {selectedGame.sport === 'NFL' && (
+              <NflMatchupBreakdownPanel
+                report={nflMatchupReport}
+                isPro={isPro}
+                loading={nflMatchupLoading}
+                awayTeam={selectedGame.awayTeam}
+                homeTeam={selectedGame.homeTeam}
+                onUpgradeClick={() => setUpgradeOpen(true)}
+              />
+            )}
+            {selectedGame.sport === 'NBA' && (
+              <NbaMatchupBreakdownPanel
+                report={nbaMatchupReport}
+                isPro={isPro}
+                loading={nbaMatchupLoading}
+                awayTeam={selectedGame.awayTeam}
+                homeTeam={selectedGame.homeTeam}
+                onUpgradeClick={() => setUpgradeOpen(true)}
+              />
+            )}
+
             {/* Clean Market Filter Tabs + Search Player */}
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
               {/* Mobile: Clean segmented mode switcher; show uniform grid only when Stats or Alts is selected */}
@@ -2103,6 +2343,8 @@ export default function PlayerPropsPage() {
                             rawOpp && doesOpportunityMatchMarket(rawOpp, section.baseMarketKey)
                               ? rawOpp
                               : undefined;
+                          const nflEdge = getNflRowMatchupEdge(row.playerName, section.baseMarketKey, meta);
+                          const nbaEdge = getNbaRowMatchupEdge(section.baseMarketKey, meta);
                           const rowKey = `${section.marketKey}_${row.playerId}`;
                           const isExpanded = expandedRowKey === rowKey;
                           const isOppExpanded = expandedOppRowKey === rowKey;
@@ -2165,6 +2407,16 @@ export default function PlayerPropsPage() {
                                           setExpandedOppRowKey(isOppExpanded ? null : rowKey);
                                         }}
                                       />
+                                    </div>
+                                  )}
+                                  {isPro && getOutlierMatchupBadge(nflEdge) && (
+                                    <div className="pl-[50px] sm:pl-[52px]">
+                                      <NflMatchupBadge edge={nflEdge} />
+                                    </div>
+                                  )}
+                                  {isPro && nbaEdge?.badgeText && (
+                                    <div className="pl-[50px] sm:pl-[52px]">
+                                      <NbaMatchupBadge edge={nbaEdge} />
                                     </div>
                                   )}
                                 </div>
@@ -2266,6 +2518,7 @@ export default function PlayerPropsPage() {
             )}
           </div>
         )}
+        <ProUpgradeModal isOpen={upgradeOpen} onClose={() => setUpgradeOpen(false)} />
       </div>
     );
   }
