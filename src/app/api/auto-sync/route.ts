@@ -79,10 +79,10 @@ export async function GET(request: NextRequest) {
     await runStep('syncOddsLines', `${baseUrl}/api/force-sync`);
     await runStep('publishDashboardEarly', `${baseUrl}/api/publish-snapshots?target=dashboard`, 'POST');
 
-    // 2. Sync Player Props (NBA, NFL, EPL)
-    await runStep('syncNbaProps', `${baseUrl}/api/sync-player-props?sport=nba`, 'POST');
-    await runStep('syncNflProps', `${baseUrl}/api/sync-player-props?sport=nfl`, 'POST');
-    await runStep('syncEplProps', `${baseUrl}/api/sync-player-props?sport=epl`, 'POST');
+    // 2. Sync Player Props (NBA, NFL, EPL) — skip redundant per-sport cleanup/snapshot rebuilds
+    await runStep('syncNbaProps', `${baseUrl}/api/sync-player-props?sport=nba&skipSnapshot=true`, 'POST');
+    await runStep('syncNflProps', `${baseUrl}/api/sync-player-props?sport=nfl&skipSnapshot=true&skipCleanup=true`, 'POST');
+    await runStep('syncEplProps', `${baseUrl}/api/sync-player-props?sport=epl&skipSnapshot=true&skipCleanup=true`, 'POST');
 
     // 3. Update Injuries
     await runStep('updateInjuries', `${baseUrl}/api/update-injuries`);

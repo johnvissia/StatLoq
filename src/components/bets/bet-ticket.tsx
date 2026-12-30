@@ -196,12 +196,18 @@ function parseTicketPickDisplay(leg: ParlayLeg): { primary: string; propLine: st
     };
   }
 
-  if (Number.isFinite(line)) {
-    const threshold = Number.isInteger(line) ? line : Math.ceil(line);
-    const lineDisplay = lower.includes('over') && Number.isInteger(line) ? `O ${line}` : `${threshold}+`;
+  if (lower.includes('over') && Number.isFinite(line)) {
     return {
       primary: fullName,
-      propLine: `${lineDisplay}${shortMarket ? ` ${shortMarket}` : ''}`,
+      propLine: `O ${line}${shortMarket ? ` ${shortMarket}` : ''}`,
+    };
+  }
+
+  if (Number.isFinite(line)) {
+    const threshold = Number.isInteger(line) ? line : Math.ceil(line);
+    return {
+      primary: fullName,
+      propLine: `${threshold}+${shortMarket ? ` ${shortMarket}` : ''}`,
     };
   }
 
@@ -517,6 +523,26 @@ export function BetTicket({
   const displayStatus: UserBet['status'] =
     bet.status === 'pending' && hasMissedLeg ? 'lost' : bet.status;
 
+  const missedLegSummaries = useMemo((): string[] => {
+    if (!isParlay || displayStatus !== 'lost') return [];
+    const missed: string[] = [];
+    legs.forEach((leg, index) => {
+      const rawStatus = leg.legStatus || leg.status || 'pending';
+      const key = `${bet.id}:${index}`;
+      const prog = leg.betType === 'player_prop' ? liveProgress?.[key] : undefined;
+      const score = leg.betType !== 'player_prop' ? liveScores?.[key] : undefined;
+      const isMissed =
+        rawStatus === 'lost' ||
+        Boolean(rawStatus === 'pending' && prog && (prog.busted || (prog.isFinal && !prog.hit))) ||
+        Boolean(rawStatus === 'pending' && score && isGamePickLiveLost(leg, score));
+      if (!isMissed) return;
+      const { primary, propLine } = parseTicketPickDisplay(leg);
+      const label = propLine ? `${primary} ${propLine}` : primary;
+      missed.push(label);
+    });
+    return missed;
+  }, [bet.id, displayStatus, isParlay, legs, liveProgress, liveScores]);
+
   const ticketLabel = isParlay ? bet.pick : 'Single Bet';
   const statusPill = getStatusPillProps(displayStatus);
 
@@ -623,6 +649,10 @@ export function BetTicket({
             const propMissed =
               legStatus === 'lost' ||
               Boolean(legStatus === 'pending' && prog && (prog.busted || (prog.isFinal && !prog.hit)));
+            const gameMissed = Boolean(
+              legStatus === 'pending' && gameScore && isGamePickLiveLost(leg, gameScore)
+            );
+            const legMissed = propMissed || gameMissed;
             const legPush = legStatus === 'push';
             const barClass = prog
               ? legPush
@@ -639,26 +669,49 @@ export function BetTicket({
               : '';
             const useJerseyStyle = Boolean(prog && !prog.isUnder && !legHit && !propMissed && !legPush);
             const oddsText = leg.odds > 0 ? `+${leg.odds}` : String(leg.odds);
-            const showSettledChip = !prog && isPlayerProp && legStatus !== 'pending';
+            const showSettledChip = !prog && legStatus !== 'pending';
+            const showMissedRowHighlight = isParlay && legMissed;
 
             return (
-              <div key={index} className="px-3.5 py-3 sm:px-4 sm:py-3.5">
+              <div
+                key={index}
+                className={cn(
+                  'px-3.5 py-3 sm:px-4 sm:py-3.5 transition-colors',
+                  showMissedRowHighlight && 'bg-rose-500/[0.08] border-l-2 border-l-rose-500/85'
+                )}
+              >
                 <div className="flex items-start gap-3">
                   {/* Standardized Fixed-Width Avatar / Status Column */}
-                  <div className="w-9 h-9 shrink-0 flex items-center justify-center mt-0.5">
+                  <div className="relative w-9 h-9 shrink-0 flex items-center justify-center mt-0.5">
                     {isPlayerProp && resolvedJerseyMeta ? (
-                      <JerseyBadge
-                        meta={resolvedJerseyMeta}
-                        fallbackLogo={resolvedJerseyMeta.teamLogo || null}
-                      />
+                      <>
+                        <JerseyBadge
+                          meta={resolvedJerseyMeta}
+                          fallbackLogo={resolvedJerseyMeta.teamLogo || null}
+                        />
+                        {legMissed && (
+                          <span
+                            className="absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full bg-zinc-950 flex items-center justify-center"
+                            aria-hidden="true"
+                          >
+                            <XCircle className="h-3.5 w-3.5 text-rose-400" />
+                          </span>
+                        )}
+                      </>
                     ) : (
                       <div
                         className={cn(
                           'w-8 h-8 rounded-full border flex items-center justify-center shrink-0',
-                          iconBg
+                          gameMissed
+                            ? 'bg-rose-500/15 border-rose-500/30'
+                            : iconBg
                         )}
                       >
-                        <Icon className={cn('h-4 w-4', iconColor)} />
+                        {gameMissed ? (
+                          <XCircle className="h-4 w-4 text-rose-400" />
+                        ) : (
+                          <Icon className={cn('h-4 w-4', iconColor)} />
+                        )}
                       </div>
                     )}
                   </div>
@@ -668,9 +721,21 @@ export function BetTicket({
                     {/* Line 1: Player Name + Prop Line (left) | Odds (right) */}
                     <div className="flex items-baseline justify-between gap-2 min-w-0">
                       <p title={leg.pick} className="min-w-0 truncate leading-snug">
-                        <span className="text-sm font-semibold text-white">{primary}</span>
+                        <span
+                          className={cn(
+                            'text-sm font-semibold',
+                            showMissedRowHighlight ? 'text-rose-100' : 'text-white'
+                          )}
+                        >
+                          {primary}
+                        </span>
                         {propLine && (
-                          <span className="text-sm font-medium text-zinc-300 ml-1.5">
+                          <span
+                            className={cn(
+                              'text-sm font-medium ml-1.5',
+                              showMissedRowHighlight ? 'text-rose-200/80' : 'text-zinc-300'
+                            )}
+                          >
                             {propLine}
                           </span>
                         )}
@@ -688,6 +753,14 @@ export function BetTicket({
                           <span className="text-zinc-600 shrink-0">·</span>
                         )}
                         {compactDate && <span className="truncate">{compactDate}</span>}
+                        {!gameScore && !isPlayerProp && legStatus !== 'pending' && leg.finalScore && (
+                          <>
+                            <span className="text-zinc-600 shrink-0">·</span>
+                            <span className="font-mono text-[11px] text-zinc-300 shrink-0 tabular-nums">
+                              Final {leg.finalScore}
+                            </span>
+                          </>
+                        )}
                       </div>
                       {showSettledChip && (
                         <span
@@ -832,6 +905,19 @@ export function BetTicket({
             );
           })}
         </div>
+
+        {/* Missed Leg Summary Strip on Failed Parlays */}
+        {missedLegSummaries.length > 0 && (
+          <div className="border-t border-rose-500/20 bg-rose-500/[0.08] px-3.5 py-2 flex items-center gap-1.5 text-xs text-rose-300 min-w-0">
+            <XCircle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
+            <span className="font-semibold shrink-0">
+              Missed{missedLegSummaries.length > 1 ? ` (${missedLegSummaries.length})` : ''}:
+            </span>
+            <span className="truncate text-rose-200/90">
+              {missedLegSummaries.join(' · ')}
+            </span>
+          </div>
+        )}
 
         {/* Premium Subtle Parlay / Ticket Footer */}
         <div className="bg-white/[0.02] border-t border-white/[0.06] px-3.5 py-3 rounded-b-2xl">

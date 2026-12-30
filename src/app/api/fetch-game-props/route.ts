@@ -7,7 +7,7 @@ import {
   getCachedUpcomingPlayerProps,
   invalidatePlayerPropsCache,
 } from '@/lib/player-props-cache';
-import { readGamePropsSnapshot } from '@/lib/snapshots';
+import { readGamePropsSnapshot, isWithinMaxPropOdds } from '@/lib/snapshots';
 
 export const dynamic = 'force-dynamic';
 
@@ -130,7 +130,8 @@ export async function GET(request: NextRequest) {
       const ms = new Date(commenceTime).getTime();
       return !Number.isFinite(ms) || ms <= nowMs;
     };
-    const isUpcomingProp = (p: any): boolean => !hasStarted(p?.commenceTime);
+    const isUpcomingProp = (p: any): boolean =>
+      !hasStarted(p?.commenceTime) && isWithinMaxPropOdds(p?.overOdds, p?.underOdds);
     const buildStartedResponse = () =>
       NextResponse.json(
         {
@@ -148,7 +149,40 @@ export async function GET(request: NextRequest) {
         }
       );
 
+    const PROPS_CACHE_HEADER = 'public, max-age=120, s-maxage=300, stale-while-revalidate=600';
+
     if (!forceRefresh) {
+      // 2a. FASTEST PATH: If the caller already has an eventId (PropLine numeric ID or
+      //     Odds API hex ID), read the per-game snapshot directly first (1 Firestore read max,
+      //     0 global snapshot reads!). Falls through cleanly if it's an unmapped ESPN ID.
+      if (eventId) {
+        try {
+          const directSnap = await readGamePropsSnapshot<any[]>(eventId);
+          if (directSnap && Array.isArray(directSnap.data) && directSnap.data.length > 0) {
+            const upcomingSnapProps = directSnap.data.filter(isUpcomingProp);
+            if (upcomingSnapProps.length === 0) {
+              return buildStartedResponse();
+            }
+            console.log(`Serving ${upcomingSnapProps.length} ${sport} player props (direct) from snapshots/props_${eventId}`);
+            return NextResponse.json(
+              {
+                success: true,
+                props: upcomingSnapProps,
+                count: upcomingSnapProps.length,
+                source: 'game_snapshot',
+              },
+              {
+                headers: {
+                  'Cache-Control': PROPS_CACHE_HEADER,
+                },
+              }
+            );
+          }
+        } catch (dsErr: any) {
+          console.warn('Direct per-game props snapshot read skipped:', dsErr?.message);
+        }
+      }
+
       try {
         const cachedPayload = await getCachedUpcomingPlayerProps();
         const cachedProps = cachedPayload.props;
@@ -192,7 +226,7 @@ export async function GET(request: NextRequest) {
                 },
                 {
                   headers: {
-                    'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+                    'Cache-Control': PROPS_CACHE_HEADER,
                   },
                 }
               );

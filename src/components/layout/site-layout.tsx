@@ -17,7 +17,6 @@ import {
   LogIn,
   LogOut,
   Wallet,
-  Gamepad2,
   Settings,
   User as UserIcon,
   CalendarDays,
@@ -42,7 +41,6 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
-import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { BetSlip } from '@/components/dashboard/BetSlip';
 import { ModelUpgradeModal } from '@/components/shared/ModelUpgradeModal';
@@ -69,7 +67,7 @@ const TOP_NAV_LINKS = [
 
 export function SiteLayout({ children }: { children: React.ReactNode }) {
   const { user, isUserLoading } = useUser();
-  const { isRealMoneyMode, toggleRealMoneyMode } = useAppMode();
+  const { isRealMoneyMode } = useAppMode();
   const auth = useAuth();
   const firestore = useFirestore();
   const pathname = usePathname();
@@ -228,43 +226,6 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
 
               {/* ── User controls ── */}
             <div className="flex-shrink-0 flex items-center gap-2 md:gap-3 ml-auto pl-1 md:pl-3 bg-slate-950 z-20">
-              {/* ── Real Money Mode Toggle Switch (Brought Back in a Sleek Pill) ── */}
-              <div
-                className="flex items-center gap-1.5 md:gap-2 bg-slate-900/80 border border-slate-800 px-2 md:px-3 py-1 rounded-full shadow-inner"
-                title={`Real Money Mode: ${isRealMoneyMode ? 'Active (Live)' : 'Off (Simulation Mode)'}`}
-              >
-                <div
-                  className={cn(
-                    "flex items-center gap-1.5 text-xs font-semibold transition-colors",
-                    !isRealMoneyMode ? "text-brand-400 font-bold" : "text-slate-500"
-                  )}
-                >
-                  <Gamepad2 className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Sim</span>
-                </div>
-
-                <Switch
-                  checked={isRealMoneyMode}
-                  onCheckedChange={toggleRealMoneyMode}
-                  className={cn(
-                    "data-[state=checked]:bg-emerald-500",
-                    "data-[state=unchecked]:bg-brand-500",
-                    "cursor-pointer"
-                  )}
-                  aria-label="Toggle Real Money Mode"
-                />
-
-                <div
-                  className={cn(
-                    "flex items-center gap-1.5 text-xs font-semibold transition-colors",
-                    isRealMoneyMode ? "text-emerald-400 font-bold" : "text-slate-500"
-                  )}
-                >
-                  <Wallet className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Live</span>
-                </div>
-              </div>
-
               {/* ── Coin Balance / Subtle Store Link (Pill Styled) ── */}
               <div className="flex items-center gap-1.5 md:gap-2">
                 {!isRealMoneyMode && (

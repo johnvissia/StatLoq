@@ -39,7 +39,10 @@ import {
 const AVAILABLE_LEAGUES = [
   { id: 'EPL', name: 'English Premier League', sport: 'Soccer', badge: '⚽ EPL' },
   { id: 'UCL', name: 'UEFA Champions League', sport: 'Soccer', badge: '🏆 UCL' },
-  { id: 'MLS', name: 'Major League Soccer', sport: 'Soccer', badge: '⚽ MLS' },
+  { id: 'LALIGA', name: 'Spanish La Liga', sport: 'Soccer', badge: '⚽ La Liga' },
+  { id: 'BUNDESLIGA', name: 'German Bundesliga', sport: 'Soccer', badge: '⚽ Bundesliga' },
+  { id: 'SERIE A', name: 'Italian Serie A', sport: 'Soccer', badge: '⚽ Serie A' },
+  { id: 'LIGUE 1', name: 'French Ligue 1', sport: 'Soccer', badge: '⚽ Ligue 1' },
   { id: 'NBA', name: 'National Basketball Association', sport: 'Basketball', badge: '🏀 NBA' },
   { id: 'NCAAM', name: "Men's College Basketball", sport: 'Basketball', badge: '🏀 NCAAM' },
   { id: 'MLB', name: 'Major League Baseball', sport: 'Baseball', badge: '⚾ MLB' },
@@ -483,19 +486,30 @@ export default function SettingsPage() {
             App Preferences
           </div>
 
-          {/* Real Money Mode Toggle */}
+          {/* Simulation / Live Mode Toggle */}
           <div className="flex items-center justify-between gap-4 pb-5 border-b border-slate-800/60">
             <div>
               <p className="text-white font-semibold flex items-center gap-2">
-                <DollarSign className={`w-4 h-4 ${isRealMoneyMode ? 'text-emerald-400' : 'text-slate-400'}`} />
-                Real Money Mode
+                <DollarSign className={`w-4 h-4 ${isRealMoneyMode ? 'text-emerald-400' : 'text-indigo-400'}`} />
+                Simulation / Live Mode
+                <span
+                  className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                    isRealMoneyMode
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                      : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
+                  }`}
+                >
+                  {isRealMoneyMode ? 'Live' : 'Sim'}
+                </span>
               </p>
-              <p className="text-sm text-slate-400">Track actual sportsbook bets instead of virtual currency.</p>
+              <p className="text-sm text-slate-400">
+                Switch between Simulation (virtual coins) and Live Mode (real sportsbook tracking).
+              </p>
             </div>
             <button
               onClick={handleToggleRealMoneyMode}
-              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none ${isRealMoneyMode ? 'bg-emerald-500' : 'bg-slate-600'}`}
-              aria-label="Toggle Real Money Mode"
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none cursor-pointer ${isRealMoneyMode ? 'bg-emerald-500' : 'bg-indigo-500'}`}
+              aria-label="Toggle Simulation or Live Mode"
             >
               <span
                 className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${isRealMoneyMode ? 'translate-x-6' : 'translate-x-1'}`}

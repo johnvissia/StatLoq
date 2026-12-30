@@ -28,11 +28,13 @@ const LEAGUE_LOGOS: Record<string, string> = {
   NFL: 'https://a.espncdn.com/i/teamlogos/leagues/500/nfl.png',
   NHL: 'https://a.espncdn.com/i/teamlogos/leagues/500/nhl.png',
   MLB: 'https://a.espncdn.com/i/teamlogos/leagues/500/mlb.png',
-  WNBA: 'https://a.espncdn.com/i/teamlogos/leagues/500/wnba.png',
   NCAAM: 'https://a.espncdn.com/redesign/assets/img/icons/NCAASports_MensBasketball.png',
   EPL: 'https://a.espncdn.com/i/leaguelogos/soccer/500-dark/23.png',
   UCL: 'https://a.espncdn.com/i/leaguelogos/soccer/500-dark/2.png',
-  MLS: 'https://a.espncdn.com/i/leaguelogos/soccer/500-dark/19.png',
+  LALIGA: 'https://a.espncdn.com/i/leaguelogos/soccer/500-dark/15.png',
+  BUNDESLIGA: 'https://a.espncdn.com/i/leaguelogos/soccer/500-dark/10.png',
+  'SERIE A': 'https://a.espncdn.com/i/leaguelogos/soccer/500-dark/12.png',
+  'LIGUE 1': 'https://a.espncdn.com/i/leaguelogos/soccer/500-dark/9.png',
 };
 
 function formatAmount(val: number, isRealMoneyMode: boolean, showPlus = false, withUnit = false): string {
@@ -701,33 +703,16 @@ export default function StatsPage() {
   }
 
   return (
-    <div className="mx-auto min-h-screen max-w-7xl p-4 md:p-8">
+    <div className="mx-auto min-h-screen max-w-7xl px-3 py-4 sm:p-6 md:p-8">
       {/* Header */}
-      <header className="mb-5 flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-50 md:text-3xl">
-          My Stats
-        </h1>
-        <div className="flex items-center gap-2">
-          <div className="inline-flex items-center rounded-lg border border-white/10 bg-[#0d111a] p-0.5">
-            {(['30d', '90d', 'recent'] as StatsRange[]).map(r => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => setRange(r)}
-                className={cn(
-                  'rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
-                  range === r
-                    ? 'bg-white/10 font-semibold text-white'
-                    : 'text-slate-400 hover:text-slate-100'
-                )}
-              >
-                {STATS_RANGE_CONFIG[r].label}
-              </button>
-            ))}
-          </div>
+      <header className="mb-4 sm:mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-50 md:text-3xl truncate">
+            My Stats
+          </h1>
           <span
             className={cn(
-              'text-xs inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-medium',
+              'shrink-0 text-[11px] sm:text-xs inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg border font-medium whitespace-nowrap',
               isRealMoneyMode
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
                 : 'bg-indigo-500/10 border-indigo-500/30 text-indigo-300'
@@ -735,17 +720,35 @@ export default function StatsPage() {
           >
             <span
               className={cn(
-                'w-2 h-2 rounded-full',
+                'w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shrink-0',
                 isRealMoneyMode ? 'bg-emerald-400' : 'bg-indigo-400'
               )}
             />
-            {isRealMoneyMode ? 'Live Mode' : 'Simulation Mode'}
+            <span className="sm:hidden">{isRealMoneyMode ? 'Live' : 'Sim'}</span>
+            <span className="hidden sm:inline">{isRealMoneyMode ? 'Live Mode' : 'Simulation Mode'}</span>
           </span>
+        </div>
+        <div className="grid grid-cols-3 sm:inline-flex items-center rounded-lg border border-white/10 bg-[#0d111a] p-0.5 w-full sm:w-auto">
+          {(['30d', '90d', 'recent'] as StatsRange[]).map(r => (
+            <button
+              key={r}
+              type="button"
+              onClick={() => setRange(r)}
+              className={cn(
+                'rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors text-center whitespace-nowrap',
+                range === r
+                  ? 'bg-white/10 font-semibold text-white'
+                  : 'text-slate-400 hover:text-slate-100'
+              )}
+            >
+              {STATS_RANGE_CONFIG[r].label}
+            </button>
+          ))}
         </div>
       </header>
 
       {/* Dynamic Sport Filter Pills */}
-      <div className="mb-5 flex items-center gap-1.5 overflow-x-auto pb-1">
+      <div className="mb-4 sm:mb-5 -mx-3 px-3 sm:mx-0 sm:px-0 flex items-center gap-1.5 overflow-x-auto pb-1 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
         {['ALL', ...availableSports].map(sport => {
           const isActive = activeSportFilter === sport;
           return (
@@ -767,14 +770,14 @@ export default function StatsPage() {
       </div>
 
       {/* KPI Row */}
-      <section className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
-        <div className="rounded-xl border border-white/10 bg-[#0d111a] px-4 py-4 md:px-5">
-          <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+      <section className="mb-4 sm:mb-5 grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4 lg:gap-4">
+        <div className="rounded-xl border border-white/10 bg-[#0d111a] px-3.5 py-3.5 sm:px-4 sm:py-4 md:px-5 min-w-0">
+          <span className="text-[10px] sm:text-[11px] font-medium uppercase tracking-wider text-slate-400">
             Net Profit
           </span>
           <div
             className={cn(
-              'mt-1.5 text-2xl font-semibold tracking-tight tabular-nums md:text-[26px]',
+              'mt-1 text-lg sm:text-2xl font-semibold tracking-tight tabular-nums leading-tight truncate md:text-[26px]',
               stats.overall.netProfit > 0
                 ? 'text-emerald-400'
                 : stats.overall.netProfit < 0
@@ -784,20 +787,20 @@ export default function StatsPage() {
           >
             {formatAmount(stats.overall.netProfit, isRealMoneyMode, true, true)}
           </div>
-          <span className="mt-1 block text-xs text-slate-500">
+          <span className="mt-1 block text-[11px] sm:text-xs text-slate-500 truncate">
             {activeSportFilter === 'ALL'
               ? STATS_RANGE_CONFIG[range].subtitle
               : `${activeSportFilter} · ${STATS_RANGE_CONFIG[range].label}`}
           </span>
         </div>
 
-        <div className="rounded-xl border border-white/10 bg-[#0d111a] px-4 py-4 md:px-5">
-          <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+        <div className="rounded-xl border border-white/10 bg-[#0d111a] px-3.5 py-3.5 sm:px-4 sm:py-4 md:px-5 min-w-0">
+          <span className="text-[10px] sm:text-[11px] font-medium uppercase tracking-wider text-slate-400">
             ROI
           </span>
           <div
             className={cn(
-              'mt-1.5 text-2xl font-semibold tracking-tight tabular-nums md:text-[26px]',
+              'mt-1 text-lg sm:text-2xl font-semibold tracking-tight tabular-nums leading-tight truncate md:text-[26px]',
               stats.roiPercentage > 0
                 ? 'text-emerald-400'
                 : stats.roiPercentage < 0
@@ -808,19 +811,19 @@ export default function StatsPage() {
             {stats.roiPercentage > 0 ? '+' : ''}
             {stats.roiPercentage.toFixed(1)}%
           </div>
-          <span className="mt-1 block text-xs text-slate-500 tabular-nums">
+          <span className="mt-1 block text-[11px] sm:text-xs text-slate-500 tabular-nums truncate">
             {pluralize(stats.settledCount, 'settled bet')}
           </span>
         </div>
 
-        <div className="rounded-xl border border-white/10 bg-[#0d111a] px-4 py-4 md:px-5">
-          <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+        <div className="rounded-xl border border-white/10 bg-[#0d111a] px-3.5 py-3.5 sm:px-4 sm:py-4 md:px-5 min-w-0">
+          <span className="text-[10px] sm:text-[11px] font-medium uppercase tracking-wider text-slate-400">
             Win Rate
           </span>
-          <div className="mt-1.5 text-2xl font-semibold tracking-tight text-slate-100 tabular-nums md:text-[26px]">
+          <div className="mt-1 text-lg sm:text-2xl font-semibold tracking-tight text-slate-100 tabular-nums leading-tight truncate md:text-[26px]">
             {stats.winPercentage.toFixed(1)}%
           </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+          <div className="mt-1.5 sm:mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
             <div
               className={cn(
                 'h-full rounded-full transition-all',
@@ -829,17 +832,17 @@ export default function StatsPage() {
               style={{ width: `${Math.min(100, Math.max(0, stats.winPercentage))}%` }}
             />
           </div>
-          <span className="mt-1.5 block text-xs text-slate-500 tabular-nums">{recordText}</span>
+          <span className="mt-1.5 block text-[11px] sm:text-xs text-slate-500 tabular-nums truncate">{recordText}</span>
         </div>
 
-        <div className="rounded-xl border border-white/10 bg-[#0d111a] px-4 py-4 md:px-5">
-          <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+        <div className="rounded-xl border border-white/10 bg-[#0d111a] px-3.5 py-3.5 sm:px-4 sm:py-4 md:px-5 min-w-0">
+          <span className="text-[10px] sm:text-[11px] font-medium uppercase tracking-wider text-slate-400">
             Open Bets
           </span>
-          <div className="mt-1.5 text-2xl font-semibold tracking-tight text-slate-100 tabular-nums md:text-[26px]">
+          <div className="mt-1 text-lg sm:text-2xl font-semibold tracking-tight text-slate-100 tabular-nums leading-tight truncate md:text-[26px]">
             {formatAmount(stats.overall.activeStake, isRealMoneyMode, false, true)}
           </div>
-          <span className="mt-1 block text-xs text-slate-500 tabular-nums">
+          <span className="mt-1 block text-[11px] sm:text-xs text-slate-500 tabular-nums truncate">
             {pluralize(stats.overall.pending, 'pending bet')}
           </span>
         </div>
@@ -876,9 +879,9 @@ export default function StatsPage() {
       )}
 
       {/* Chart + Edges & Leaks */}
-      <section className="mb-5 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-3">
-        <div className="flex flex-col rounded-xl border border-white/[0.08] bg-[#0d111a] p-5 lg:col-span-2">
-          <div className="mb-4 flex items-center justify-between gap-2">
+      <section className="mb-4 sm:mb-5 grid grid-cols-1 items-stretch gap-3.5 sm:gap-4 lg:grid-cols-3">
+        <div className="flex flex-col rounded-xl border border-white/[0.08] bg-[#0d111a] p-3.5 sm:p-5 lg:col-span-2">
+          <div className="mb-3 sm:mb-4 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-100">Profit Over Time</h2>
             <div className="inline-flex items-center gap-1">
               {([
@@ -904,7 +907,7 @@ export default function StatsPage() {
               })}
             </div>
           </div>
-          <div className="flex-1 min-h-[280px]">
+          <div className="flex-1 min-h-[220px] sm:min-h-[280px]">
             <PerformanceChart
               data={activeChartData}
               isRealMoneyMode={isRealMoneyMode}
@@ -913,11 +916,11 @@ export default function StatsPage() {
           </div>
         </div>
 
-        <div className="flex flex-col rounded-xl border border-white/[0.08] bg-[#0d111a] p-5">
+        <div className="flex flex-col rounded-xl border border-white/[0.08] bg-[#0d111a] p-3.5 sm:p-5">
           {/* Card Header + Clean Single Tab Bar */}
-          <div className="mb-4 flex items-center justify-between gap-2">
+          <div className="mb-3 sm:mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <h2 className="text-sm font-semibold text-slate-100">Edges &amp; Leaks</h2>
-            <div className="inline-flex items-center gap-0.5">
+            <div className="grid grid-cols-3 sm:inline-flex items-center gap-0.5 rounded-lg bg-white/[0.03] sm:bg-transparent p-0.5 sm:p-0">
               {([
                 { key: 'teams' as const, label: 'Teams' },
                 { key: 'betType' as const, label: 'Bet Type' },
@@ -928,7 +931,7 @@ export default function StatsPage() {
                   type="button"
                   onClick={() => setEdgeTab(t.key)}
                   className={cn(
-                    'rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap',
+                    'rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap text-center',
                     edgeTab === t.key
                       ? 'bg-white/[0.09] text-white'
                       : 'text-slate-500 hover:text-slate-300'
@@ -1121,14 +1124,14 @@ export default function StatsPage() {
 
       {/* With vs. Against the Model */}
       {/* TODO: Populate `followedModel?: boolean` on placed bets in `/api/bets/place/route.ts` to activate live data here. */}
-      <section className="mb-5 rounded-xl border border-white/[0.08] bg-[#0d111a] p-5">
-        <div className="mb-4 flex items-center justify-between gap-2">
+      <section className="mb-4 sm:mb-5 rounded-xl border border-white/[0.08] bg-[#0d111a] p-3.5 sm:p-5">
+        <div className="mb-3 sm:mb-4 flex flex-wrap items-center justify-between gap-1.5">
           <h2 className="text-sm font-semibold text-slate-100">With vs. Against the Model</h2>
           {!edges.modelComparison.hasModelTrackedBets && (
-            <span className="text-xs text-slate-500">No model-tracked bets yet</span>
+            <span className="text-[11px] sm:text-xs text-slate-500">No model-tracked bets yet</span>
           )}
         </div>
-        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 sm:gap-0 sm:divide-x sm:divide-white/[0.06]">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-0 sm:divide-x sm:divide-white/[0.06]">
           {([
             {
               key: 'agreed',
@@ -1156,9 +1159,11 @@ export default function StatsPage() {
             return (
               <div
                 key={side.key}
-                className={cn(idx === 0 ? 'sm:pr-6' : 'sm:pl-6')}
+                className={cn(
+                  idx === 0 ? 'sm:pr-6' : 'border-t border-white/[0.06] pt-4 sm:border-t-0 sm:pt-0 sm:pl-6'
+                )}
               >
-                <div className="mb-3 flex items-baseline justify-between gap-2">
+                <div className="mb-2.5 sm:mb-3 flex items-baseline justify-between gap-2">
                   <span
                     className={cn(
                       'text-xs font-semibold',
@@ -1169,16 +1174,16 @@ export default function StatsPage() {
                   </span>
                   <span className="text-[11px] text-slate-500 tabular-nums">{recordStr}</span>
                 </div>
-                <div className="grid grid-cols-3 gap-3 tabular-nums">
-                  <div>
+                <div className="grid grid-cols-3 gap-2 sm:gap-3 tabular-nums">
+                  <div className="min-w-0">
                     <div className="text-[11px] text-slate-500">Win Rate</div>
-                    <div className="mt-0.5 text-base font-semibold text-slate-100">{wr}</div>
+                    <div className="mt-0.5 text-sm sm:text-base font-semibold text-slate-100 whitespace-nowrap">{wr}</div>
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <div className="text-[11px] text-slate-500">ROI</div>
                     <div
                       className={cn(
-                        'mt-0.5 text-base font-semibold',
+                        'mt-0.5 text-sm sm:text-base font-semibold whitespace-nowrap',
                         settled === 0
                           ? 'text-slate-500'
                           : side.data.netProfit > 0
@@ -1191,11 +1196,11 @@ export default function StatsPage() {
                       {roi}
                     </div>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right min-w-0">
                     <div className="text-[11px] text-slate-500">Net Profit</div>
                     <div
                       className={cn(
-                        'mt-0.5 text-base font-semibold truncate',
+                        'mt-0.5 text-sm sm:text-base font-semibold truncate',
                         settled === 0
                           ? 'text-slate-500'
                           : side.data.netProfit > 0
@@ -1215,12 +1220,93 @@ export default function StatsPage() {
         </div>
       </section>
 
-      {/* Performance by Sport Table */}
+      {/* Performance by Sport Table (Desktop) & Stacked Cards (Mobile) */}
       <section className="overflow-hidden rounded-xl border border-white/10 bg-[#0d111a]">
-        <div className="border-b border-white/10 px-5 py-4">
+        <div className="border-b border-white/10 px-3.5 py-3 sm:px-5 sm:py-4">
           <h2 className="text-sm font-semibold text-slate-100">Performance by Sport</h2>
         </div>
-        <div className="overflow-x-auto">
+
+        {/* Mobile (< 640px): Clean stacked rows with zero horizontal scroll */}
+        <div className="sm:hidden divide-y divide-white/[0.06]">
+          {sortedBreakdown.length === 0 ? (
+            <p className="py-8 text-center text-sm text-slate-500">
+              No settled bets to display.
+            </p>
+          ) : (
+            sortedBreakdown.map(([sport, sportStats]) => {
+              if (!sportStats) return null;
+              const settledCount = sportStats.wins + sportStats.losses;
+              const winRate = settledCount > 0 ? (sportStats.wins / settledCount) * 100 : 0;
+              const avgStake =
+                settledCount > 0
+                  ? sportStats.totalWagered / settledCount
+                  : sportStats.betCount > 0
+                    ? sportStats.totalWagered / sportStats.betCount
+                    : 0;
+              const roi =
+                sportStats.totalWagered > 0
+                  ? (sportStats.netProfit / sportStats.totalWagered) * 100
+                  : 0;
+
+              return (
+                <div key={sport} className="px-3.5 py-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {LEAGUE_LOGOS[sport.toUpperCase()] && (
+                        <Image
+                          src={LEAGUE_LOGOS[sport.toUpperCase()]}
+                          alt={`${sport} logo`}
+                          width={20}
+                          height={20}
+                          unoptimized
+                          className="h-5 w-5 shrink-0 object-contain"
+                        />
+                      )}
+                      <span className="text-sm font-semibold text-slate-100 truncate">{sport}</span>
+                      <span className="text-xs text-slate-500 tabular-nums shrink-0">
+                        · {pluralize(sportStats.betCount, 'bet')}
+                      </span>
+                    </div>
+                    <span
+                      className={cn(
+                        'text-sm font-semibold tabular-nums whitespace-nowrap shrink-0',
+                        sportStats.netProfit > 0
+                          ? 'text-emerald-400'
+                          : sportStats.netProfit < 0
+                            ? 'text-rose-400'
+                            : 'text-slate-400'
+                      )}
+                    >
+                      {formatAmount(sportStats.netProfit, isRealMoneyMode, true)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+                    <div className="flex items-center gap-2 text-slate-400 min-w-0">
+                      <span>Win {winRate.toFixed(1)}%</span>
+                      <span className="text-slate-600">·</span>
+                      <span className="truncate">Avg {formatAmount(avgStake, isRealMoneyMode)}</span>
+                    </div>
+                    <span
+                      className={cn(
+                        'inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium shrink-0',
+                        roi > 0
+                          ? 'bg-emerald-500/10 text-emerald-400'
+                          : roi < 0
+                            ? 'bg-rose-500/10 text-rose-400'
+                            : 'bg-white/5 text-slate-400'
+                      )}
+                    >
+                      {roi > 0 ? '+' : ''}
+                      {roi.toFixed(1)}% ROI
+                    </span>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <div className="hidden sm:block overflow-x-auto">
           <table className="w-full text-left">
             <thead>
               <tr className="border-b border-white/10 bg-white/[0.02] text-[11px] font-medium uppercase tracking-wide text-slate-400">

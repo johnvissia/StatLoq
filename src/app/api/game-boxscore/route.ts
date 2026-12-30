@@ -134,7 +134,10 @@ function getEspnSportPath(sport: string): string {
     case 'MLB': return 'baseball/mlb';
     case 'EPL': return 'soccer/eng.1';
     case 'UCL': return 'soccer/uefa.champions';
-    case 'MLS': return 'soccer/usa.1';
+    case 'LALIGA': return 'soccer/esp.1';
+    case 'BUNDESLIGA': return 'soccer/ger.1';
+    case 'SERIE A': return 'soccer/ita.1';
+    case 'LIGUE 1': return 'soccer/fra.1';
     default: return 'basketball/nba';
   }
 }
@@ -180,7 +183,10 @@ function getSportStatDefs(sport: string): StatDef[] {
       ];
     case 'EPL':
     case 'UCL':
-    case 'MLS':
+    case 'LALIGA':
+    case 'BUNDESLIGA':
+    case 'SERIE A':
+    case 'LIGUE 1':
       return [
         { keys: ['possessionPct'], label: 'Possession', suffix: '%' },
         { keys: ['totalShots'], label: 'Shots' },
@@ -232,7 +238,7 @@ function findTeamStatValue(teamBox: any, keys: string[]): string | null {
 
 function extractLeaders(teamEntry: any, sport: string): TeamLeaderItem[] {
   const groups: any[] = teamEntry?.leaders || [];
-  const isSoccer = ['EPL', 'UCL', 'MLS'].includes(sport.toUpperCase().trim());
+  const isSoccer = ['EPL', 'UCL', 'LALIGA', 'BUNDESLIGA', 'SERIE A', 'LIGUE 1'].includes(sport.toUpperCase().trim());
   const out: TeamLeaderItem[] = [];
   for (const g of groups) {
     if (out.length >= 3) break;
@@ -266,7 +272,7 @@ function extractSoccerGoals(
   awayId: string,
   homeId: string
 ): { awayGoals: SoccerGoalItem[]; homeGoals: SoccerGoalItem[] } {
-  const isSoccer = ['EPL', 'UCL', 'MLS'].includes(sport.toUpperCase().trim());
+  const isSoccer = ['EPL', 'UCL', 'LALIGA', 'BUNDESLIGA', 'SERIE A', 'LIGUE 1'].includes(sport.toUpperCase().trim());
   if (!isSoccer) return { awayGoals: [], homeGoals: [] };
 
   const keyEvents: any[] = Array.isArray(data?.keyEvents) ? data.keyEvents : [];

@@ -83,8 +83,11 @@ const ESPN_SOURCES: Array<{ url: string; slug: string; sport: SportName }> = [
   { url: 'https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/scoreboard', slug: 'mlb', sport: 'MLB' },
   { url: 'https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard', slug: 'mens-college-basketball', sport: 'NCAAM' },
   { url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard', slug: 'epl', sport: 'EPL' },
-  { url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/usa.1/scoreboard', slug: 'mls', sport: 'MLS' },
   { url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/uefa.champions/scoreboard', slug: 'ucl', sport: 'UCL' },
+  { url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/esp.1/scoreboard', slug: 'laliga', sport: 'LALIGA' },
+  { url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/ger.1/scoreboard', slug: 'bundesliga', sport: 'BUNDESLIGA' },
+  { url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/ita.1/scoreboard', slug: 'seriea', sport: 'SERIE A' },
+  { url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/fra.1/scoreboard', slug: 'ligue1', sport: 'LIGUE 1' },
 ];
 
 const LOGO_SPORTS = [
@@ -94,8 +97,11 @@ const LOGO_SPORTS = [
   'basketball/mens-college-basketball',
   'baseball/mlb',
   'soccer/eng.1',
-  'soccer/usa.1',
   'soccer/uefa.champions',
+  'soccer/esp.1',
+  'soccer/ger.1',
+  'soccer/ita.1',
+  'soccer/fra.1',
 ];
 
 const LIVE_SCORE_TTL_MS = 20_000; // 20s refresh for live/in-progress games (0 Firestore reads!)
@@ -103,11 +109,14 @@ const STALE_OVERLAY_TTL_MS = 5 * 60_000; // 5m refresh for missing pregame odds 
 const SOCCER_STANDINGS_TTL_MS = 60 * 60_000; // 1h cache for soccer table positions (0 Firestore reads!)
 const LIVE_SCORE_CACHE_KEY = '__statloqLiveEspnScores__';
 const SOCCER_STANDINGS_CACHE_KEY = '__statloqSoccerStandings__';
-const SOCCER_SPORTS = new Set<SportName>(['EPL', 'UCL', 'MLS']);
+const SOCCER_SPORTS = new Set<SportName>(['EPL', 'UCL', 'LALIGA', 'BUNDESLIGA', 'SERIE A', 'LIGUE 1']);
 const SOCCER_STANDINGS_PATHS: Partial<Record<SportName, string>> = {
   EPL: 'soccer/eng.1',
   UCL: 'soccer/uefa.champions',
-  MLS: 'soccer/usa.1',
+  LALIGA: 'soccer/esp.1',
+  BUNDESLIGA: 'soccer/ger.1',
+  'SERIE A': 'soccer/ita.1',
+  'LIGUE 1': 'soccer/fra.1',
 };
 
 function formatOrdinal(n: number): string {
@@ -703,7 +712,7 @@ async function getServerTeamLogos(): Promise<Map<string, string>> {
  */
 async function fetchThreeDayEspnSchedule(): Promise<Game[]> {
   const dates = [-1, 0, 1].map(getEtDateStr);
-  const [results, eplStandings, uclStandings, mlsStandings] = await Promise.all([
+  const [results, eplStandings, uclStandings, laLigaStandings, bundesligaStandings, serieAStandings, ligue1Standings] = await Promise.all([
     Promise.allSettled(
       ESPN_SOURCES.flatMap(src =>
         dates.map(async dt => {
@@ -716,13 +725,19 @@ async function fetchThreeDayEspnSchedule(): Promise<Game[]> {
     ),
     getSoccerTablePositions('EPL'),
     getSoccerTablePositions('UCL'),
-    getSoccerTablePositions('MLS'),
+    getSoccerTablePositions('LALIGA'),
+    getSoccerTablePositions('BUNDESLIGA'),
+    getSoccerTablePositions('SERIE A'),
+    getSoccerTablePositions('LIGUE 1'),
   ]);
 
   const soccerStandingsBySport: Partial<Record<SportName, Map<string, string>>> = {
     EPL: eplStandings,
     UCL: uclStandings,
-    MLS: mlsStandings,
+    LALIGA: laLigaStandings,
+    BUNDESLIGA: bundesligaStandings,
+    'SERIE A': serieAStandings,
+    'LIGUE 1': ligue1Standings,
   };
 
   const byId = new Map<string, Game>();

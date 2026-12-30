@@ -3,7 +3,18 @@ import { power4ConferenceMap } from '@/lib/power-4-teams';
 
 export const dynamic = 'force-dynamic';
 
-export type DirectorySport = 'NFL' | 'NBA' | 'NCAAM' | 'MLB' | 'NHL' | 'EPL' | 'UCL' | 'MLS';
+export type DirectorySport =
+  | 'NFL'
+  | 'NBA'
+  | 'NCAAM'
+  | 'MLB'
+  | 'NHL'
+  | 'EPL'
+  | 'UCL'
+  | 'LALIGA'
+  | 'BUNDESLIGA'
+  | 'SERIE A'
+  | 'LIGUE 1';
 
 export interface RankedStat {
   value: number | null;
@@ -584,19 +595,22 @@ async function buildStandingsDirectory(sport: DirectorySport): Promise<TeamDirec
     NHL: 'hockey/nhl',
     EPL: 'soccer/eng.1',
     UCL: 'soccer/uefa.champions',
-    MLS: 'soccer/usa.1',
+    LALIGA: 'soccer/esp.1',
+    BUNDESLIGA: 'soccer/ger.1',
+    'SERIE A': 'soccer/ita.1',
+    'LIGUE 1': 'soccer/fra.1',
   };
   const path = paths[sport];
   if (!path) return [];
 
-  const levelSuffix = ['MLB', 'NHL', 'MLS'].includes(sport) ? '?level=3' : '';
+  const levelSuffix = ['MLB', 'NHL'].includes(sport) ? '?level=3' : '';
   const [json, colors] = await Promise.all([
     fetchJsonSafe(`https://site.api.espn.com/apis/v2/sports/${path}/standings${levelSuffix}`),
     fetchTeamColors(path),
   ]);
   if (!json) return [];
 
-  const isSoccer = sport === 'EPL' || sport === 'UCL' || sport === 'MLS';
+  const isSoccer = ['EPL', 'UCL', 'LALIGA', 'BUNDESLIGA', 'SERIE A', 'LIGUE 1'].includes(sport);
   const rawEntries = extractStandingEntries(json);
   const seen = new Set<string>();
   const rows: TeamDirectoryEntry[] = [];
@@ -698,7 +712,10 @@ const VALID_SPORTS = new Set<DirectorySport>([
   'NHL',
   'EPL',
   'UCL',
-  'MLS',
+  'LALIGA',
+  'BUNDESLIGA',
+  'SERIE A',
+  'LIGUE 1',
 ]);
 
 export async function GET(request: NextRequest) {

@@ -38,6 +38,10 @@ const TRACKED_SPORTS: Array<{ sport: SportName; sportPath: string }> = [
   { sport: 'NCAAM', sportPath: 'basketball/mens-college-basketball' },
   { sport: 'EPL', sportPath: 'soccer/eng.1' },
   { sport: 'UCL', sportPath: 'soccer/uefa.champions' },
+  { sport: 'LALIGA', sportPath: 'soccer/esp.1' },
+  { sport: 'BUNDESLIGA', sportPath: 'soccer/ger.1' },
+  { sport: 'SERIE A', sportPath: 'soccer/ita.1' },
+  { sport: 'LIGUE 1', sportPath: 'soccer/fra.1' },
   { sport: 'NHL', sportPath: 'hockey/nhl' },
 ];
 

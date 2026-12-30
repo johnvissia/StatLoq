@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import type { Game, UserProfile, Team } from '@/lib/types';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Heart, Loader2, ChevronDown, BarChart3, Lock, Crown, Trophy, ClipboardList, X } from 'lucide-react';
@@ -862,13 +862,6 @@ function hexToRgba(raw: string | undefined, alpha: number, fallback = `rgba(93, 
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-const BOX_SORT_OPTIONS: Array<{ key: BoxSortKey; label: string }> = [
-  { key: 'pts', label: 'PTS' },
-  { key: 'reb', label: 'REB' },
-  { key: 'ast', label: 'AST' },
-  { key: 'min', label: 'MIN' },
-];
-
 function isValidStatValue(val: string | null | undefined): val is string {
   if (!val) return false;
   const trimmed = val.trim();
@@ -1120,60 +1113,86 @@ function NbaBoxScoreSection({
   const threePct = activeBox?.totals ? parseShootingPct(activeBox.totals.threePt) : null;
   const ftPct = activeBox?.totals ? parseShootingPct(activeBox.totals.ft) : null;
 
-  const renderMobilePlayerRow = (p: PlayerBoxScoreItem, highlightOnCourt: boolean) => {
-    const pmNum = parseFloat(p.plusMinus);
-    const pmColorClass = Number.isFinite(pmNum)
-      ? pmNum > 0
-        ? 'text-emerald-400'
-        : pmNum < 0
-          ? 'text-rose-400'
-          : 'text-white'
-      : 'text-white';
-    const playerFgPct = parseShootingPct(p.fg);
-    const metaParts = [p.position, p.jersey ? `#${p.jersey}` : ''].filter(Boolean).join(' · ');
-
-    const candidateStats: Array<MobileStatEntry | null> = [
-      isValidStatValue(p.min) ? { key: 'min', label: 'MIN', value: p.min } : null,
-      isValidStatValue(p.pts) ? { key: 'pts', label: 'PTS', value: p.pts } : null,
-      isValidStatValue(p.reb) ? { key: 'reb', label: 'REB', value: p.reb } : null,
-      isValidStatValue(p.ast) ? { key: 'ast', label: 'AST', value: p.ast } : null,
-      isValidStatValue(p.stl) ? { key: 'stl', label: 'STL', value: p.stl } : null,
-      isValidStatValue(p.blk) ? { key: 'blk', label: 'BLK', value: p.blk } : null,
-      isValidStatValue(p.plusMinus)
-        ? { key: 'pm', label: '+/-', value: p.plusMinus, valueClassName: pmColorClass }
-        : null,
-      isValidStatValue(p.fg) ? { key: 'fg', label: 'FG', value: p.fg } : null,
-      isValidStatValue(p.threePt) ? { key: '3pt', label: '3PT', value: p.threePt } : null,
-      isValidStatValue(playerFgPct) ? { key: 'fgpct', label: 'FG%', value: playerFgPct } : null,
+  const mobileStatColumns = useMemo(() => {
+    const allCols: Array<{
+      key: string;
+      label: string;
+      widthClass: string;
+      getValue: (p: PlayerBoxScoreItem) => { text: string; className?: string };
+    }> = [
+      { key: 'min', label: 'MIN', widthClass: 'w-[46px]', getValue: p => ({ text: isValidStatValue(p.min) ? p.min : '—' }) },
+      { key: 'pts', label: 'PTS', widthClass: 'w-[36px]', getValue: p => ({ text: isValidStatValue(p.pts) ? p.pts : '—' }) },
+      { key: 'reb', label: 'REB', widthClass: 'w-[36px]', getValue: p => ({ text: isValidStatValue(p.reb) ? p.reb : '—' }) },
+      { key: 'ast', label: 'AST', widthClass: 'w-[36px]', getValue: p => ({ text: isValidStatValue(p.ast) ? p.ast : '—' }) },
+      { key: 'stl', label: 'STL', widthClass: 'w-[34px]', getValue: p => ({ text: isValidStatValue(p.stl) ? p.stl : '—' }) },
+      { key: 'blk', label: 'BLK', widthClass: 'w-[34px]', getValue: p => ({ text: isValidStatValue(p.blk) ? p.blk : '—' }) },
+      {
+        key: 'pm',
+        label: '+/-',
+        widthClass: 'w-[40px]',
+        getValue: p => {
+          if (!isValidStatValue(p.plusMinus)) return { text: '—' };
+          const pmNum = parseFloat(p.plusMinus);
+          const color = Number.isFinite(pmNum)
+            ? pmNum > 0
+              ? 'text-emerald-400'
+              : pmNum < 0
+                ? 'text-rose-400'
+                : 'text-white'
+            : 'text-white';
+          return { text: p.plusMinus, className: color };
+        },
+      },
+      { key: 'fg', label: 'FG', widthClass: 'w-[48px]', getValue: p => ({ text: isValidStatValue(p.fg) ? p.fg : '—' }) },
+      { key: '3pt', label: '3PT', widthClass: 'w-[44px]', getValue: p => ({ text: isValidStatValue(p.threePt) ? p.threePt : '—' }) },
+      {
+        key: 'fgpct',
+        label: 'FG%',
+        widthClass: 'w-[52px]',
+        getValue: p => {
+          const pct = parseShootingPct(p.fg);
+          return { text: isValidStatValue(pct) ? pct : '—' };
+        },
+      },
     ];
-    const statItems = candidateStats.filter((entry): entry is MobileStatEntry => entry !== null);
+    if (played.length === 0) return allCols;
+    return allCols.filter(col =>
+      played.some(p => {
+        const val = col.getValue(p).text;
+        return val !== '—';
+      })
+    );
+  }, [played]);
+
+  const renderMobilePlayerRow = (p: PlayerBoxScoreItem, highlightOnCourt: boolean) => {
+    const metaParts = [p.position, p.jersey ? `#${p.jersey}` : ''].filter(Boolean).join(' · ');
 
     return (
       <div
         key={p.id}
         className={cn(
-          'flex items-start gap-3 py-3',
-          highlightOnCourt && 'bg-emerald-500/[0.04] -mx-3 px-3',
+          'py-3',
+          highlightOnCourt && 'bg-emerald-500/[0.04]',
           p.didNotPlay && 'opacity-55'
         )}
       >
-        <div className="w-9 h-9 shrink-0 mt-0.5 flex items-center justify-center">
-          <JerseyBadge
-            meta={{
-              athleteId: p.id,
-              jersey: p.jersey || '',
-              position: p.position || '',
-              teamAbbr: activeBox?.teamAbbr || '',
-              teamName: activeTeam.name,
-              teamColor: activeColor,
-              teamAltColor: activeAltColor,
-              teamLogo: activeTeam.logo || null,
-            }}
-            fallbackLogo={activeTeam.logo || null}
-          />
-        </div>
+        <div className="sticky left-0 w-fit max-w-[calc(100vw-24px)] flex items-center gap-2.5 px-3">
+          <div className="w-9 h-9 shrink-0 flex items-center justify-center">
+            <JerseyBadge
+              meta={{
+                athleteId: p.id,
+                jersey: p.jersey || '',
+                position: p.position || '',
+                teamAbbr: activeBox?.teamAbbr || '',
+                teamName: activeTeam.name,
+                teamColor: activeColor,
+                teamAltColor: activeAltColor,
+                teamLogo: activeTeam.logo || null,
+              }}
+              fallbackLogo={activeTeam.logo || null}
+            />
+          </div>
 
-        <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="text-sm font-medium text-zinc-100 truncate">
               {p.shortName}
@@ -1189,49 +1208,42 @@ function NbaBoxScoreSection({
               </span>
             )}
           </div>
+        </div>
 
-          {p.didNotPlay ? (
-            <p className="mt-1 text-xs text-zinc-500 italic">
-              DNP{p.reason ? ` — ${p.reason}` : ''}
-            </p>
-          ) : (
-            <div className="flex items-start gap-4 overflow-x-auto mt-1.5 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
-              {statItems.map(stat => (
-                <div key={stat.key} className="flex flex-col shrink-0 min-w-[28px]">
+        {p.didNotPlay ? (
+          <p className="sticky left-0 w-fit max-w-[calc(100vw-24px)] pl-[58px] pr-3 mt-1 text-xs text-zinc-500 italic">
+            DNP{p.reason ? ` — ${p.reason}` : ''}
+          </p>
+        ) : (
+          <div className="flex items-start gap-3 pl-[58px] pr-3 mt-1">
+            {mobileStatColumns.map(col => {
+              const { text, className } = col.getValue(p);
+              return (
+                <div key={col.key} className={cn('flex flex-col shrink-0', col.widthClass)}>
                   <span
                     className={cn(
-                      'text-[17px] font-bold leading-tight tabular-nums text-white',
-                      stat.valueClassName
+                      'text-[17px] font-bold leading-tight tabular-nums text-white whitespace-nowrap',
+                      text === '—' && 'text-zinc-600',
+                      className
                     )}
                   >
-                    {stat.value}
+                    {text}
                   </span>
-                  <span className="text-[10px] font-medium uppercase tracking-wide text-zinc-500 mt-0.5">
-                    {stat.label}
+                  <span className="text-[10px] font-medium uppercase tracking-wide text-zinc-500 mt-0.5 whitespace-nowrap">
+                    {col.label}
                   </span>
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     );
   };
 
-  const mobileTeamTotalItems: Array<{ key: string; label: string; value: string; sub?: string | null }> = activeBox?.totals
-    ? ([
-        isValidStatValue(activeBox.totals.fg) ? { key: 'fg', label: 'FG', value: activeBox.totals.fg, sub: fgPct } : null,
-        isValidStatValue(activeBox.totals.threePt) ? { key: '3fg', label: '3FG', value: activeBox.totals.threePt, sub: threePct } : null,
-        isValidStatValue(activeBox.totals.ft) ? { key: 'ft', label: 'FT', value: activeBox.totals.ft, sub: ftPct } : null,
-        isValidStatValue(activeBox.totals.reb) ? { key: 'reb', label: 'REB', value: activeBox.totals.reb } : null,
-        isValidStatValue(activeBox.totals.ast) ? { key: 'ast', label: 'AST', value: activeBox.totals.ast } : null,
-        isValidStatValue(activeBox.totals.to) ? { key: 'to', label: 'TO', value: activeBox.totals.to } : null,
-      ].filter((item): item is { key: string; label: string; value: string; sub?: string | null } => item !== null))
-    : [];
-
   return (
     <>
-      {/* Mobile (< 640px): Edge-to-edge Real Sports stacked layout, no accordion wrapper or card border */}
+      {/* Mobile (< 640px): Edge-to-edge Real Sports stacked layout with unified horizontal swipe across all players */}
       <div className="sm:hidden">
         {loading ? (
           <div className="flex items-center justify-center gap-2 py-12 text-sm text-zinc-400">
@@ -1243,50 +1255,14 @@ function NbaBoxScoreSection({
             Player box score is not available yet.
           </div>
         ) : (
-          <div>
-            {/* Team Totals Summary Strip */}
-            {mobileTeamTotalItems.length > 0 && (
-              <div className="flex items-center gap-3.5 overflow-x-auto px-3 py-2.5 border-b border-white/[0.08] bg-white/[0.02] [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
-                {activeTeam.logo ? (
-                  <Image
-                    src={activeTeam.logo}
-                    alt={activeTeam.name}
-                    width={28}
-                    height={28}
-                    unoptimized
-                    className="w-7 h-7 object-contain shrink-0"
-                  />
-                ) : (
-                  <span className="text-xs font-bold text-zinc-200 uppercase shrink-0">
-                    {selectedSide === 'away' ? awayCode : homeCode}
-                  </span>
-                )}
-                {mobileTeamTotalItems.map(item => (
-                  <div key={item.key} className="flex flex-col shrink-0 min-w-[30px]">
-                    <span className="text-xs font-bold text-white leading-tight tabular-nums whitespace-nowrap">
-                      {item.value}
-                    </span>
-                    {item.sub ? (
-                      <span className="text-[10px] font-medium text-zinc-400 leading-tight tabular-nums whitespace-nowrap">
-                        {item.sub}
-                      </span>
-                    ) : null}
-                    <span className="text-[9px] font-medium uppercase tracking-wide text-zinc-500 mt-0.5">
-                      {item.label}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Stacked Player List */}
-            <div className="px-3 divide-y divide-white/[0.06]">
+          <div className="overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+            <div className="w-max min-w-full divide-y divide-white/[0.06]">
               {useOnCourtGrouping ? (
                 <>
                   {onCourtPlayers.length > 0 && (
                     <>
-                      <div className="-mx-3 px-3 py-1.5 bg-emerald-500/[0.08] text-[10px] font-bold uppercase tracking-[0.08em] text-emerald-300 border-b border-emerald-500/15">
-                        <span className="inline-flex items-center gap-1.5">
+                      <div className="bg-emerald-500/[0.08] py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-emerald-300 border-b border-emerald-500/15">
+                        <span className="sticky left-0 inline-flex items-center gap-1.5 px-3">
                           <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                           On Court ({onCourtPlayers.length})
                         </span>
@@ -1296,8 +1272,10 @@ function NbaBoxScoreSection({
                   )}
                   {benchPlayers.length > 0 && (
                     <>
-                      <div className="-mx-3 px-3 py-1.5 bg-white/[0.04] text-[10px] font-bold uppercase tracking-[0.08em] text-zinc-400 border-b border-white/[0.06]">
-                        Bench ({benchPlayers.length})
+                      <div className="bg-white/[0.04] py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-zinc-400 border-b border-white/[0.06]">
+                        <span className="sticky left-0 inline-block px-3">
+                          Bench ({benchPlayers.length})
+                        </span>
                       </div>
                       {benchPlayers.map(p => renderMobilePlayerRow(p, false))}
                     </>
@@ -1309,8 +1287,10 @@ function NbaBoxScoreSection({
 
               {dnp.length > 0 && (
                 <>
-                  <div className="-mx-3 px-3 py-1.5 bg-white/[0.025] text-[10px] font-bold uppercase tracking-[0.08em] text-zinc-500 border-b border-white/[0.06]">
-                    Did Not Play ({dnp.length})
+                  <div className="bg-white/[0.025] py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-zinc-500 border-b border-white/[0.06]">
+                    <span className="sticky left-0 inline-block px-3">
+                      Did Not Play ({dnp.length})
+                    </span>
                   </div>
                   {dnp.map(p => renderMobilePlayerRow(p, false))}
                 </>
@@ -1611,63 +1591,68 @@ function NflBoxScoreSection({
                 <div className="bg-white/[0.04] px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-zinc-400 border-b border-white/[0.06]">
                   {group.label} ({group.players.length})
                 </div>
-                <div className="px-3 divide-y divide-white/[0.06]">
-                  {group.players.map(p => {
-                    const metaParts = [p.position, p.jersey ? `#${p.jersey}` : ''].filter(Boolean).join(' · ');
-                    return (
-                      <div key={p.id} className="flex items-start gap-3 py-3">
-                        <div className="w-9 h-9 shrink-0 mt-0.5 flex items-center justify-center">
-                          <JerseyBadge
-                            meta={{
-                              athleteId: p.id,
-                              jersey: p.jersey || '',
-                              position: p.position || '',
-                              teamAbbr: activeBox?.teamAbbr || '',
-                              teamName: activeTeam.name,
-                              teamColor: activeColor,
-                              teamAltColor: activeAltColor,
-                              teamLogo: activeTeam.logo || null,
-                            }}
-                            fallbackLogo={activeTeam.logo || null}
-                          />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="text-sm font-medium text-zinc-100 truncate">
-                              {p.shortName}
-                            </span>
-                            {metaParts && (
-                              <span className="text-xs text-zinc-500 shrink-0 tabular-nums">
-                                · {metaParts}
+                <div className="overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+                  <div className="w-max min-w-full divide-y divide-white/[0.06]">
+                    {group.players.map(p => {
+                      const metaParts = [p.position, p.jersey ? `#${p.jersey}` : ''].filter(Boolean).join(' · ');
+                      return (
+                        <div key={p.id} className="py-3">
+                          <div className="sticky left-0 w-fit max-w-[calc(100vw-24px)] flex items-center gap-2.5 px-3">
+                            <div className="w-9 h-9 shrink-0 flex items-center justify-center">
+                              <JerseyBadge
+                                meta={{
+                                  athleteId: p.id,
+                                  jersey: p.jersey || '',
+                                  position: p.position || '',
+                                  teamAbbr: activeBox?.teamAbbr || '',
+                                  teamName: activeTeam.name,
+                                  teamColor: activeColor,
+                                  teamAltColor: activeAltColor,
+                                  teamLogo: activeTeam.logo || null,
+                                }}
+                                fallbackLogo={activeTeam.logo || null}
+                              />
+                            </div>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-sm font-medium text-zinc-100 truncate">
+                                {p.shortName}
                               </span>
-                            )}
+                              {metaParts && (
+                                <span className="text-xs text-zinc-500 shrink-0 tabular-nums">
+                                  · {metaParts}
+                                </span>
+                              )}
+                            </div>
                           </div>
-                          <div className="flex items-start gap-4 overflow-x-auto mt-1.5 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+                          <div className="flex items-start gap-3 pl-[58px] pr-3 mt-1">
                             {group.labels.map((lbl, i) => {
-                              const val = p.stats[i];
-                              if (!isValidStatValue(val)) return null;
+                              const rawVal = p.stats[i];
+                              const hasVal = isValidStatValue(rawVal);
+                              const val = hasVal ? rawVal : '—';
                               const isPmCol = lbl === '+/-';
-                              const pmVal = isPmCol ? parseFloat(val) : NaN;
-                              const colorClass = isPmCol && Number.isFinite(pmVal)
-                                ? pmVal > 0
-                                  ? 'text-emerald-400'
-                                  : pmVal < 0
-                                    ? 'text-rose-400'
-                                    : 'text-white'
-                                : i === group.highlightIdx
-                                  ? 'text-teal-300'
-                                  : 'text-white';
+                              const pmVal = isPmCol && hasVal ? parseFloat(rawVal) : NaN;
+                              const colorClass = !hasVal
+                                ? 'text-zinc-600'
+                                : isPmCol && Number.isFinite(pmVal)
+                                  ? pmVal > 0
+                                    ? 'text-emerald-400'
+                                    : pmVal < 0
+                                      ? 'text-rose-400'
+                                      : 'text-white'
+                                  : i === group.highlightIdx
+                                    ? 'text-teal-300'
+                                    : 'text-white';
                               return (
-                                <div key={`${p.id}-${lbl}`} className="flex flex-col shrink-0 min-w-[28px]">
+                                <div key={`${p.id}-${lbl}`} className="flex flex-col shrink-0 w-[48px]">
                                   <span
                                     className={cn(
-                                      'text-[17px] font-bold leading-tight tabular-nums',
+                                      'text-[17px] font-bold leading-tight tabular-nums whitespace-nowrap',
                                       colorClass
                                     )}
                                   >
                                     {val}
                                   </span>
-                                  <span className="text-[10px] font-medium uppercase tracking-wide text-zinc-500 mt-0.5">
+                                  <span className="text-[10px] font-medium uppercase tracking-wide text-zinc-500 mt-0.5 whitespace-nowrap">
                                     {lbl}
                                   </span>
                                 </div>
@@ -1675,9 +1660,9 @@ function NflBoxScoreSection({
                             })}
                           </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             ))}
@@ -2825,10 +2810,9 @@ export function GameDetailModal({ game, isOpen, onClose, onLiveUpdate }: GameDet
   const totalLine = game.odds?.total?.points;
   const isAwayFav = favoriteTeams.includes(game.awayTeam.name);
   const isHomeFav = favoriteTeams.includes(game.homeTeam.name);
-  const isSoccer = ['EPL', 'UCL', 'MLS'].includes(game.sport.toUpperCase());
+  const isSoccer = ['EPL', 'UCL', 'LALIGA', 'BUNDESLIGA', 'SERIE A', 'LIGUE 1'].includes(game.sport.toUpperCase());
   const isFinalSoccer = isSoccer && (isLive || isFinal);
-  const isBoxScoreSport = ['NBA', 'NCAAM', 'WNBA', 'NFL', 'NHL'].includes(game.sport.toUpperCase());
-  const isBasketballBoxSport = ['NBA', 'NCAAM', 'WNBA'].includes(game.sport.toUpperCase());
+  const isBoxScoreSport = ['NBA', 'NCAAM', 'NFL', 'NHL'].includes(game.sport.toUpperCase());
   const isFinalRecap = isBoxScoreSport && (isLive || isFinal);
   const isCleanFinalView = isFinalSoccer || isFinalRecap;
   const hasMobileBoxTabs = isBoxScoreSport && (isLive || isFinal);
@@ -2866,30 +2850,6 @@ export function GameDetailModal({ game, isOpen, onClose, onLiveUpdate }: GameDet
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {isBasketballBoxSport && hasMobileBoxTabs && (
-                <div
-                  className="inline-flex items-center rounded-full bg-white/[0.06] border border-white/[0.08] p-0.5"
-                  role="group"
-                  aria-label="Sort box score"
-                >
-                  {BOX_SORT_OPTIONS.map(opt => {
-                    const active = boxSortBy === opt.key;
-                    return (
-                      <button
-                        key={opt.key}
-                        type="button"
-                        onClick={() => setBoxSortBy(opt.key)}
-                        className={cn(
-                          'px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide transition-colors cursor-pointer',
-                          active ? 'bg-teal-500/20 text-teal-300' : 'text-zinc-400 hover:text-zinc-200'
-                        )}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
               <button
                 type="button"
                 onClick={onClose}

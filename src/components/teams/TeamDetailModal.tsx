@@ -5,7 +5,18 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Loader2, Shield, Star, Trophy, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-export type DirectorySport = 'NFL' | 'NBA' | 'NCAAM' | 'MLB' | 'NHL' | 'EPL' | 'UCL' | 'MLS';
+export type DirectorySport =
+  | 'NFL'
+  | 'NBA'
+  | 'NCAAM'
+  | 'MLB'
+  | 'NHL'
+  | 'EPL'
+  | 'UCL'
+  | 'LALIGA'
+  | 'BUNDESLIGA'
+  | 'SERIE A'
+  | 'LIGUE 1';
 
 export interface RankedStat {
   value: number | null;
@@ -539,7 +550,7 @@ export function TeamDetailModal({
   const [players, setPlayers] = useState<RosterPlayer[]>([]);
   const [loadingRoster, setLoadingRoster] = useState(false);
 
-  const isSoccer = sport === 'EPL' || sport === 'UCL' || sport === 'MLS';
+  const isSoccer = ['EPL', 'UCL', 'LALIGA', 'BUNDESLIGA', 'SERIE A', 'LIGUE 1'].includes(sport);
   const isBasketball = sport === 'NBA' || sport === 'NCAAM';
   const theme = useMemo(
     () => resolveTeamTheme(team?.color, team?.altColor, sport, team?.abbr),

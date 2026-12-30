@@ -12,8 +12,10 @@ import {
   parseEspnScoreboardEvents,
   findMatchingEspnEvent,
   gradeGameLine,
+  gradeLiveGameLineEarly,
   parseEspnSummaryBoxScore,
   gradePlayerPropLeg,
+  gradeLivePlayerPropEarly,
   computeParlaySettlement,
   computeSingleSettlement,
 } from '@/lib/espn-grading';
@@ -21,7 +23,6 @@ import {
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-const SIXTY_MIN_MS = 60 * 60 * 1000;
 const FIREBASE_API_KEY =
   process.env.NEXT_PUBLIC_FIREBASE_API_KEY || 'AIzaSyCsZFIQYt7yAUpRKM1-KZB0dg36_0WBSQE';
 
@@ -59,12 +60,12 @@ function isBetReady(bet: UserBet, nowMs: number): boolean {
       const st = leg.legStatus || leg.status || 'pending';
       if (st !== 'pending' || !leg.commenceTime) return false;
       const ms = new Date(leg.commenceTime).getTime();
-      return Number.isFinite(ms) && nowMs - ms >= SIXTY_MIN_MS;
+      return Number.isFinite(ms) && nowMs >= ms;
     });
   }
   if (!bet.commenceTime) return false;
   const ms = new Date(bet.commenceTime).getTime();
-  return Number.isFinite(ms) && nowMs - ms >= SIXTY_MIN_MS;
+  return Number.isFinite(ms) && nowMs >= ms;
 }
 
 export async function POST(request: NextRequest) {
@@ -205,7 +206,7 @@ export async function POST(request: NextRequest) {
           t.matchup,
           t.pick
         );
-        if (ev && ev.state === 'final' && !summaryNeeded.has(ev.id)) {
+        if (ev && (ev.state === 'final' || ev.isLive) && !summaryNeeded.has(ev.id)) {
           summaryNeeded.set(ev.id, ev);
         }
       }
@@ -255,15 +256,26 @@ export async function POST(request: NextRequest) {
             proposed.set(idx, { result: 'push', espnEventId: ev.id, finalScore: 'CANCELED' });
             return;
           }
-          if (ev.state !== 'final') return;
 
           let result: 'won' | 'lost' | 'push' | null = null;
-          if (leg.betType === 'player_prop') {
-            const box = boxScoresByEventId.get(ev.id);
-            if (box) result = gradePlayerPropLeg(leg, box);
+          if (ev.state === 'final') {
+            if (leg.betType === 'player_prop') {
+              const box = boxScoresByEventId.get(ev.id);
+              if (box) result = gradePlayerPropLeg(leg, box);
+            } else {
+              result = gradeGameLine(leg.betType, leg.pick, ev);
+            }
+          } else if (ev.isLive) {
+            if (leg.betType === 'player_prop') {
+              const box = boxScoresByEventId.get(ev.id);
+              if (box) result = gradeLivePlayerPropEarly(leg, box);
+            } else {
+              result = gradeLiveGameLineEarly(leg.betType, leg.pick, ev);
+            }
           } else {
-            result = gradeGameLine(leg.betType, leg.pick, ev);
+            return;
           }
+
           if (result) {
             proposed.set(idx, { result, espnEventId: ev.id, finalScore: ev.finalScore });
           }
@@ -359,6 +371,24 @@ export async function POST(request: NextRequest) {
             }
           } else {
             result = gradeGameLine(bet.betType, bet.pick, ev);
+          }
+        } else if (ev.isLive) {
+          if (bet.betType === 'player_prop') {
+            const box = boxScoresByEventId.get(ev.id);
+            if (box) {
+              result = gradeLivePlayerPropEarly(
+                {
+                  playerId: bet.playerId,
+                  playerName: bet.playerName,
+                  pick: bet.pick,
+                  market: bet.market,
+                  line: bet.line,
+                },
+                box
+              );
+            }
+          } else {
+            result = gradeLiveGameLineEarly(bet.betType, bet.pick, ev);
           }
         } else {
           continue;

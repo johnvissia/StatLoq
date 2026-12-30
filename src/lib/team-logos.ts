@@ -108,13 +108,16 @@ const IceSkate = (props: LucideProps) => (
 
 export const sportIconMap: { [key: string]: React.ElementType<LucideProps> } = {
     'NBA': BasketballIcon,
-    'WNBA': BasketballIcon,
     'NCAAM': BasketballIcon,
     'NFL': FootballIcon,
     'NHL': IceSkate,
     'Soccer': FutbolIcon,
     'UCL': FutbolIcon,
     'EPL': FutbolIcon,
+    'LALIGA': FutbolIcon,
+    'BUNDESLIGA': FutbolIcon,
+    'SERIE A': FutbolIcon,
+    'LIGUE 1': FutbolIcon,
     'MLB': BaseballIcon,
     'Default': Trophy,
 };

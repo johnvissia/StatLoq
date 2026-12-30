@@ -1,5 +1,12 @@
 import { db } from '@/lib/firebase';
-import { assertFirestoreBudget, canSpendFirestore, recordFirestoreUsage } from '@/lib/firestore-quota';
+import {
+  assertFirestoreBudget,
+  canSpendFirestore,
+  recordFirestoreUsage,
+  isFirestoreQuotaExhaustedError,
+  isFirestoreRemoteQuotaCoolingDown,
+  markFirestoreRemoteQuotaExhausted,
+} from '@/lib/firestore-quota';
 
 export type SnapshotName =
   | 'dashboard'
@@ -27,6 +34,21 @@ export interface SnapshotEnvelope<T = any> {
 const SNAPSHOT_COLLECTION = 'snapshots';
 // Stay well below Firestore's 1 MiB (1,048,576 byte) hard document limit
 const MAX_SNAPSHOT_BYTES = 900_000;
+// 20x decimal payout = +1900 American odds (1 + 1900/100 = 20.0)
+export const MAX_PROP_AMERICAN_ODDS = 1900;
+
+export function isWithinMaxPropOdds(
+  overOdds: number | null | undefined,
+  underOdds?: number | null | undefined
+): boolean {
+  if (typeof overOdds === 'number' && Number.isFinite(overOdds) && overOdds > MAX_PROP_AMERICAN_ODDS) {
+    return false;
+  }
+  if (typeof underOdds === 'number' && Number.isFinite(underOdds) && underOdds > MAX_PROP_AMERICAN_ODDS) {
+    return false;
+  }
+  return true;
+}
 
 const SNAPSHOT_MEM_TTL_MS = 5 * 60 * 1000; // 5-minute fast L1 cache per instance
 const SNAPSHOT_GLOBAL_KEY = '__statloqSnapshotCache__';
@@ -54,11 +76,20 @@ export async function readSnapshot<T = any>(
     return cached.envelope as SnapshotEnvelope<T>;
   }
 
-  if (!canSpendFirestore({ reads: 1 })) {
+  if (!canSpendFirestore({ reads: 1 }) || isFirestoreRemoteQuotaCoolingDown()) {
     return cached ? (cached.envelope as SnapshotEnvelope<T>) : null;
   }
 
-  const snap = await db.collection(SNAPSHOT_COLLECTION).doc(name).get();
+  let snap;
+  try {
+    snap = await db.collection(SNAPSHOT_COLLECTION).doc(name).get();
+  } catch (err) {
+    if (isFirestoreQuotaExhaustedError(err)) {
+      markFirestoreRemoteQuotaExhausted();
+      return cached ? (cached.envelope as SnapshotEnvelope<T>) : null;
+    }
+    throw err;
+  }
   recordFirestoreUsage({ reads: 1, source: `snapshot:read:${name}` });
 
   if (!snap.exists) {
@@ -198,11 +229,20 @@ export async function readGamePropsSnapshot<T = any>(
     return cached.envelope as SnapshotEnvelope<T>;
   }
 
-  if (!canSpendFirestore({ reads: 1 })) {
+  if (!canSpendFirestore({ reads: 1 }) || isFirestoreRemoteQuotaCoolingDown()) {
     return cached ? (cached.envelope as SnapshotEnvelope<T>) : null;
   }
 
-  const snap = await db.collection(SNAPSHOT_COLLECTION).doc(docId).get();
+  let snap;
+  try {
+    snap = await db.collection(SNAPSHOT_COLLECTION).doc(docId).get();
+  } catch (err) {
+    if (isFirestoreQuotaExhaustedError(err)) {
+      markFirestoreRemoteQuotaExhausted();
+      return cached ? (cached.envelope as SnapshotEnvelope<T>) : null;
+    }
+    throw err;
+  }
   recordFirestoreUsage({ reads: 1, source: `snapshot:read:${docId}` });
 
   if (!snap.exists) return null;
@@ -303,6 +343,7 @@ export async function publishPlayerPropsSnapshot() {
       };
     })
     .filter(p => {
+      if (!isWithinMaxPropOdds(p.overOdds, p.underOdds)) return false;
       if (!p.commenceTime) return true;
       const ms = new Date(p.commenceTime).getTime();
       return Number.isFinite(ms) && ms > now;

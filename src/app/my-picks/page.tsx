@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, useEffect } from 'react';
+import { useMemo, useState, useEffect, useRef } from 'react';
 import { collection, query, where, orderBy, limit } from 'firebase/firestore';
 import { useUser, useFirestore, useCollection, useMemoFirebase } from '@/firebase';
 import { useAppMode } from '@/context/AppModeContext';
@@ -62,6 +62,7 @@ export default function MyPicksPage() {
   const [playerJerseys, setPlayerJerseys] = useState<Record<string, PlayerMeta>>({});
   const [activeTab, setActiveTab] = useState<'active' | 'closed'>('active');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const earlyGradeSigRef = useRef<string>('');
 
   // Periodically refresh current time so the delete button disappears automatically at kickoff/tipoff
   useEffect(() => {
@@ -180,7 +181,6 @@ export default function MyPicksPage() {
 
   const hasMaturePendingBet = useMemo(() => {
     if (!bets || bets.length === 0) return false;
-    const sixtyMinMs = 60 * 60 * 1000;
     return bets.some(b => {
       if (b.status !== 'pending') return false;
       if (b.betType === 'parlay' && Array.isArray(b.legs)) {
@@ -188,12 +188,12 @@ export default function MyPicksPage() {
           const st = leg.legStatus || leg.status || 'pending';
           if (st !== 'pending' || !leg.commenceTime) return false;
           const ms = new Date(leg.commenceTime).getTime();
-          return Number.isFinite(ms) && nowMs - ms >= sixtyMinMs;
+          return Number.isFinite(ms) && nowMs >= ms;
         });
       }
       if (!b.commenceTime) return false;
       const ms = new Date(b.commenceTime).getTime();
-      return Number.isFinite(ms) && nowMs - ms >= sixtyMinMs;
+      return Number.isFinite(ms) && nowMs >= ms;
     });
   }, [bets, nowMs]);
 
@@ -621,7 +621,83 @@ export default function MyPicksPage() {
     return { activeBets: active, closedBets: closed };
   }, [dayBets, liveProgress, liveScores]);
 
-  const filteredBets = activeTab === 'active' ? activeBets : closedBets;
+  // Detect any pending bet/parlay where EVERY leg has already hit live (or settled as won/push)
+  // and immediately trigger server-side settlement + payout (once per signature).
+  const earlySettleSig = useMemo(() => {
+    if (!bets || bets.length === 0) return '';
+    const isLiveTotalOverHit = (
+      betType: string,
+      pick: string,
+      line: number | undefined,
+      score: TicketLiveGameScore | undefined
+    ): boolean => {
+      if (!score) return false;
+      const isTotal = betType === 'total' || /^\s*(over|under)\s+\d/i.test(pick || '');
+      if (!isTotal) return false;
+      const lower = (pick || '').toLowerCase();
+      if (!lower.includes('over') && !/^o\s*\d/i.test((pick || '').trim())) return false;
+      const match = (pick || '').match(/(\d+(?:\.\d+)?)/);
+      const target =
+        typeof line === 'number' && Number.isFinite(line)
+          ? line
+          : match
+            ? parseFloat(match[1])
+            : NaN;
+      return Number.isFinite(target) && score.awayScore + score.homeScore > target;
+    };
+
+    const hits: string[] = [];
+    for (const bet of bets) {
+      if (bet.status !== 'pending') continue;
+      if (bet.betType === 'parlay' && Array.isArray(bet.legs) && bet.legs.length > 0) {
+        let hasLiveHit = false;
+        const allWonOrPush = bet.legs.every((leg, idx) => {
+          const st = leg.legStatus || leg.status || 'pending';
+          if (st === 'won' || st === 'push' || st === 'void') return true;
+          if (st === 'lost') return false;
+          const key = `${bet.id}:${idx}`;
+          const prog = leg.betType === 'player_prop' ? liveProgress[key] : undefined;
+          if (prog && prog.hit && !prog.isUnder) {
+            hasLiveHit = true;
+            return true;
+          }
+          if (leg.betType !== 'player_prop' && isLiveTotalOverHit(leg.betType, leg.pick, leg.line, liveScores[key])) {
+            hasLiveHit = true;
+            return true;
+          }
+          return false;
+        });
+        if (allWonOrPush && hasLiveHit) hits.push(bet.id);
+      } else {
+        const key = `${bet.id}:0`;
+        const prog = bet.betType === 'player_prop' ? liveProgress[key] : undefined;
+        const propHit = Boolean(prog && prog.hit && !prog.isUnder);
+        const totalHit =
+          bet.betType !== 'player_prop' &&
+          isLiveTotalOverHit(bet.betType, bet.pick, bet.line, liveScores[key]);
+        if (propHit || totalHit) hits.push(bet.id);
+      }
+    }
+    return hits.sort().join('|');
+  }, [bets, liveProgress, liveScores]);
+
+  useEffect(() => {
+    if (!user || !earlySettleSig || isCheckingResults) return;
+    if (earlyGradeSigRef.current === earlySettleSig) return;
+    earlyGradeSigRef.current = earlySettleSig;
+    handleCheckResults(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.uid, earlySettleSig, isCheckingResults]);
+
+  const isPastDay = selectedDate
+    ? isBefore(startOfDay(selectedDate), startOfDay(new Date(nowMs)))
+    : false;
+  const showStatusTabs = !isPastDay && activeBets.length > 0;
+  const filteredBets = showStatusTabs
+    ? activeTab === 'active'
+      ? activeBets
+      : closedBets
+    : dayBets;
 
   const dailyNet = useMemo(() => {
     if (!selectedDate) return 0;
@@ -732,54 +808,60 @@ export default function MyPicksPage() {
         </Button>
       </div>
 
-      <div className="flex items-center justify-center mb-5">
-        <div
-          className="inline-flex items-center rounded-xl bg-zinc-900/80 border border-white/[0.08] p-1 gap-1"
-          role="tablist"
-          aria-label="Filter picks by status"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'active'}
-            onClick={() => setActiveTab('active')}
-            className={cn(
-              'px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors tabular-nums',
-              activeTab === 'active'
-                ? 'bg-white/[0.12] text-white'
-                : 'text-zinc-400 hover:text-zinc-200'
-            )}
+      {showStatusTabs && (
+        <div className="flex items-center justify-center mb-5">
+          <div
+            className="inline-flex items-center rounded-xl bg-zinc-900/80 border border-white/[0.08] p-1 gap-1"
+            role="tablist"
+            aria-label="Filter picks by status"
           >
-            Active ({activeBets.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'closed'}
-            onClick={() => setActiveTab('closed')}
-            className={cn(
-              'px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors tabular-nums',
-              activeTab === 'closed'
-                ? 'bg-white/[0.12] text-white'
-                : 'text-zinc-400 hover:text-zinc-200'
-            )}
-          >
-            Closed ({closedBets.length})
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'active'}
+              onClick={() => setActiveTab('active')}
+              className={cn(
+                'px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors tabular-nums',
+                activeTab === 'active'
+                  ? 'bg-white/[0.12] text-white'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              )}
+            >
+              Active ({activeBets.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'closed'}
+              onClick={() => setActiveTab('closed')}
+              className={cn(
+                'px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors tabular-nums',
+                activeTab === 'closed'
+                  ? 'bg-white/[0.12] text-white'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              )}
+            >
+              Closed ({closedBets.length})
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-5">
         {filteredBets.length === 0 ? (
             <Card className="col-span-full bg-zinc-900/70 border-white/[0.08] rounded-2xl">
                 <CardContent className="p-6 text-center text-sm text-zinc-400">
-                    {activeTab === 'active'
+                    {!showStatusTabs
                       ? isRealMoneyMode
-                        ? 'No active live picks for this date.'
-                        : 'No active simulation picks for this date.'
-                      : isRealMoneyMode
-                        ? 'No closed live picks for this date.'
-                        : 'No closed simulation picks for this date.'}
+                        ? 'No live picks for this date.'
+                        : 'No simulation picks for this date.'
+                      : activeTab === 'active'
+                        ? isRealMoneyMode
+                          ? 'No active live picks for this date.'
+                          : 'No active simulation picks for this date.'
+                        : isRealMoneyMode
+                          ? 'No closed live picks for this date.'
+                          : 'No closed simulation picks for this date.'}
                 </CardContent>
             </Card>
         ) : (

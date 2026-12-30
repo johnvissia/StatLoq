@@ -13,6 +13,7 @@ export interface EspnScoreboardEvent {
   homeScore: number;
   awayScore: number;
   state: EspnEventState;
+  isLive?: boolean;
   statusName: string;
   finalScore: string;
 }
@@ -38,6 +39,15 @@ const SPORT_TO_ESPN_PATH: Record<string, string> = {
   UCL: 'soccer/uefa.champions',
   SOCCER_UEFA_CHAMPS_LEAGUE: 'soccer/uefa.champions',
   SOCCER_UEFA_CHAMPIONS: 'soccer/uefa.champions',
+  LALIGA: 'soccer/esp.1',
+  LA_LIGA: 'soccer/esp.1',
+  SOCCER_SPAIN_LA_LIGA: 'soccer/esp.1',
+  BUNDESLIGA: 'soccer/ger.1',
+  SOCCER_GERMANY_BUNDESLIGA: 'soccer/ger.1',
+  SERIE_A: 'soccer/ita.1',
+  SOCCER_ITALY_SERIE_A: 'soccer/ita.1',
+  LIGUE_1: 'soccer/fra.1',
+  SOCCER_FRANCE_LIGUE_ONE: 'soccer/fra.1',
   NHL: 'hockey/nhl',
   ICEHOCKEY_NHL: 'hockey/nhl',
 };
@@ -56,6 +66,15 @@ const SPORT_TO_CANONICAL: Record<string, SportName> = {
   UCL: 'UCL',
   SOCCER_UEFA_CHAMPS_LEAGUE: 'UCL',
   SOCCER_UEFA_CHAMPIONS: 'UCL',
+  LALIGA: 'LALIGA',
+  LA_LIGA: 'LALIGA',
+  SOCCER_SPAIN_LA_LIGA: 'LALIGA',
+  BUNDESLIGA: 'BUNDESLIGA',
+  SOCCER_GERMANY_BUNDESLIGA: 'BUNDESLIGA',
+  SERIE_A: 'SERIE A',
+  SOCCER_ITALY_SERIE_A: 'SERIE A',
+  LIGUE_1: 'LIGUE 1',
+  SOCCER_FRANCE_LIGUE_ONE: 'LIGUE 1',
   NHL: 'NHL',
   ICEHOCKEY_NHL: 'NHL',
 };
@@ -123,7 +142,14 @@ export function getEspnSportPath(raw?: string | null): string | null {
 
 export function isSoccerSport(raw?: string | null): boolean {
   const s = resolveCanonicalSport(raw);
-  return s === 'EPL' || s === 'UCL';
+  return (
+    s === 'EPL' ||
+    s === 'UCL' ||
+    s === 'LALIGA' ||
+    s === 'BUNDESLIGA' ||
+    s === 'SERIE A' ||
+    s === 'LIGUE 1'
+  );
 }
 
 export function canonicalizeTeam(name: string): string {
@@ -252,6 +278,7 @@ export function parseEspnScoreboardEvents(sport: SportName, sportPath: string, d
     const homeScore = Number(home.score ?? 0);
     const awayScore = Number(away.score ?? 0);
     const { state, statusName } = classifyEspnEventStatus(ev);
+    const isLive = String(ev?.status?.type?.state || '').toLowerCase() === 'in';
 
     out.push({
       id,
@@ -263,6 +290,7 @@ export function parseEspnScoreboardEvents(sport: SportName, sportPath: string, d
       homeScore: Number.isFinite(homeScore) ? homeScore : 0,
       awayScore: Number.isFinite(awayScore) ? awayScore : 0,
       state,
+      isLive,
       statusName,
       finalScore: `${awayScore}-${homeScore}`,
     });
@@ -727,6 +755,78 @@ export function gradePlayerPropLeg(
     return actual < line ? 'won' : 'lost';
   }
   return actual > line ? 'won' : 'lost';
+}
+
+// NFL yardage can technically decrease on a negative play/sack; wait for final before settling those.
+const NON_MONOTONIC_STAT_KEYS = new Set(['pass_yds', 'rush_yds', 'reception_yds']);
+
+/**
+ * Check if a live (in-progress) game-line pick is already mathematically locked as a win.
+ * Only Total Over can clinch early (moneyline, spread, and Total Under must wait for Final).
+ */
+export function gradeLiveGameLineEarly(
+  betType: string,
+  pick: string,
+  event: EspnScoreboardEvent
+): 'won' | null {
+  const normType = (betType || '').toLowerCase();
+  const pickTrim = (pick || '').trim();
+  const pickLower = pickTrim.toLowerCase();
+  const isTotal = normType === 'total' || /^\s*(over|under)\s+\d/i.test(pickTrim);
+  if (!isTotal) return null;
+  if (!pickLower.includes('over') && !/^o\s*\d/i.test(pickTrim)) return null;
+
+  const matches = pickTrim.match(/\d+(?:\.\d+)?/g);
+  if (!matches || matches.length === 0) return null;
+  const line = parseFloat(matches[matches.length - 1]);
+  if (!Number.isFinite(line)) return null;
+
+  const total = event.homeScore + event.awayScore;
+  return total > line ? 'won' : null;
+}
+
+/**
+ * Check if a live (in-progress) player prop Over / Milestone / Anytime Yes pick has already hit.
+ * Never settles Under props early, never voids missing players early, and waits for Final on
+ * stats that can decrease mid-game (e.g., NFL yardage).
+ */
+export function gradeLivePlayerPropEarly(
+  leg: Pick<ParlayLeg, 'playerId' | 'playerName' | 'pick' | 'market' | 'line'>,
+  boxScore: { byId: Map<string, ParsedBoxScorePlayer>; byName: Map<string, ParsedBoxScorePlayer> }
+): 'won' | null {
+  if (!leg.market) return null;
+  const statKey = resolvePropStatKey(leg.market);
+  if (!statKey || NON_MONOTONIC_STAT_KEYS.has(statKey)) return null;
+
+  const pickLower = (leg.pick || '').toLowerCase();
+  if (pickLower.includes('under')) return null;
+
+  const player = findPlayerInBoxScore(leg, boxScore);
+  if (!player || !player.played) return null;
+
+  const actual = player.stats[statKey];
+  if (typeof actual !== 'number' || !Number.isFinite(actual)) return null;
+
+  const isOneSidedYes =
+    statKey === 'anytime_td' ||
+    statKey === 'goals' ||
+    pickLower.includes('anytime') ||
+    pickLower.includes('(yes)') ||
+    /\d\+\s*tds?/.test(pickLower);
+
+  const line = typeof leg.line === 'number' && Number.isFinite(leg.line) ? leg.line : isOneSidedYes ? 0.5 : NaN;
+  if (!Number.isFinite(line)) return null;
+
+  if (isOneSidedYes) {
+    return actual > line ? 'won' : null;
+  }
+
+  const isMilestonePlus = /\d+(?:\.\d+)?\+/.test(pickLower);
+  if (isMilestonePlus) {
+    return actual >= line ? 'won' : null;
+  }
+
+  return actual > line ? 'won' : null;
 }
 
 export function americanToDecimal(americanOdds: number): number {

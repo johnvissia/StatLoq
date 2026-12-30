@@ -5,11 +5,13 @@ export const sportKeyMapping: { [key: string]: string } = {
     'NFL': 'americanfootball_nfl',
     'MLB': 'baseball_mlb',
     'NHL': 'icehockey_nhl',
-    'EPL': 'soccer_epl',
-    'MLS': 'soccer_usa_mls',
-    'UCL': 'soccer_uefa_champs_league',
-    'WNBA': 'basketball_wnba',
     'NCAAM': 'basketball_ncaab',
+    'EPL': 'soccer_epl',
+    'UCL': 'soccer_uefa_champs_league',
+    'LALIGA': 'soccer_spain_la_liga',
+    'BUNDESLIGA': 'soccer_germany_bundesliga',
+    'SERIE A': 'soccer_italy_serie_a',
+    'LIGUE 1': 'soccer_france_ligue_one',
 };
 
 // Create a reverse mapping to get SportName from sport_key

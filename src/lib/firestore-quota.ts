@@ -107,7 +107,26 @@ function createEmptyState(quotaDay: string): QuotaState {
 }
 
 const GLOBAL_KEY = '__statloqFirestoreQuotaState__';
+const REMOTE_QUOTA_BACKOFF_KEY = '__statloqRemoteQuotaExhaustedUntil__';
+const REMOTE_QUOTA_BACKOFF_MS = 5 * 60 * 1000; // 5-minute fast-fail cooldown after RESOURCE_EXHAUSTED
 let diskWritable = true;
+
+export function isFirestoreQuotaExhaustedError(err: unknown): boolean {
+  const anyErr = err as any;
+  return (
+    anyErr?.code === 8 ||
+    anyErr?.name === 'FirestoreQuotaBudgetError' ||
+    String(anyErr?.message || '').includes('RESOURCE_EXHAUSTED')
+  );
+}
+
+export function markFirestoreRemoteQuotaExhausted(cooldownMs = REMOTE_QUOTA_BACKOFF_MS): void {
+  (globalThis as any)[REMOTE_QUOTA_BACKOFF_KEY] = Date.now() + cooldownMs;
+}
+
+export function isFirestoreRemoteQuotaCoolingDown(): boolean {
+  return Number((globalThis as any)[REMOTE_QUOTA_BACKOFF_KEY] || 0) > Date.now();
+}
 
 interface GlobalQuotaCache {
   state: QuotaState;

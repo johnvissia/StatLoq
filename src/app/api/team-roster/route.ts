@@ -42,7 +42,10 @@ function getEspnSportPath(sport: string): string {
     case 'MLB': return 'baseball/mlb';
     case 'EPL': return 'soccer/eng.1';
     case 'UCL': return 'soccer/uefa.champions';
-    case 'MLS': return 'soccer/usa.1';
+    case 'LALIGA': return 'soccer/esp.1';
+    case 'BUNDESLIGA': return 'soccer/ger.1';
+    case 'SERIE A': return 'soccer/ita.1';
+    case 'LIGUE 1': return 'soccer/fra.1';
     default: return 'basketball/nba';
   }
 }
@@ -245,7 +248,7 @@ export async function GET(request: NextRequest) {
       return 4;
     };
 
-    const isSoccer = ['EPL', 'UCL', 'MLS'].includes(sport);
+    const isSoccer = ['EPL', 'UCL', 'LALIGA', 'BUNDESLIGA', 'SERIE A', 'LIGUE 1'].includes(sport);
     const isBasketball = ['NBA', 'NCAAM', 'WNBA'].includes(sport);
     const basePlayers: RosterPlayer[] = flat
       .filter((a: any) => a?.displayName)

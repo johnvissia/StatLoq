@@ -95,7 +95,7 @@ export function LiveGameHub({ game }: LiveGameHubProps) {
                         let pLabel = `Q${i + 1}`;
                         if (game.sport === 'NHL') pLabel = `P${i + 1}`;
                         if (game.sport === 'MLB') pLabel = `${i + 1}`;
-                        if (game.sport === 'EPL' || game.sport === 'UCL' || game.sport === 'MLS') pLabel = i === 0 ? '1st' : '2nd';
+                        if (['EPL', 'UCL', 'LALIGA', 'BUNDESLIGA', 'SERIE A', 'LIGUE 1'].includes(game.sport)) pLabel = i === 0 ? '1st' : '2nd';
                         if (i >= 4 && (game.sport === 'NBA' || game.sport === 'NCAAM')) pLabel = `OT${i - 3}`;
 
                         periods.push({

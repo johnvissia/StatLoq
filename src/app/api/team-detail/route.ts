@@ -51,7 +51,10 @@ function getEspnSportPath(sport: string): string | null {
     case 'NHL': return 'hockey/nhl';
     case 'EPL': return 'soccer/eng.1';
     case 'UCL': return 'soccer/uefa.champions';
-    case 'MLS': return 'soccer/usa.1';
+    case 'LALIGA': return 'soccer/esp.1';
+    case 'BUNDESLIGA': return 'soccer/ger.1';
+    case 'SERIE A': return 'soccer/ita.1';
+    case 'LIGUE 1': return 'soccer/fra.1';
     default: return null;
   }
 }

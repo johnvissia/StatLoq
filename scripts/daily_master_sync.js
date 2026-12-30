@@ -47,9 +47,11 @@ const ALL_SPORTS_CONFIG = [
   { sport: 'NCAAM', espnPath: 'basketball/mens-college-basketball', oddsKey: 'basketball_ncaab' },
   { sport: 'EPL', espnPath: 'soccer/eng.1', oddsKey: 'soccer_epl' },
   { sport: 'UCL', espnPath: 'soccer/uefa.champions', oddsKey: 'soccer_uefa_champs_league' },
+  { sport: 'LALIGA', espnPath: 'soccer/esp.1', oddsKey: 'soccer_spain_la_liga' },
+  { sport: 'BUNDESLIGA', espnPath: 'soccer/ger.1', oddsKey: 'soccer_germany_bundesliga' },
+  { sport: 'SERIE A', espnPath: 'soccer/ita.1', oddsKey: 'soccer_italy_serie_a' },
+  { sport: 'LIGUE 1', espnPath: 'soccer/fra.1', oddsKey: 'soccer_france_ligue_one' },
   { sport: 'NHL', espnPath: 'hockey/nhl', oddsKey: 'icehockey_nhl' },
-  { sport: 'MLS', espnPath: 'soccer/usa.1', oddsKey: 'soccer_usa_mls' },
-  { sport: 'WNBA', espnPath: 'basketball/wnba', oddsKey: 'basketball_wnba' }
 ];
 
 const SPORTS_CONFIG = ALL_SPORTS_CONFIG.filter(s => ACTIVE_DAILY_SPORTS.has(s.sport));
@@ -760,10 +762,13 @@ async function phase4PublishSnapshots(authCtx, options = {}) {
       }
     }
 
-    // Sync active player props (NBA, NFL, EPL) so props stay fresh twice daily
+    // Sync active player props (NBA, NFL, EPL) with skipSnapshot=true so
+    // publishPlayerPropsSnapshot() runs ONCE below in /api/publish-snapshots
+    // instead of re-reading the entire player_props collection after each sport.
     for (const sp of ['nba', 'nfl', 'epl']) {
       try {
-        const pRes = await fetch(`${cleanBase}/api/sync-player-props?sport=${sp}`, {
+        const extra = sp === 'nba' ? '&skipSnapshot=true' : '&skipSnapshot=true&skipCleanup=true';
+        const pRes = await fetch(`${cleanBase}/api/sync-player-props?sport=${sp}${extra}`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${cronSecret}` },
         });

@@ -40,7 +40,18 @@ export type SportsbookOdds = {
   odds: Odds;
 };
 
-export type SportName = 'NFL' | 'NBA' | 'MLB' | 'NHL' | 'EPL' | 'MLS' | 'UCL' | 'WNBA' | 'NCAAM';
+export type SportName =
+  | 'NFL'
+  | 'NBA'
+  | 'MLB'
+  | 'NHL'
+  | 'NCAAM'
+  | 'EPL'
+  | 'UCL'
+  | 'LALIGA'
+  | 'BUNDESLIGA'
+  | 'SERIE A'
+  | 'LIGUE 1';
 
 export type Game = {
   id: string;

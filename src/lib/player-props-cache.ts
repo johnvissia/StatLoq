@@ -1,5 +1,11 @@
 import { db } from '@/lib/firebase';
-import { assertFirestoreBudget, recordFirestoreUsage } from '@/lib/firestore-quota';
+import {
+  assertFirestoreBudget,
+  recordFirestoreUsage,
+  isFirestoreQuotaExhaustedError,
+  isFirestoreRemoteQuotaCoolingDown,
+  markFirestoreRemoteQuotaExhausted,
+} from '@/lib/firestore-quota';
 import {
   readSnapshot,
   clearSnapshotMemoryCache,
@@ -126,18 +132,29 @@ async function fetchUpcomingPropsFromFirestore(): Promise<CachedPropsPayload> {
   }
 
   // 2. Fallback: Legacy range query on `player_props` collection
+  if (isFirestoreRemoteQuotaCoolingDown()) {
+    throw new Error('RESOURCE_EXHAUSTED: Firestore quota cooldown active.');
+  }
   assertFirestoreBudget({ reads: 250 }, 'player-props-cache');
   const now = Date.now();
   // Match the 48-hour active slate (only games that have not started yet)
   const minIso = new Date(now).toISOString();
   const maxIso = new Date(now + 48 * 60 * 60 * 1000).toISOString();
 
-  const snapshot = await db
-    .collection('player_props')
-    .where('commenceTime', '>=', minIso)
-    .where('commenceTime', '<=', maxIso)
-    .orderBy('commenceTime')
-    .get();
+  let snapshot;
+  try {
+    snapshot = await db
+      .collection('player_props')
+      .where('commenceTime', '>=', minIso)
+      .where('commenceTime', '<=', maxIso)
+      .orderBy('commenceTime')
+      .get();
+  } catch (err) {
+    if (isFirestoreQuotaExhaustedError(err)) {
+      markFirestoreRemoteQuotaExhausted();
+    }
+    throw err;
+  }
 
   recordFirestoreUsage({ reads: Math.max(1, snapshot.size), source: 'player-props-cache' });
 

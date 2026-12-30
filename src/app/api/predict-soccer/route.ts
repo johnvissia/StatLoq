@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/firebase';
 import { getRestCollectionDocs } from '@/lib/firestore-rest';
+import { readSnapshot } from '@/lib/snapshots';
+import type { DashboardPayload } from '@/lib/dashboard-cache';
 import { checkProOrInternal, proRequiredResponse } from '@/lib/server-pro';
 
 export const dynamic = 'force-dynamic';
@@ -420,6 +422,26 @@ async function findMarketSpreadFromDailyGames(home: string, away: string): Promi
   const homeNorm = norm(home);
   const awayNorm = norm(away);
 
+  // Fast path: check cached single-doc dashboard snapshot (1 read max, 5-min RAM cache)
+  try {
+    const dashSnap = await readSnapshot<DashboardPayload>('dashboard');
+    const games = dashSnap?.data?.games;
+    if (Array.isArray(games) && games.length > 0) {
+      for (const g of games) {
+        const dHome = norm(g.homeTeam?.name || '');
+        const dAway = norm(g.awayTeam?.name || '');
+        if (!dHome || !dAway) continue;
+        const match =
+          (dHome.includes(homeNorm) || homeNorm.includes(dHome)) &&
+          (dAway.includes(awayNorm) || awayNorm.includes(dAway));
+        if (match && typeof g.odds?.spread?.points === 'number') {
+          return g.odds.spread.points;
+        }
+      }
+      return null;
+    }
+  } catch { }
+
   try {
     const docs = await getRestCollectionDocs('daily_games', 3000);
     for (const d of docs) {
@@ -501,6 +523,20 @@ async function getFirestorePrediction(
     }
     return null;
   };
+
+  // Fast path: check cached single-doc model_predictions snapshot (1 read max, 5-min RAM cache)
+  try {
+    const predSnap = await readSnapshot<any[]>('model_predictions');
+    if (predSnap && Array.isArray(predSnap.data)) {
+      for (const d of predSnap.data) {
+        if (d.sport === 'EPL' || d.sport === 'UCL') {
+          const res = checkMatch(d);
+          if (res) return res;
+        }
+      }
+      return null;
+    }
+  } catch { }
 
   try {
     if (db) {

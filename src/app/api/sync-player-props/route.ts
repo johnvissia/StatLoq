@@ -4,7 +4,11 @@ import { verifyApiAuth } from '@/lib/api-auth';
 import { batchSetRestDocs } from '@/lib/firestore-rest';
 import { canSpendFirestore, recordFirestoreUsage } from '@/lib/firestore-quota';
 import { invalidatePlayerPropsCache } from '@/lib/player-props-cache';
-import { publishPlayerPropsSnapshot, writeGamePropsSnapshot } from '@/lib/snapshots';
+import {
+    publishPlayerPropsSnapshot,
+    writeGamePropsSnapshot,
+    isWithinMaxPropOdds,
+} from '@/lib/snapshots';
 import {
     getOddsProviderChain,
     buildProviderUrl,
@@ -67,6 +71,103 @@ const BASE_MARKET_MAP: Record<string, string> = {
     player_shots_on_target: 'shots_on_target',
     player_shots: 'shots',
 };
+
+const EPL_DEFENDER_ABBRS = new Set(['D', 'DF', 'DEF', 'CB', 'LB', 'RB', 'WB', 'LWB', 'RWB', 'CD']);
+const EPL_TEAMS_CACHE: { expiresAt: number; teams: Array<{ id: string; norm: string }> } = {
+    expiresAt: 0,
+    teams: [],
+};
+const EPL_ROSTER_DEFENDERS_CACHE = new Map<string, { expiresAt: number; defenders: string[] }>();
+
+function normalizePersonName(name: string): string {
+    return (name || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]/g, '');
+}
+
+function isDefenderPosition(pos?: { abbreviation?: string; name?: string; displayName?: string }): boolean {
+    if (!pos) return false;
+    const abbr = String(pos.abbreviation || '').toUpperCase().trim();
+    if (EPL_DEFENDER_ABBRS.has(abbr)) return true;
+    const full = `${pos.name || ''} ${pos.displayName || ''}`.toLowerCase();
+    return /\bdefender\b|\bcentre[- ]?back\b|\bcenter[- ]?back\b|\bfull[- ]?back\b|\bwing[- ]?back\b|\bleft[- ]?back\b|\bright[- ]?back\b/.test(full);
+}
+
+async function fetchEplDefenderNameSet(events: any[]): Promise<Set<string>> {
+    const defenders = new Set<string>();
+    const now = Date.now();
+    try {
+        if (EPL_TEAMS_CACHE.expiresAt < now || EPL_TEAMS_CACHE.teams.length === 0) {
+            const res = await fetch('https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/teams?limit=50', {
+                cache: 'no-store',
+            });
+            if (res.ok) {
+                const json = await res.json();
+                const rawTeams = json.sports?.[0]?.leagues?.[0]?.teams || [];
+                EPL_TEAMS_CACHE.teams = rawTeams
+                    .map((t: any) => ({
+                        id: String(t.team?.id || ''),
+                        norm: normalizePersonName(String(t.team?.displayName || '')),
+                    }))
+                    .filter((t: any) => t.id && t.norm);
+                EPL_TEAMS_CACHE.expiresAt = now + 24 * 60 * 60 * 1000;
+            }
+        }
+        if (EPL_TEAMS_CACHE.teams.length === 0) return defenders;
+
+        const matchedTeamIds = new Set<string>();
+        for (const ev of events) {
+            const homeNorm = normalizePersonName(String(ev.home_team || ''));
+            const awayNorm = normalizePersonName(String(ev.away_team || ''));
+            for (const t of EPL_TEAMS_CACHE.teams) {
+                if (
+                    (homeNorm && (t.norm.includes(homeNorm) || homeNorm.includes(t.norm))) ||
+                    (awayNorm && (t.norm.includes(awayNorm) || awayNorm.includes(t.norm)))
+                ) {
+                    matchedTeamIds.add(t.id);
+                }
+            }
+        }
+
+        await Promise.allSettled(
+            Array.from(matchedTeamIds).map(async teamId => {
+                const cached = EPL_ROSTER_DEFENDERS_CACHE.get(teamId);
+                if (cached && cached.expiresAt > now) {
+                    for (const name of cached.defenders) defenders.add(name);
+                    return;
+                }
+                const res = await fetch(
+                    `https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/teams/${teamId}/roster`,
+                    { cache: 'no-store' }
+                );
+                if (!res.ok) return;
+                const json = await res.json();
+                const rawAthletes = json.athletes || [];
+                const flat = rawAthletes.flatMap((entry: any) =>
+                    Array.isArray(entry.items) ? entry.items : [entry]
+                );
+                const teamDefs: string[] = [];
+                for (const a of flat) {
+                    if (!a?.displayName || !isDefenderPosition(a.position)) continue;
+                    const fullNorm = normalizePersonName(String(a.displayName));
+                    if (fullNorm) teamDefs.push(fullNorm);
+                    const noSuffix = fullNorm.replace(/(jr|sr|ii|iii|iv)$/, '');
+                    if (noSuffix && noSuffix !== fullNorm) teamDefs.push(noSuffix);
+                }
+                EPL_ROSTER_DEFENDERS_CACHE.set(teamId, {
+                    expiresAt: now + 6 * 60 * 60 * 1000,
+                    defenders: teamDefs,
+                });
+                for (const name of teamDefs) defenders.add(name);
+            })
+        );
+    } catch (err: any) {
+        console.warn('[PLAYER PROPS API] Could not load EPL defender roster filter:', err?.message);
+    }
+    return defenders;
+}
 
 function getMarketDisplayName(marketKey: string, sport: string): string {
     if (sport === 'NBA') {
@@ -145,11 +246,15 @@ export async function POST(request: NextRequest) {
             );
         }
 
+        const { searchParams } = new URL(request.url);
+        const skipSnapshot = searchParams.get('skipSnapshot') === 'true';
+        const skipCleanup = searchParams.get('skipCleanup') === 'true';
+
         console.log(`[PLAYER PROPS API] Starting sync for sport: ${sport}...`);
 
         // 1. Clean up stale props (capped to 250 per run so a single sync never exhausts daily read/delete quotas)
         const MAX_CLEANUP_PER_RUN = 250;
-        try {
+        if (!skipCleanup) try {
             if (db && canSpendFirestore({ reads: MAX_CLEANUP_PER_RUN, deletes: MAX_CLEANUP_PER_RUN })) {
                 const sixHoursAgo = new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString();
                 const stalePropsSnapshot = await db.collection('player_props')
@@ -203,7 +308,6 @@ export async function POST(request: NextRequest) {
         if (!events) throw new Error('Failed to fetch events from configured odds provider(s)');
 
         // Limit optional batch window to next 36 hours (or caller override via ?hours=...) to protect Odds API credits
-        const { searchParams } = new URL(request.url);
         const hoursParam = Number(searchParams.get('hours') || 36);
         const maxWindowMs = (Number.isFinite(hoursParam) && hoursParam > 0 ? hoursParam : 36) * 60 * 60 * 1000;
         const maxEventsParam = Number(searchParams.get('maxEvents') || 0);
@@ -211,8 +315,46 @@ export async function POST(request: NextRequest) {
         console.log(`[PLAYER PROPS API] Found ${events.length} active ${sport} events (window: ${hoursParam}h)`);
 
         let count = 0;
+        let filteredOut = 0;
         let eventsSynced = 0;
         let remainingCredits: number | null = null;
+
+        // Preload EPL defender names so we can exclude low-value 1+ Shots props for defenders
+        const upcomingEventsForRoster = events.filter(ev => {
+            const gameStart = new Date(ev.commence_time).getTime();
+            const now = Date.now();
+            return gameStart - now > 60 * 1000 && gameStart - now <= maxWindowMs;
+        });
+        const eplDefenders =
+            sport === 'EPL' && upcomingEventsForRoster.length > 0
+                ? await fetchEplDefenderNameSet(upcomingEventsForRoster)
+                : new Set<string>();
+        if (sport === 'EPL') {
+            console.log(`[PLAYER PROPS API] Loaded ${eplDefenders.size} EPL defender name keys for 1+ Shots filter.`);
+        }
+
+        const shouldExcludeProp = (prop: {
+            marketKey?: string;
+            line?: number;
+            overOdds?: number;
+            underOdds?: number | null;
+            playerName?: string;
+        }): boolean => {
+            // Drop anything over 20x decimal payout (+1900 American odds)
+            if (!isWithinMaxPropOdds(prop.overOdds, prop.underOdds)) return true;
+            // Drop EPL 1+ Shots (line <= 1, i.e., 0.5 or 1+) for defenders
+            if (
+                sport === 'EPL' &&
+                prop.marketKey === 'player_shots' &&
+                Number(prop.line ?? 0) <= 1 &&
+                eplDefenders.size > 0
+            ) {
+                const pNorm = normalizePersonName(String(prop.playerName || ''));
+                const pNoSuffix = pNorm.replace(/(jr|sr|ii|iii|iv)$/, '');
+                if (eplDefenders.has(pNorm) || eplDefenders.has(pNoSuffix)) return true;
+            }
+            return false;
+        };
 
         // 3. For each event, fetch player props
         for (const event of events) {
@@ -382,15 +524,19 @@ export async function POST(request: NextRequest) {
             //    save all main O/U lines + compact fallback milestones ONLY when a player lacks a main line.
             const propsToSave: Array<{ id: string; data: Record<string, any> }> = [];
             for (const prop of mainPlayerMarketMap.values()) {
+                if (shouldExcludeProp(prop)) {
+                    filteredOut++;
+                    continue;
+                }
                 propsToSave.push({ id: prop.id, data: prop });
                 count++;
             }
             for (const [baseKey, alts] of milestoneCandidateMap.entries()) {
                 if (mainPlayerMarketMap.has(baseKey)) continue;
                 const ranked = alts
-                    .filter((a: any) => a.overOdds >= -450 && a.overOdds <= 600)
+                    .filter((a: any) => a.overOdds >= -450 && a.overOdds <= 600 && !shouldExcludeProp(a))
                     .sort((a: any, b: any) => Math.abs(a.overOdds) - Math.abs(b.overOdds))
-                    .slice(0, sport === 'EPL' ? 3 : 2);
+                    .slice(0, 2);
                 for (const prop of ranked) {
                     propsToSave.push({ id: prop.id, data: prop });
                     count++;
@@ -418,11 +564,13 @@ export async function POST(request: NextRequest) {
             });
 
             for (const prop of mainPlayerMarketMap.values()) {
+                if (shouldExcludeProp(prop)) continue;
                 gameSnapshotProps.push(toSnapshotItem(prop));
             }
             for (const alts of milestoneCandidateMap.values()) {
                 for (const alt of alts) {
                     if (alt.overOdds < -600 || alt.overOdds > 750) continue;
+                    if (shouldExcludeProp(alt)) continue;
                     // Keep EVERY real sportsbook alternate milestone between -600 and +600
                     // (e.g. 18+ Pts, 8+ Pts, 3+/5+/7+/9+ Reb, 5+/7+ Ast) so Parlay Builder can
                     // always hit lower target multipliers like 2x in 3-4 legs across every game.
@@ -456,7 +604,7 @@ export async function POST(request: NextRequest) {
             await new Promise(r => setTimeout(r, 250));
         }
 
-        if (count > 0) {
+        if (count > 0 && !skipSnapshot) {
             try {
                 await publishPlayerPropsSnapshot();
             } catch (snapErr: any) {
@@ -464,8 +612,8 @@ export async function POST(request: NextRequest) {
             }
             invalidatePlayerPropsCache();
         }
-        console.log(`[PLAYER PROPS API] Successfully synced ${count} ${sport} props across ${eventsSynced} event(s).`);
-        return NextResponse.json({ success: true, provider: activeProvider.provider, count, eventsSynced, sport, remainingCredits });
+        console.log(`[PLAYER PROPS API] Successfully synced ${count} ${sport} props across ${eventsSynced} event(s) (filtered ${filteredOut} >20x/defender 1+ shots).`);
+        return NextResponse.json({ success: true, provider: activeProvider.provider, count, filteredOut, eventsSynced, sport, remainingCredits });
     } catch (error: any) {
         console.error("[PLAYER PROPS API] Error:", error);
         return NextResponse.json({ error: error.message }, { status: 500 });

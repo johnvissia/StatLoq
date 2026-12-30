@@ -109,7 +109,7 @@ export function MainLinesView({ game }: { game: Game }) {
 
   const AwayIcon = sportIconMap[sport] || sportIconMap.Default;
   const HomeIcon = sportIconMap[sport] || sportIconMap.Default;
-  const isSoccer = sport === 'EPL' || sport === 'UCL' || sport === 'MLS';
+  const isSoccer = ['EPL', 'UCL', 'LALIGA', 'BUNDESLIGA', 'SERIE A', 'LIGUE 1'].includes(sport);
 
   return (
     <div className="space-y-2">

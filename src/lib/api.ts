@@ -49,7 +49,10 @@ export async function syncGameLinesAndScores(firestore: Firestore) {
     { key: 'icehockey_nhl', label: 'NHL' },
     { key: 'soccer_epl', label: 'EPL' },
     { key: 'soccer_uefa_champs_league', label: 'UCL' },
-    { key: 'soccer_usa_mls', label: 'MLS' },
+    { key: 'soccer_spain_la_liga', label: 'LALIGA' },
+    { key: 'soccer_germany_bundesliga', label: 'BUNDESLIGA' },
+    { key: 'soccer_italy_serie_a', label: 'SERIE A' },
+    { key: 'soccer_france_ligue_one', label: 'LIGUE 1' },
   ];
 
   const allGames = [];

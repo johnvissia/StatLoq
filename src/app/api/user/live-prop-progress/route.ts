@@ -190,8 +190,8 @@ function extractTargetFromPick(item: LivePropProgressRequestItem): {
     return { target: line, displayTarget: String(line), isUnder: true };
   }
 
-  // Over / milestone (e.g. "17+" or "Over 17.5" -> display 17+ target as ceil or raw line)
-  const isMilestone = !lower.includes('over') || !Number.isInteger(line);
+  // Over / milestone (e.g. "Over 16.5" keeps "16.5", milestone "17+" stays "17")
+  const isMilestone = !lower.includes('over');
   const target = isMilestone && !Number.isInteger(line) ? Math.ceil(line) : line;
   return { target, displayTarget: String(target), isUnder: false };
 }

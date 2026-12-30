@@ -27,7 +27,7 @@ import {
 } from 'firebase/firestore';
 import type { Game, SportName, UserBet, UserProfile } from '@/lib/types';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Loader, Activity, Star, RefreshCw, LayoutGrid } from 'lucide-react';
+import { Loader, Activity, RefreshCw, LayoutGrid } from 'lucide-react';
 import { GameDetailModal, type GameLiveUpdate } from '@/components/dashboard/GameDetailModal';
 import { useRouter } from 'next/navigation';
 
@@ -40,7 +40,6 @@ const LOCKED_LINE_MAX_AGE_MS = 72 * 60 * 60 * 1000; // keep locked lines 72h
 
 type LeagueFilter =
   | 'All'
-  | 'Favorites'
   | 'Soccer'
   | Extract<SportName, 'NBA' | 'NCAAM' | 'MLB' | 'NHL' | 'NFL'>;
 
@@ -72,16 +71,6 @@ const LEAGUE_FILTER_OPTIONS: readonly LeagueFilterOption[] = [
       Component: LayoutGrid,
       activeClassName: 'text-teal-300',
       inactiveClassName: 'text-zinc-400',
-    },
-  },
-  {
-    id: 'Favorites',
-    label: 'Favorites',
-    icon: {
-      kind: 'component',
-      Component: Star,
-      activeClassName: 'fill-amber-300 text-amber-300',
-      inactiveClassName: 'text-amber-400/80',
     },
   },
   {
@@ -442,6 +431,20 @@ function extractActiveBetGameIds(bets: UserBet[]): string[] {
   return Array.from(gameIds);
 }
 
+const DASHBOARD_SPORT_ORDER: Partial<Record<SportName, number>> = {
+  NFL: 1,
+  NBA: 2,
+  NCAAM: 3,
+  EPL: 4,
+  UCL: 5,
+  LALIGA: 6,
+  BUNDESLIGA: 7,
+  'SERIE A': 8,
+  'LIGUE 1': 9,
+  MLB: 10,
+  NHL: 99,
+};
+
 export default function DashboardPage() {
   const [selectedCategory, setSelectedCategory] = useState<LeagueFilter>('All');
   const [selectedConference, setSelectedConference] = useState('All');
@@ -739,7 +742,7 @@ export default function DashboardPage() {
 
   const activeBetGameIds = useMemo(() => new Set(activeBetGameIdsArray), [activeBetGameIdsArray]);
 
-  const SOCCER_LEAGUES = useMemo(() => ['EPL', 'MLS', 'UCL'], []);
+  const SOCCER_LEAGUES = useMemo(() => ['EPL', 'UCL', 'LALIGA', 'BUNDESLIGA', 'SERIE A', 'LIGUE 1'], []);
 
   const favoriteLeagues = useMemo(
     () => (profileFavoriteLeagues !== null ? profileFavoriteLeagues : localFavoriteLeagues),
@@ -818,14 +821,9 @@ export default function DashboardPage() {
 
     return mergedGames
       .filter(game => {
-        if (selectedCategory === 'Favorites') {
-          const isFavTeam =
-            favoriteTeams.includes(game.homeTeam.name) || favoriteTeams.includes(game.awayTeam.name);
-          const isFavLeague = isLeagueFavorited(game.sport);
-          if (!isFavTeam && !isFavLeague) return false;
-        } else if (selectedCategory !== 'All') {
+        if (selectedCategory !== 'All') {
           if (selectedCategory === 'Soccer') {
-            if (!['EPL', 'MLS', 'UCL'].includes(game.sport)) return false;
+            if (!['EPL', 'UCL', 'LALIGA', 'BUNDESLIGA', 'SERIE A', 'LIGUE 1'].includes(game.sport)) return false;
             if (selectedSoccerLeague !== 'All' && game.sport !== selectedSoccerLeague) return false;
           } else if (game.sport !== selectedCategory) {
             return false;
@@ -993,12 +991,12 @@ export default function DashboardPage() {
       groups[game.sport].push(game);
     });
     return Object.entries(groups).sort(([a], [b]) => {
-      const aFav = favoriteLeagues.includes(a);
-      const bFav = favoriteLeagues.includes(b);
-      if (aFav !== bFav) return aFav ? -1 : 1;
+      const rankA = DASHBOARD_SPORT_ORDER[a.toUpperCase() as SportName] ?? 50;
+      const rankB = DASHBOARD_SPORT_ORDER[b.toUpperCase() as SportName] ?? 50;
+      if (rankA !== rankB) return rankA - rankB;
       return a.localeCompare(b);
     });
-  }, [filteredAndSortedGames, favoriteLeagues]);
+  }, [filteredAndSortedGames]);
 
   useEffect(() => {
     if (selectedGame) {
@@ -1088,13 +1086,6 @@ export default function DashboardPage() {
                   {option.id === 'All' && (
                     <LayoutGrid className={`w-3.5 h-3.5 ${isSelected ? 'text-indigo-100' : 'text-slate-400'}`} />
                   )}
-                  {option.id === 'Favorites' && (
-                    <Star
-                      className={`w-3.5 h-3.5 ${
-                        isSelected ? 'fill-amber-300 text-amber-300' : 'text-amber-400/80'
-                      }`}
-                    />
-                  )}
                   <span>{option.label}</span>
                 </button>
               );
@@ -1151,20 +1142,28 @@ export default function DashboardPage() {
 
         {selectedCategory === 'Soccer' && (
           <div className="inline-flex items-center gap-1 overflow-x-auto no-scrollbar bg-[#0d1220]/90 p-1 border border-white/[0.08] rounded-xl shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] w-fit max-w-full">
-            {['All', 'EPL', 'MLS', 'UCL'].map(league => {
-              const isSelected = selectedSoccerLeague === league;
+            {[
+              { id: 'All', label: 'All' },
+              { id: 'EPL', label: 'EPL' },
+              { id: 'UCL', label: 'UCL' },
+              { id: 'LALIGA', label: 'La Liga' },
+              { id: 'BUNDESLIGA', label: 'Bundesliga' },
+              { id: 'SERIE A', label: 'Serie A' },
+              { id: 'LIGUE 1', label: 'Ligue 1' },
+            ].map(({ id, label }) => {
+              const isSelected = selectedSoccerLeague === id;
               return (
                 <button
-                  key={league}
+                  key={id}
                   type="button"
-                  onClick={() => setSelectedSoccerLeague(league)}
+                  onClick={() => setSelectedSoccerLeague(id)}
                   className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                     isSelected
                       ? 'bg-gradient-to-b from-indigo-500 to-indigo-600 text-white shadow-[0_2px_10px_rgba(99,102,241,0.3)] ring-1 ring-indigo-400/35'
                       : 'text-slate-400 hover:text-white hover:bg-white/[0.05]'
                   }`}
                 >
-                  {league}
+                  {label}
                 </button>
               );
             })}

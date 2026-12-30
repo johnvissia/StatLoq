@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCachedUpcomingPlayerProps } from '@/lib/player-props-cache';
+import { isWithinMaxPropOdds } from '@/lib/snapshots';
 import { normalizeTeamName } from '@/lib/team-names';
 
 export const dynamic = 'force-dynamic';
 
-const CACHE_CONTROL_HEADER = `public, s-maxage=60, stale-while-revalidate=60`;
+const CACHE_CONTROL_HEADER = `public, max-age=60, s-maxage=300, stale-while-revalidate=600`;
 
 function normalizeTeam(name: string): string {
   return normalizeTeamName(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -38,6 +39,7 @@ export async function GET(request: NextRequest) {
     const payload = await getCachedUpcomingPlayerProps();
     const nowMs = Date.now();
     let props = payload.props.filter(p => {
+      if (!isWithinMaxPropOdds(p.overOdds, p.underOdds)) return false;
       if (!p.commenceTime) return true;
       const ms = new Date(p.commenceTime).getTime();
       return Number.isFinite(ms) && ms > nowMs;

@@ -117,8 +117,11 @@ export async function fetchEspnSchedule(): Promise<Game[]> {
         { url: 'https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/scoreboard', slug: 'mlb', sport: 'MLB' as SportName },
         { url: 'https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard', slug: 'mens-college-basketball', sport: 'NCAAM' as SportName },
         { url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard', slug: 'epl', sport: 'EPL' as SportName },
-        { url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/usa.1/scoreboard', slug: 'mls', sport: 'MLS' as SportName },
         { url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/uefa.champions/scoreboard', slug: 'ucl', sport: 'UCL' as SportName },
+        { url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/esp.1/scoreboard', slug: 'laliga', sport: 'LALIGA' as SportName },
+        { url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/ger.1/scoreboard', slug: 'bundesliga', sport: 'BUNDESLIGA' as SportName },
+        { url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/ita.1/scoreboard', slug: 'seriea', sport: 'SERIE A' as SportName },
+        { url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/fra.1/scoreboard', slug: 'ligue1', sport: 'LIGUE 1' as SportName },
     ];
 
     try {
@@ -244,16 +247,38 @@ export async function fetchEspnSchedule(): Promise<Game[]> {
     }
 }
 
+const TEAM_LOGOS_CACHE_KEY = '__statloqTeamLogosCache__';
+const TEAM_LOGOS_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
 export async function fetchAllTeamLogos(): Promise<Record<string, string>> {
+    const now = Date.now();
+    const cached = (globalThis as any)[TEAM_LOGOS_CACHE_KEY] as
+        | { expiresAt: number; data: Record<string, string> }
+        | undefined;
+    if (cached && cached.expiresAt > now) {
+        return cached.data;
+    }
+
+    // Active StatLoq leagues only (omits huge 2.5MB college-football payload that exceeds Next.js 2MB cache limit)
     const sports = [
-        'basketball/nba', 'football/nfl', 'hockey/nhl', 'football/college-football', 
-        'basketball/mens-college-basketball', 'baseball/mlb',
-        'soccer/eng.1', 'soccer/usa.1', 'soccer/uefa.champions'
+        'basketball/nba',
+        'football/nfl',
+        'hockey/nhl',
+        'basketball/mens-college-basketball',
+        'baseball/mlb',
+        'soccer/eng.1',
+        'soccer/uefa.champions',
+        'soccer/esp.1',
+        'soccer/ger.1',
+        'soccer/ita.1',
+        'soccer/fra.1',
     ];
     const newLogoMap: Record<string, string> = {};
     const promises = sports.map(async (sport) => {
         try {
-            const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${sport}/teams?limit=1000`, { cache: 'force-cache' });
+            const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${sport}/teams?limit=500`, {
+                next: { revalidate: 86400 },
+            });
             if (!res.ok) return;
             const data = await res.json();
             const teams = data?.sports?.[0]?.leagues?.[0]?.teams;
@@ -268,5 +293,11 @@ export async function fetchAllTeamLogos(): Promise<Record<string, string>> {
         }
     });
     await Promise.all(promises);
+    if (Object.keys(newLogoMap).length > 0) {
+        (globalThis as any)[TEAM_LOGOS_CACHE_KEY] = {
+            expiresAt: now + TEAM_LOGOS_TTL_MS,
+            data: newLogoMap,
+        };
+    }
     return newLogoMap;
 }

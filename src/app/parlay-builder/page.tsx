@@ -1306,10 +1306,42 @@ export default function ParlayBuilderPage() {
         prioritizeEv: isPro,
       });
 
+      // Keep locked legs in their original row positions when rerolling/regenerating
+      let orderedLegs = res.legs;
+      if (keepLocks && lockedLegs.length > 0 && res.legs.length > 0) {
+        const lockedIdSet = new Set(lockedLegs.map(l => l.id));
+        const resById = new Map(res.legs.map(l => [l.id, l]));
+        const unlockedQueue = res.legs.filter(l => !lockedIdSet.has(l.id));
+        const slots: Array<ParlayCandidate | undefined> = Array.from(
+          { length: res.legs.length },
+          () => undefined
+        );
+        const overflowLocked: ParlayCandidate[] = [];
+
+        currentLegs.forEach((leg, origIdx) => {
+          if (!lockedIdSet.has(leg.id)) return;
+          const kept = resById.get(leg.id);
+          if (!kept) return;
+          if (origIdx < slots.length && !slots[origIdx]) {
+            slots[origIdx] = kept;
+          } else {
+            overflowLocked.push(kept);
+          }
+        });
+
+        let qIdx = 0;
+        let oIdx = 0;
+        orderedLegs = slots.map(slot => {
+          if (slot) return slot;
+          if (oIdx < overflowLocked.length) return overflowLocked[oIdx++];
+          return unlockedQueue[qIdx++] as ParlayCandidate;
+        }).filter(Boolean);
+      }
+
       swapHistoryRef.current.clear();
-      setMatchResult(res);
-      setCurrentLegs(res.legs);
-      setExpandedLegId(prev => (prev && res.legs.some(l => l.id === prev) ? prev : null));
+      setMatchResult(orderedLegs === res.legs ? res : { ...res, legs: orderedLegs });
+      setCurrentLegs(orderedLegs);
+      setExpandedLegId(prev => (prev && orderedLegs.some(l => l.id === prev) ? prev : null));
     },
     [
       allowSameGame,
@@ -1717,6 +1749,7 @@ export default function ParlayBuilderPage() {
   const combinedDecimalDisplay = combinedDecimal.toFixed(2);
 
   const unlockedCount = currentLegs.filter(l => !lockedIds.has(l.id)).length;
+  const lockedCount = currentLegs.length - unlockedCount;
   const isInitialLoading = gamesLoading || cachedPropsLoading;
   const activeBetStyleOption =
     BEGINNER_BET_STYLE_OPTIONS.find(o => o.value === propTypeFilter) || BEGINNER_BET_STYLE_OPTIONS[0];
@@ -3017,6 +3050,28 @@ export default function ParlayBuilderPage() {
                           </div>
 
                           <div className="flex items-center gap-0.5 pl-1 border-l border-white/5">
+                            <button
+                              type="button"
+                              onClick={e => {
+                                e.stopPropagation();
+                                toggleLock(leg.id);
+                              }}
+                              aria-pressed={isLocked}
+                              aria-label={isLocked ? `Unlock ${leg.playerName}` : `Lock ${leg.playerName}`}
+                              title={isLocked ? 'Unlock leg (kept on reroll)' : 'Lock leg (keep on reroll)'}
+                              className={`h-7 w-7 rounded-md inline-flex items-center justify-center transition-colors ${
+                                isLocked
+                                  ? 'text-[#F8FAFC] bg-white/[0.12] hover:bg-white/[0.18]'
+                                  : 'text-slate-500 hover:text-[#F8FAFC] hover:bg-white/[0.06]'
+                              }`}
+                            >
+                              {isLocked ? (
+                                <Lock className="w-3.5 h-3.5" />
+                              ) : (
+                                <Unlock className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+
                             {(() => {
                               const inSlip = betSlipPickIds.has(getLegSlipPickId(leg));
                               return (
@@ -3124,10 +3179,17 @@ export default function ParlayBuilderPage() {
                   type="button"
                   disabled={unlockedCount === 0}
                   onClick={() => runGenerate({ keepLocks: true, preferRandomness: true })}
+                  title={
+                    unlockedCount === 0
+                      ? 'All legs are locked'
+                      : lockedCount > 0
+                        ? `Reroll ${unlockedCount} unlocked leg${unlockedCount === 1 ? '' : 's'}`
+                        : 'Reroll all legs'
+                  }
                   className="h-9 px-3.5 rounded-lg text-xs font-medium text-slate-400 hover:text-[#F8FAFC] hover:bg-white/[0.06] inline-flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:pointer-events-none"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Reroll</span>
+                  <span>{lockedCount > 0 ? 'Reroll Unlocked' : 'Reroll'}</span>
                 </button>
 
                 <button
