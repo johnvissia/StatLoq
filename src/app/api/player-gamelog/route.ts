@@ -159,6 +159,8 @@ export async function GET(request: NextRequest) {
       const base = {
         date,
         opponent: (ev.atVs === 'vs' ? 'vs ' : '@ ') + opp,
+        opponentAbbr: opp,
+        opponentLogo: ev.opponent?.logo || '',
         result: ev.gameResult || '',
         score: ev.score || '',
       };

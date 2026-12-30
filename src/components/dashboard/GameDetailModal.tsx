@@ -2953,14 +2953,14 @@ export function GameDetailModal({ game, isOpen, onClose, onLiveUpdate }: GameDet
           {!isCleanFinalView && (
             <>
               {/* Clean Centered Pre-Game Matchup Card */}
-              <div className="rounded-xl border border-white/10 bg-white/[0.02] px-4 py-5 sm:px-6">
-                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 sm:gap-6">
-                  <div className="flex items-center justify-end gap-2.5 sm:gap-3 min-w-0">
+              <div className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-4 sm:px-6 sm:py-5">
+                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-6">
+                  <div className="flex flex-col-reverse sm:flex-row items-center justify-center sm:justify-end gap-1.5 sm:gap-3 min-w-0">
                     <button
                       type="button"
                       onClick={() => setRosterTarget({ name: game.awayTeam.name })}
                       title={`View ${game.awayTeam.name} roster`}
-                      className="text-sm sm:text-lg font-semibold text-white hover:underline decoration-white/40 underline-offset-4 text-right leading-tight truncate cursor-pointer"
+                      className="text-xs sm:text-lg font-semibold text-white hover:underline decoration-white/40 underline-offset-4 text-center sm:text-right leading-tight break-words sm:truncate cursor-pointer"
                     >
                       {game.awayTeam.name}
                     </button>
@@ -2971,14 +2971,14 @@ export function GameDetailModal({ game, isOpen, onClose, onLiveUpdate }: GameDet
                         width={40}
                         height={40}
                         unoptimized
-                        className="h-8 w-8 sm:h-10 sm:w-10 object-contain shrink-0"
+                        className="h-10 w-10 object-contain shrink-0"
                       />
                     ) : (
-                      <FallbackIcon className="h-7 w-7 text-slate-400 shrink-0" />
+                      <FallbackIcon className="h-8 w-8 sm:h-7 sm:w-7 text-slate-400 shrink-0" />
                     )}
                   </div>
 
-                  <div className="flex flex-col items-center justify-center px-1">
+                  <div className="flex flex-col items-center justify-center px-0.5 sm:px-1 shrink-0">
                     <span className="text-sm font-semibold uppercase tracking-wider text-slate-400">
                       @
                     </span>
@@ -2987,7 +2987,7 @@ export function GameDetailModal({ game, isOpen, onClose, onLiveUpdate }: GameDet
                     </span>
                   </div>
 
-                  <div className="flex items-center justify-start gap-2.5 sm:gap-3 min-w-0">
+                  <div className="flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1.5 sm:gap-3 min-w-0">
                     {game.homeTeam.logo ? (
                       <Image
                         src={game.homeTeam.logo}
@@ -2995,16 +2995,16 @@ export function GameDetailModal({ game, isOpen, onClose, onLiveUpdate }: GameDet
                         width={40}
                         height={40}
                         unoptimized
-                        className="h-8 w-8 sm:h-10 sm:w-10 object-contain shrink-0"
+                        className="h-10 w-10 object-contain shrink-0"
                       />
                     ) : (
-                      <FallbackIcon className="h-7 w-7 text-slate-400 shrink-0" />
+                      <FallbackIcon className="h-8 w-8 sm:h-7 sm:w-7 text-slate-400 shrink-0" />
                     )}
                     <button
                       type="button"
                       onClick={() => setRosterTarget({ name: game.homeTeam.name })}
                       title={`View ${game.homeTeam.name} roster`}
-                      className="text-sm sm:text-lg font-semibold text-white hover:underline decoration-white/40 underline-offset-4 text-left leading-tight truncate cursor-pointer"
+                      className="text-xs sm:text-lg font-semibold text-white hover:underline decoration-white/40 underline-offset-4 text-center sm:text-left leading-tight break-words sm:truncate cursor-pointer"
                     >
                       {game.homeTeam.name}
                     </button>

@@ -14,16 +14,19 @@ export function TeamLogoImg({
   src,
   name,
   size = 'md',
+  className,
 }: {
   src: string | null;
   name: string;
   size?: 'xs' | 'sm' | 'md';
+  className?: string;
 }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     setFailed(false);
   }, [src]);
-  const dim = size === 'xs' ? 'w-3.5 h-3.5' : size === 'sm' ? 'w-5 h-5' : 'w-6 h-6';
+  const dim =
+    className || (size === 'xs' ? 'w-3.5 h-3.5' : size === 'sm' ? 'w-5 h-5' : 'w-6 h-6');
   const initials = (name || '?')
     .split(/\s+/)
     .map(w => w[0])
@@ -50,6 +53,17 @@ export function TeamLogoImg({
       onError={() => setFailed(true)}
     />
   );
+}
+
+function resolveOpponentLogo(game: any, sport: ActivePropSport): string | null {
+  if (game?.opponentLogo) return String(game.opponentLogo);
+  const rawAbbr = String(game?.opponentAbbr || game?.opponent || '')
+    .replace(/^(?:vs\.?|@)\s*/i, '')
+    .trim();
+  if (!rawAbbr || rawAbbr.toUpperCase() === 'OPP') return null;
+  const sportSlug = sport === 'NBA' ? 'nba' : sport === 'NFL' ? 'nfl' : null;
+  if (!sportSlug) return null;
+  return `https://a.espncdn.com/i/teamlogos/${sportSlug}/500/${rawAbbr.toLowerCase()}.png`;
 }
 
 function getHexLuminance(hex: string): number {
@@ -332,9 +346,17 @@ export function PlayerTrendPanel({
             const val = values[idx];
             const isHit = didStatHit(val, line, side, isAlt);
             const isPush = !isAlt && val === line;
+            const oppAbbr = String(g.opponentAbbr || g.opponent || '')
+              .replace(/^(?:vs\.?|@)\s*/i, '')
+              .trim();
+            const oppLogo = resolveOpponentLogo(g, sport);
 
             return (
-              <div key={idx} className="flex-1 flex flex-col items-center min-w-0">
+              <div
+                key={idx}
+                title={g.opponent}
+                className="flex-1 flex flex-col items-center min-w-0"
+              >
                 <span
                   className={`${isDense ? 'text-[9px] sm:text-[10px]' : 'text-[11px]'} font-mono font-semibold tabular-nums leading-tight ${
                     isHit ? 'text-emerald-400/90' : isPush ? 'text-slate-300' : 'text-rose-400/85'
@@ -342,7 +364,14 @@ export function PlayerTrendPanel({
                 >
                   {val}
                 </span>
-                <span className={`${isDense ? 'text-[8px] sm:text-[9px]' : 'text-[10px]'} text-slate-500 truncate max-w-full mt-0.5`}>
+                <div className="sm:hidden mt-1 flex items-center justify-center">
+                  <TeamLogoImg
+                    src={oppLogo}
+                    name={oppAbbr || g.opponent || '?'}
+                    className={isDense ? 'w-4 h-4' : 'w-5 h-5'}
+                  />
+                </div>
+                <span className={`hidden sm:inline ${isDense ? 'text-[9px]' : 'text-[10px]'} text-slate-500 truncate max-w-full mt-0.5`}>
                   {g.opponent}
                 </span>
               </div>
