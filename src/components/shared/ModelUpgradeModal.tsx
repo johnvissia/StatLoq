@@ -87,14 +87,14 @@ export function ModelUpgradeModal({ isOpen, onClose, onUpgrade }: ModelUpgradeMo
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm px-3 py-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] animate-in fade-in duration-150"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="model-upgrade-modal-title"
     >
       <div
-        className="relative w-full max-w-2xl rounded-xl border border-slate-800 bg-[#0b101b] text-slate-100 shadow-2xl overflow-hidden"
+        className="relative flex flex-col w-full max-w-[540px] max-h-[calc(100dvh_-_2rem_-_env(safe-area-inset-top)_-_env(safe-area-inset-bottom))] rounded-xl border border-slate-800 bg-[#0b101b] text-slate-100 shadow-2xl overflow-hidden"
         onClick={e => e.stopPropagation()}
       >
         {/* Top-right close button */}
@@ -102,37 +102,39 @@ export function ModelUpgradeModal({ isOpen, onClose, onUpgrade }: ModelUpgradeMo
           type="button"
           onClick={onClose}
           aria-label="Close upgrade modal"
-          className="absolute top-4 right-4 rounded-md p-1.5 text-slate-400 hover:text-white hover:bg-slate-800/70 transition-colors"
+          className="absolute top-3 right-3 z-10 rounded-md p-1.5 text-slate-400 hover:text-white hover:bg-slate-800/70 transition-colors"
         >
           <X className="h-4 w-4" />
         </button>
 
         {/* Header */}
-        <div className="px-6 pt-6 pb-5 pr-12 border-b border-slate-800/80">
+        <div className="shrink-0 px-4 sm:px-5 pt-4 pb-3 pr-11 border-b border-slate-800/80">
           <h2
             id="model-upgrade-modal-title"
-            className="text-xl sm:text-2xl font-semibold tracking-tight text-white"
+            className="text-lg sm:text-xl font-semibold tracking-tight text-white"
           >
             Unlock Model Access
           </h2>
-          <p className="mt-1.5 text-sm text-slate-400 leading-relaxed max-w-xl">
+          <p className="mt-1 text-xs sm:text-[13px] text-slate-400 leading-snug">
             Get proprietary model predictions across 4 major leagues and real-time player prop value tracking.
           </p>
         </div>
 
         {/* Comparison Table */}
-        <div className="px-4 sm:px-6 py-5 overflow-x-auto">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-5 py-3">
           <table className="w-full border-separate border-spacing-0 text-left">
             <thead>
               <tr>
-                <th className="pb-3 pr-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <th className="pb-2 pr-2 sm:pr-4 text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                   Feature
                 </th>
-                <th className="pb-3 px-3 text-center text-[11px] font-semibold uppercase tracking-wider text-slate-400 whitespace-nowrap w-[108px]">
-                  Regular (Free)
+                <th className="pb-2 px-1.5 sm:px-2.5 text-center text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-slate-400 whitespace-nowrap w-[48px] sm:w-[100px]">
+                  <span className="sm:hidden">Free</span>
+                  <span className="hidden sm:inline">Regular (Free)</span>
                 </th>
-                <th className="pt-2 pb-3 px-3 text-center text-[11px] font-semibold uppercase tracking-wider text-emerald-300 whitespace-nowrap w-[108px] rounded-t-lg border-t border-x border-emerald-500/30 bg-emerald-500/[0.08]">
-                  Pro (Paid)
+                <th className="pt-1.5 pb-2 px-1.5 sm:px-2.5 text-center text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-emerald-300 whitespace-nowrap w-[48px] sm:w-[92px] rounded-t-lg border-t border-x border-emerald-500/30 bg-emerald-500/[0.08]">
+                  <span className="sm:hidden">Pro</span>
+                  <span className="hidden sm:inline">Pro (Paid)</span>
                 </th>
               </tr>
             </thead>
@@ -142,12 +144,12 @@ export function ModelUpgradeModal({ isOpen, onClose, onUpgrade }: ModelUpgradeMo
                 return (
                   <tr key={row.feature}>
                     <td
-                      className={`py-3 pr-4 align-middle ${
+                      className={`py-2 sm:py-2.5 pr-2 sm:pr-4 align-middle ${
                         isLast ? '' : 'border-b border-slate-800/70'
                       }`}
                     >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium text-slate-100">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[13px] font-medium text-slate-100 leading-snug">
                           {row.feature}
                         </span>
                         {row.previewBadge && (
@@ -156,13 +158,13 @@ export function ModelUpgradeModal({ isOpen, onClose, onUpgrade }: ModelUpgradeMo
                           </span>
                         )}
                       </div>
-                      <p className="mt-0.5 text-xs text-slate-400 leading-snug">
+                      <p className="mt-0.5 text-[11px] sm:text-xs text-slate-400 leading-snug">
                         {row.description}
                       </p>
                     </td>
 
                     <td
-                      className={`py-3 px-3 text-center align-middle ${
+                      className={`py-2 sm:py-2.5 px-1.5 sm:px-2.5 text-center align-middle ${
                         isLast ? '' : 'border-b border-slate-800/70'
                       }`}
                     >
@@ -180,7 +182,7 @@ export function ModelUpgradeModal({ isOpen, onClose, onUpgrade }: ModelUpgradeMo
                     </td>
 
                     <td
-                      className={`py-3 px-3 text-center align-middle border-x border-emerald-500/30 bg-emerald-500/[0.06] ${
+                      className={`py-2 sm:py-2.5 px-1.5 sm:px-2.5 text-center align-middle border-x border-emerald-500/30 bg-emerald-500/[0.06] ${
                         isLast
                           ? 'border-b rounded-b-lg'
                           : 'border-b border-b-emerald-500/15'
@@ -207,15 +209,15 @@ export function ModelUpgradeModal({ isOpen, onClose, onUpgrade }: ModelUpgradeMo
         </div>
 
         {/* Footer / CTA */}
-        <div className="px-6 pb-6 pt-2 flex flex-col items-center gap-2">
+        <div className="shrink-0 px-4 sm:px-5 pb-4 pt-2.5 border-t border-slate-800/80 flex flex-col items-center gap-1.5">
           <button
             type="button"
             onClick={onUpgrade}
-            className="w-full h-11 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-semibold tracking-tight transition-colors shadow-[0_0_20px_rgba(16,185,129,0.22)] focus:outline-none focus:ring-2 focus:ring-emerald-400/60 focus:ring-offset-2 focus:ring-offset-[#0b101b]"
+            className="w-full h-10 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-semibold tracking-tight transition-colors shadow-[0_0_20px_rgba(16,185,129,0.22)] focus:outline-none focus:ring-2 focus:ring-emerald-400/60 focus:ring-offset-2 focus:ring-offset-[#0b101b]"
           >
             Upgrade to Pro
           </button>
-          <p className="text-xs text-slate-500">Cancel anytime</p>
+          <p className="text-[11px] text-slate-500">Cancel anytime</p>
         </div>
       </div>
     </div>

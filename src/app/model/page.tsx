@@ -10,8 +10,11 @@ import {
   Check,
   Loader2,
   Calculator,
+  TrendingUp,
 } from 'lucide-react';
 import { normalizeTeamName } from '@/lib/team-names';
+import { nbaTeamNameToAbbreviation } from '@/lib/nba-data';
+import { nflTeamNameToAbbreviation } from '@/lib/nfl-data';
 import { fetchLiveModelPrediction } from '@/lib/model-predictions-client';
 import { GameDetailSheet } from '@/components/dashboard/GameDetailSheet';
 import { ProLockGate } from '@/components/shared/ProLockGate';
@@ -46,6 +49,17 @@ function getTeamAbbrShort(name: string): string {
   if (parts.length === 0) return '';
   if (parts.length === 1) return parts[0].slice(0, 3).toUpperCase();
   return parts[0].slice(0, 3).toUpperCase();
+}
+
+function getLeagueTeamCode(name: string, sport: SupportedSport): string {
+  const trimmed = (name || '').trim();
+  if (sport === 'NBA' && nbaTeamNameToAbbreviation[trimmed]) {
+    return nbaTeamNameToAbbreviation[trimmed];
+  }
+  if (sport === 'NFL' && nflTeamNameToAbbreviation[trimmed]) {
+    return nflTeamNameToAbbreviation[trimmed];
+  }
+  return getTeamAbbrShort(trimmed);
 }
 
 function formatLine(val: number | null | undefined, decimals = false): string {
@@ -390,13 +404,41 @@ function ModelPageContent() {
   };
 
   return (
-    <div className="container mx-auto p-4 md:p-6 max-w-5xl space-y-4">
-      {/* Clean Single Header Row: Title | Sport Tabs + Hide Locked Toggle */}
-      <header className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-slate-800/80">
-        <h1 className="text-xl font-bold tracking-tight text-white shrink-0">Model Rankings</h1>
+    <div className="container mx-auto px-2.5 sm:px-4 py-3 md:p-6 max-w-5xl space-y-3.5 md:space-y-4">
+      {/* Header: Title + Subtitle (mobile) | Sport Tabs + Hide Locked Toggle */}
+      <header className="flex flex-col md:flex-row md:items-center justify-between gap-3 md:pb-4 md:border-b md:border-slate-800/80">
+        <div className="flex items-start justify-between gap-3 shrink-0">
+          <div>
+            <h1 className="text-[22px] md:text-xl font-bold tracking-tight text-white leading-tight">
+              Model Rankings
+            </h1>
+            <p className="md:hidden text-xs text-slate-400 mt-0.5">
+              Ranked by Model Edge · {selectedSport}
+            </p>
+          </div>
+          {selectedSport !== 'NHL' && lockedCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setHideLocked(v => !v)}
+              aria-pressed={hideLocked}
+              className={`md:hidden h-8 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                hideLocked
+                  ? 'bg-teal-500/15 border-teal-400/50 text-teal-200'
+                  : 'bg-[#0c131c] border-white/10 text-slate-400'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full transition-colors ${
+                  hideLocked ? 'bg-teal-300' : 'bg-slate-600'
+                }`}
+              />
+              <span>Hide Locked</span>
+            </button>
+          )}
+        </div>
 
         <div className="flex items-center gap-3 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <div className="inline-flex items-center bg-[#0f121b] p-0.5 rounded-lg border border-slate-800/90 shrink-0">
+          <div className="inline-flex items-center bg-[#0c131c] md:bg-[#0f121b] p-1 md:p-0.5 rounded-xl md:rounded-lg border border-white/[0.08] md:border-slate-800/90 shrink-0 gap-0.5">
             {sportsList.map(sport => {
               const active = selectedSport === sport;
               return (
@@ -415,8 +457,10 @@ function ModelPageContent() {
                     setSelectedSport(sport);
                     window.history.replaceState(null, '', `/model?sport=${sport}`);
                   }}
-                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
-                    active ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                  className={`px-3.5 md:px-3 py-1.5 rounded-lg md:rounded-md text-xs font-semibold transition-all whitespace-nowrap ${
+                    active
+                      ? 'bg-gradient-to-r from-[#01BDC6] to-[#0ea5b7] md:bg-none md:bg-indigo-600 text-slate-950 md:text-white font-bold md:font-semibold shadow-[0_0_12px_rgba(1,189,198,0.28)] md:shadow-none'
+                      : 'text-slate-300 md:text-slate-400 hover:text-white md:hover:text-slate-200'
                   }`}
                 >
                   {sport}
@@ -430,7 +474,7 @@ function ModelPageContent() {
               type="button"
               onClick={() => setHideLocked(v => !v)}
               aria-pressed={hideLocked}
-              className={`h-[34px] px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+              className={`hidden md:inline-flex h-[34px] px-3 rounded-lg border text-xs font-medium items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
                 hideLocked
                   ? 'bg-indigo-600/15 border-indigo-500/60 text-indigo-200'
                   : 'bg-[#0f121b] border-slate-800/90 text-slate-400 hover:text-slate-200 hover:border-slate-700'
@@ -476,8 +520,324 @@ function ModelPageContent() {
           )}
         </div>
       ) : (
-        /* Tight 5-Column Plain-English Table */
-        <div className="rounded-xl border border-slate-800/90 bg-[#0f121b] overflow-hidden">
+        <>
+        {/* Mobile (< md): Ranked Model Cards matching compact 4-column layout */}
+        <div className="md:hidden rounded-2xl border border-white/[0.08] bg-[#0c131c]/95 overflow-hidden shadow-xl">
+          <div className="grid grid-cols-[minmax(0,1.35fr)_minmax(0,0.9fr)_auto_auto] items-center gap-2 px-3 py-2.5 bg-[#101822] border-b border-white/[0.07] text-[9px] font-bold uppercase tracking-wider text-slate-400">
+            <div>Rank / Matchup</div>
+            <div className="text-center leading-tight">Line (Vegas vs Model)</div>
+            <div className="text-center w-[76px]">Edge</div>
+            <div className="text-center w-[58px]">Action</div>
+          </div>
+
+          <div className="divide-y divide-white/[0.06]">
+            {visiblePredictions.map((item, idx) => {
+              const pred = item.prediction?.prediction || {};
+              const comps = item.prediction?.components;
+              const isHomePick = pred.recommendedSide === item.game.homeTeam.name;
+              const isAwayPick = pred.recommendedSide === item.game.awayTeam.name;
+              const hasPick = Boolean(pred.recommendedSide && (isHomePick || isAwayPick));
+              const isLocked = Boolean(item.prediction?.isLocked);
+
+              const marketSpread = pred.marketSpread;
+              const projectedSpread = pred.projectedSpread;
+              const hasMarketSpread =
+                marketSpread !== null &&
+                marketSpread !== undefined &&
+                Number.isFinite(Number(marketSpread));
+
+              const vegasOnPick = hasMarketSpread
+                ? isAwayPick
+                  ? -Number(marketSpread)
+                  : Number(marketSpread)
+                : null;
+              const projOnPick = Number.isFinite(Number(projectedSpread))
+                ? isAwayPick
+                  ? -Number(projectedSpread)
+                  : Number(projectedSpread)
+                : null;
+
+              const pointsEdge =
+                hasMarketSpread && projOnPick !== null && vegasOnPick !== null
+                  ? Math.abs(Number(marketSpread) - Number(projectedSpread))
+                  : null;
+
+              const zScoreNum = Number(pred.zScore);
+              const hasZ = Number.isFinite(zScoreNum);
+              const isPositivePlay = hasPick && pointsEdge !== null && pointsEdge > 0;
+              const isTopEdge = isPositivePlay && (idx < 2 || (pointsEdge !== null && pointsEdge >= 8));
+
+              const isExpanded = expandedGameId === item.game.id;
+              const showAllInjuries = expandedInjuriesIds.has(item.game.id);
+              const { all: allInjuries } = extractInjuriesByTeam(item, liveInjuriesMap);
+              const displayedInjuries = showAllInjuries ? allInjuries : allInjuries.slice(0, 4);
+
+              const awayCode = getLeagueTeamCode(item.game.awayTeam.name, selectedSport);
+              const homeCode = getLeagueTeamCode(item.game.homeTeam.name, selectedSport);
+              const marketId = `${item.game.oddsApiId || item.game.id}_spread`;
+              const isInSlip = picks.some(p => p.marketId === marketId);
+
+              const awayProjPts = Number(comps?.away?.finalTPR);
+              const homeProjPts = Number(comps?.home?.finalTPR);
+              const hasProjScore =
+                Number.isFinite(awayProjPts) &&
+                Number.isFinite(homeProjPts) &&
+                awayProjPts > 0 &&
+                homeProjPts > 0;
+
+              const pickWinProb = isHomePick
+                ? Number(pred.homeWinProb)
+                : isAwayPick
+                  ? Number(pred.awayWinProb)
+                  : Number(pred.homeWinProb);
+              const hasWinProb = Number.isFinite(pickWinProb) && pickWinProb > 0 && pickWinProb < 100;
+
+              return (
+                <div
+                  key={`m-${item.game.id}`}
+                  className={isLocked ? 'opacity-60' : undefined}
+                >
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    aria-expanded={isExpanded}
+                    onClick={() => setExpandedGameId(isExpanded ? null : item.game.id)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setExpandedGameId(isExpanded ? null : item.game.id);
+                      }
+                    }}
+                    className={`grid grid-cols-[minmax(0,1.35fr)_minmax(0,0.9fr)_auto_auto] items-center gap-2 px-3 py-3 transition-colors cursor-pointer ${
+                      isExpanded ? 'bg-white/[0.04]' : 'active:bg-white/[0.03]'
+                    }`}
+                  >
+                    {/* Rank + Logos + Matchup */}
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`h-6 min-w-[26px] px-1 rounded-md border text-[10px] font-bold tabular-nums inline-flex items-center justify-center shrink-0 ${
+                          isPositivePlay
+                            ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                            : 'border-white/10 bg-white/[0.04] text-slate-400'
+                        }`}
+                      >
+                        #{idx + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 mb-0.5">
+                          {item.game.awayTeam.logo && (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={item.game.awayTeam.logo}
+                              alt=""
+                              className="w-5 h-5 object-contain shrink-0"
+                            />
+                          )}
+                          {item.game.homeTeam.logo && (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={item.game.homeTeam.logo}
+                              alt=""
+                              className="w-5 h-5 object-contain shrink-0"
+                            />
+                          )}
+                        </div>
+                        <div className="text-[12px] font-bold text-white leading-tight truncate">
+                          {awayCode} @ {homeCode}
+                        </div>
+                        <div className="text-[10px] text-slate-400 tabular-nums truncate mt-0.5">
+                          {isLocked ? (
+                            <span className="inline-flex items-center gap-1">
+                              <Lock className="w-2.5 h-2.5" />
+                              Locked
+                            </span>
+                          ) : (
+                            formatGameStart(item.game.startTime)
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Vegas vs Model */}
+                    <div className="text-[10px] tabular-nums leading-snug text-center">
+                      <div className="text-slate-400 whitespace-nowrap">
+                        Vegas{' '}
+                        <span className="font-mono font-semibold text-white ml-0.5">
+                          {vegasOnPick !== null ? formatLine(vegasOnPick) : '—'}
+                        </span>
+                      </div>
+                      <div className="text-slate-400 whitespace-nowrap mt-0.5">
+                        Model{' '}
+                        <span className="font-mono font-semibold text-slate-200 ml-0.5">
+                          {projOnPick !== null ? formatLine(projOnPick, true) : '—'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Edge Pill */}
+                    <div className="w-[76px] flex justify-center">
+                      {pointsEdge !== null ? (
+                        <span
+                          className={`inline-flex items-center justify-center gap-0.5 rounded-full border px-2 py-1 text-[10px] font-bold tabular-nums whitespace-nowrap ${
+                            isTopEdge
+                              ? 'border-emerald-400/55 bg-emerald-500/15 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.22)]'
+                              : isPositivePlay
+                                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                                : 'border-white/10 bg-white/[0.04] text-slate-400'
+                          }`}
+                        >
+                          {isTopEdge && <TrendingUp className="w-2.5 h-2.5 shrink-0" />}
+                          <span>
+                            {isPositivePlay ? '+' : ''}
+                            {pointsEdge.toFixed(1)} pts
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-slate-600">—</span>
+                      )}
+                    </div>
+
+                    {/* Action Button */}
+                    <div
+                      className="w-[58px] flex justify-end"
+                      onClick={e => e.stopPropagation()}
+                    >
+                      {hasPick && vegasOnPick !== null && !isLocked ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleAddToSlip(item, pred.recommendedSide, vegasOnPick, isHomePick)
+                          }
+                          className={`h-7 w-[58px] rounded-lg text-[10px] font-bold inline-flex items-center justify-center gap-0.5 transition-all whitespace-nowrap ${
+                            isInSlip
+                              ? 'bg-emerald-500/15 border border-emerald-400/45 text-emerald-300'
+                              : isTopEdge
+                                ? 'bg-gradient-to-r from-[#01BDC6] to-[#12d6c5] text-slate-950 shadow-[0_0_10px_rgba(1,189,198,0.28)]'
+                                : 'bg-white/[0.06] border border-white/15 text-slate-100 active:bg-white/[0.12]'
+                          }`}
+                        >
+                          {isInSlip ? (
+                            <>
+                              <Check className="w-3 h-3 shrink-0" />
+                              <span>Added</span>
+                            </>
+                          ) : (
+                            <>
+                              <Plus className="w-3 h-3 shrink-0" />
+                              <span>Slip</span>
+                            </>
+                          )}
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-slate-600 w-[58px] h-7 inline-flex items-center justify-center">
+                          —
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Mobile Expanded Details */}
+                  {isExpanded && (
+                    <div className="bg-[#080d14] border-t border-white/[0.06] px-3.5 py-3 space-y-3 text-xs">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                            Model Pick
+                          </span>
+                          <span className="font-semibold text-white">
+                            {hasPick
+                              ? `${pred.recommendedSide}${vegasOnPick !== null ? ` ${formatLine(vegasOnPick)}` : ''}`
+                              : 'No Play'}
+                          </span>
+                        </div>
+                        {hasProjScore && (
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-400">Projected Score</span>
+                            <span className="font-mono font-medium text-slate-100 tabular-nums">
+                              {awayCode} {awayProjPts.toFixed(1)} – {homeProjPts.toFixed(1)} {homeCode}
+                            </span>
+                          </div>
+                        )}
+                        {hasWinProb && (
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-400">
+                              Win Prob ({hasPick ? getLeagueTeamCode(pred.recommendedSide, selectedSport) : homeCode})
+                            </span>
+                            <span className="font-mono font-medium text-slate-100 tabular-nums">
+                              {pickWinProb.toFixed(0)}%
+                            </span>
+                          </div>
+                        )}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-400">Z-Score</span>
+                          <span className="font-mono font-medium text-slate-200 tabular-nums">
+                            {hasZ ? `${zScoreNum > 0 ? '+' : ''}${zScoreNum.toFixed(2)}` : '—'}
+                          </span>
+                        </div>
+                        {item.prediction?.trace && (
+                          <button
+                            type="button"
+                            onClick={e => {
+                              e.stopPropagation();
+                              setDetailItem(item);
+                            }}
+                            className="pt-1 inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-300"
+                          >
+                            <Calculator className="w-3 h-3" />
+                            <span>View full breakdown</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="border-t border-white/[0.06] pt-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                            Key Injuries ({allInjuries.length})
+                          </span>
+                          {allInjuries.length > 4 && (
+                            <button
+                              type="button"
+                              onClick={e => {
+                                e.stopPropagation();
+                                toggleShowAllInjuries(item.game.id);
+                              }}
+                              className="text-[11px] font-medium text-teal-300"
+                            >
+                              {showAllInjuries ? 'Show less' : `View all`}
+                            </button>
+                          )}
+                        </div>
+                        {displayedInjuries.length === 0 ? (
+                          <p className="text-[11px] text-slate-500">No key injuries reported.</p>
+                        ) : (
+                          displayedInjuries.map((inj, i) => (
+                            <div
+                              key={`m-inj-${inj.team}-${inj.name}-${i}`}
+                              className="flex items-center justify-between gap-2 text-[11px]"
+                            >
+                              <div className="min-w-0 truncate text-slate-200">
+                                <span className="font-mono text-[10px] text-slate-500 mr-1.5">
+                                  {getLeagueTeamCode(inj.team, selectedSport)}
+                                </span>
+                                <span>{inj.name}</span>
+                              </div>
+                              <span className="text-rose-400/90 shrink-0">
+                                {inj.status || inj.impact}
+                              </span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Desktop (md+): Tight 5-Column Plain-English Table */}
+        <div className="hidden md:block rounded-xl border border-slate-800/90 bg-[#0f121b] overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
@@ -893,6 +1253,7 @@ function ModelPageContent() {
             </table>
           </div>
         </div>
+        </>
       )}
 
       {detailItem?.prediction?.trace && (

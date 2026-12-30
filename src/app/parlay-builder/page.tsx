@@ -93,6 +93,13 @@ import {
 } from '@/lib/nfl-matchup';
 import { JerseyBadge, PlayerTrendPanel, TeamLogoImg } from '@/components/props/PropRowPrimitives';
 import {
+  MobileParlayHeader,
+  ParlayMultiplierGauge,
+  MobileParlayChain,
+  MobileParlayDock,
+  MobileParlayStickyCta,
+} from '@/components/parlay/MobileParlayView';
+import {
   type HitRateFilter,
   type CustomHitRate,
   type PropTypeFilter,
@@ -433,6 +440,7 @@ export default function ParlayBuilderPage() {
   const [includeUnders, setIncludeUnders] = useState<boolean>(false);
   const [moreOptionsOpen, setMoreOptionsOpen] = useState<boolean>(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
+  const [wager, setWager] = useState<number>(20);
   const [showQualifyingPool, setShowQualifyingPool] = useState<boolean>(false);
   const [poolSort, setPoolSort] = useState<CandidateSortMode>('ev');
   const [gamesOpen, setGamesOpen] = useState(false);
@@ -1747,6 +1755,13 @@ export default function ParlayBuilderPage() {
     [currentLegs]
   );
   const combinedDecimalDisplay = combinedDecimal.toFixed(2);
+  const combinedAmerican = useMemo(() => {
+    if (currentLegs.length === 0 || combinedDecimal <= 1.0001) return 0;
+    return combinedDecimal >= 2
+      ? Math.round((combinedDecimal - 1) * 100)
+      : Math.round(-100 / (combinedDecimal - 1));
+  }, [currentLegs.length, combinedDecimal]);
+  const mobileFilterSummary = `${hitRateFilter === 'custom' ? `${customHitRate.minHits}/${customHitRate.windowGames}` : hitRateFilter}${selectedDates.length > 0 ? ` · ${selectedDates.length}d` : ''}${selectedGames.length > 0 ? ` · ${selectedGames.length}g` : ''}${selectedStats.length > 0 ? ` · ${selectedStats.length}s` : ''}`;
 
   const unlockedCount = currentLegs.filter(l => !lockedIds.has(l.id)).length;
   const lockedCount = currentLegs.length - unlockedCount;
@@ -1817,9 +1832,17 @@ export default function ParlayBuilderPage() {
   const replacingLeg = replaceLegIdx !== null ? currentLegs[replaceLegIdx] : null;
 
   return (
-    <div className="container mx-auto px-2.5 sm:px-4 py-3 sm:py-5 md:px-6 md:py-7 max-w-6xl space-y-3 sm:space-y-6">
-      {/* Minimalist Header */}
-      <header className="flex items-center justify-between gap-4 pb-2.5 sm:pb-4 border-b border-white/5">
+    <div className="container mx-auto px-2.5 sm:px-4 py-1 sm:py-5 md:px-6 md:py-7 max-w-6xl space-y-3 sm:space-y-6">
+      {/* Mobile Header (< lg) */}
+      <MobileParlayHeader
+        trendsLoading={trendsLoading}
+        trendsProgress={trendsProgress}
+        unlockedCount={unlockedCount}
+        onReroll={() => runGenerate({ keepLocks: true, preferRandomness: true })}
+      />
+
+      {/* Minimalist Desktop Header (lg+) */}
+      <header className="hidden lg:flex items-center justify-between gap-4 pb-4 border-b border-white/5">
         <div className="flex items-center gap-3 min-w-0">
           <Link
             href="/player-props"
@@ -1848,12 +1871,43 @@ export default function ParlayBuilderPage() {
         </div>
       </header>
 
+      {/* Mobile Filters Slide-Up Backdrop */}
+      {mobileFiltersOpen && (
+        <button
+          type="button"
+          aria-label="Close filters"
+          onClick={() => setMobileFiltersOpen(false)}
+          className="lg:hidden fixed inset-0 z-40 bg-black/65 backdrop-blur-[2px]"
+        />
+      )}
+
       {/* Modern 2-Column Desktop Layout: Left Filter Panel | Right Parlay + Pool */}
       <div className="grid grid-cols-1 lg:grid-cols-[304px_minmax(0,1fr)] gap-3 sm:gap-6 items-start">
-        {/* LEFT RAIL: Clean Elevated Controls */}
-        <aside className="lg:sticky lg:top-16 rounded-xl bg-white/[0.025] p-3 sm:p-5 space-y-3 sm:space-y-5">
-          {/* Target Payout */}
-          <div className="space-y-2.5">
+        {/* LEFT RAIL (Desktop) / Slide-Up Filters Drawer (Mobile) */}
+        <aside
+          className={`${
+            mobileFiltersOpen
+              ? 'fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-50 max-h-[75dvh] overflow-y-auto overscroll-contain rounded-t-2xl border-t border-white/15 bg-[#0c141a] p-4 pb-6 shadow-2xl space-y-3'
+              : 'hidden'
+          } lg:block lg:static lg:inset-auto lg:z-auto lg:max-h-none lg:overflow-visible lg:rounded-xl lg:border-0 lg:sticky lg:top-16 lg:bg-white/[0.025] lg:p-5 lg:shadow-none lg:space-y-5`}
+        >
+          {/* Mobile Filters Sheet Header */}
+          <div className="lg:hidden flex items-center justify-between pb-2.5 border-b border-white/10">
+            <span className="inline-flex items-center gap-2 text-sm font-bold text-white">
+              <SlidersHorizontal className="h-4 w-4 text-teal-300" />
+              Filters
+            </span>
+            <button
+              type="button"
+              onClick={() => setMobileFiltersOpen(false)}
+              className="h-8 px-3 rounded-lg bg-emerald-400 text-slate-950 text-xs font-bold"
+            >
+              Done
+            </button>
+          </div>
+
+          {/* Target Payout (Desktop rail; mobile uses big-button dock below chain) */}
+          <div className="hidden lg:block space-y-2.5">
             <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400 block">
               Target Payout
             </span>
@@ -1906,8 +1960,8 @@ export default function ParlayBuilderPage() {
             </div>
           </div>
 
-          {/* Number of Picks */}
-          <div className="space-y-2 sm:space-y-2.5 pt-3 sm:pt-4 border-t border-white/5">
+          {/* Number of Picks (Desktop rail; mobile uses big-button dock below chain) */}
+          <div className="hidden lg:block space-y-2 sm:space-y-2.5 pt-3 sm:pt-4 border-t border-white/5">
             <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400 block">
               Picks
             </span>
@@ -1955,37 +2009,8 @@ export default function ParlayBuilderPage() {
             </div>
           </div>
 
-          {/* Compact Mobile Filters Drawer Toggle (Desktop always expanded) */}
-          <div className="sm:hidden pt-2.5 border-t border-white/5">
-            <button
-              type="button"
-              onClick={() => setMobileFiltersOpen(v => !v)}
-              aria-expanded={mobileFiltersOpen}
-              className="w-full h-9 px-3 rounded-lg bg-white/[0.04] hover:bg-white/[0.07] border border-white/5 text-xs font-medium text-slate-200 flex items-center justify-between gap-2 transition-colors"
-            >
-              <span className="inline-flex items-center gap-2 min-w-0">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span>Filters</span>
-                <span className="text-[11px] text-slate-400 truncate">
-                  · {hitRateFilter === 'custom' ? `${customHitRate.minHits}/${customHitRate.windowGames}` : hitRateFilter}
-                  {selectedDates.length > 0 ? ` · ${selectedDates.length}d` : ''}
-                  {selectedGames.length > 0 ? ` · ${selectedGames.length}g` : ''}
-                  {selectedStats.length > 0 ? ` · ${selectedStats.length}s` : ''}
-                </span>
-              </span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 text-slate-500 shrink-0 transition-transform duration-150 ${
-                  mobileFiltersOpen ? 'rotate-180 text-slate-300' : ''
-                }`}
-              />
-            </button>
-          </div>
-
-          <div
-            className={`${
-              mobileFiltersOpen ? 'block' : 'hidden'
-            } sm:block space-y-3 sm:space-y-5`}
-          >
+          {/* Filters container (always visible inside mobile sheet & desktop rail) */}
+          <div className="block space-y-3 sm:space-y-5">
           {/* Player Hit Rate */}
           <div className="space-y-2 sm:space-y-2.5 pt-3 sm:pt-4 border-t border-white/5">
             <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400 block">
@@ -2850,7 +2875,54 @@ export default function ParlayBuilderPage() {
               )}
             </div>
           ) : (
-            <div className="rounded-xl bg-white/[0.025] sm:overflow-hidden">
+            <>
+              {/* Mobile (< lg): Glowing Radial Multiplier Gauge + Chain Cards (No 5/5 L5, Jerseys, No Add Leg) */}
+              <div className="lg:hidden space-y-3.5">
+                <ParlayMultiplierGauge
+                  combinedDecimal={combinedDecimal}
+                  combinedDecimalDisplay={combinedDecimalDisplay}
+                  combinedAmerican={combinedAmerican}
+                  formatOdds={formatOdds}
+                  targetMultiplier={targetMultiplier}
+                  legCount={currentLegs.length}
+                  targetLegCount={legCount}
+                  withinTolerance={Boolean(matchResult?.withinTolerance)}
+                  wager={wager}
+                  onWagerChange={setWager}
+                />
+
+                <MobileParlayChain
+                  currentLegs={currentLegs}
+                  matchResult={matchResult}
+                  lockedIds={lockedIds}
+                  expandedLegId={expandedLegId}
+                  isPro={isPro}
+                  trendBarCount={
+                    hitRateFilter === 'custom'
+                      ? customHitRate.windowGames
+                      : hitRateFilter === '8/10+' || hitRateFilter === '9/10+'
+                        ? 10
+                        : 5
+                  }
+                  formatOdds={formatOdds}
+                  formatShortMatchup={formatShortMatchup}
+                  getUnderTrapOpp={getUnderTrapOpp}
+                  underTrapCount={underTrapCount}
+                  onToggleExpand={legId => setExpandedLegId(expandedLegId === legId ? null : legId)}
+                  onToggleLock={toggleLock}
+                  onReplace={idx => {
+                    setReplaceLegIdx(idx);
+                    setReplaceSearch('');
+                    setReplaceSort(isPro ? 'ev' : 'hit_rate');
+                  }}
+                  unlockedCount={unlockedCount}
+                  lockedCount={lockedCount}
+                  onReroll={() => runGenerate({ keepLocks: true, preferRandomness: true })}
+                />
+              </div>
+
+              {/* Desktop (lg+): Existing Minimalist Parlay Card */}
+              <div className="hidden lg:block rounded-xl bg-white/[0.025] sm:overflow-hidden">
               {/* Minimalist Result Header */}
               <div className="px-3 sm:px-5 py-3 sm:py-4 border-b border-white/5 flex flex-wrap items-baseline justify-between gap-2 sm:gap-3 rounded-t-xl">
                 <div className="flex items-center gap-3 flex-wrap">
@@ -3201,7 +3273,36 @@ export default function ParlayBuilderPage() {
                   <span>Add All to Slip</span>
                 </button>
               </div>
-            </div>
+              </div>
+            </>
+          )}
+
+          {/* Mobile (< lg): Big-Button Target Payout & Pick Count Dock */}
+          <MobileParlayDock
+            targetMultiplier={targetMultiplier}
+            isCustomMultiplierActive={isCustomMultiplierActive}
+            customInput={customInput}
+            onSelectPresetMultiplier={handleSelectPresetMultiplier}
+            onCustomMultiplierChange={handleCustomMultiplierChange}
+            legCount={legCount}
+            isCustomLegCountActive={isCustomLegCountActive}
+            customLegInput={customLegInput}
+            onSelectLegCount={handleSelectLegCount}
+            onCustomLegCountChange={handleCustomLegCountChange}
+            filterSummary={mobileFilterSummary}
+            filtersOpen={mobileFiltersOpen}
+            onToggleFilters={() => setMobileFiltersOpen(v => !v)}
+          />
+
+          {/* Mobile (< lg): Sticky Cyan-to-Emerald Add Parlay CTA */}
+          {!isInitialLoading && currentLegs.length > 0 && (
+            <MobileParlayStickyCta
+              legCount={currentLegs.length}
+              combinedDecimal={combinedDecimal}
+              combinedDecimalDisplay={combinedDecimalDisplay}
+              wager={wager}
+              onAddAll={handleAddAllToSlip}
+            />
           )}
 
           {/* Standalone Browse All Matching Picks */}

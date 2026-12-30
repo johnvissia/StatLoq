@@ -403,17 +403,17 @@ function JerseyBadge({ meta, fallbackLogo }: { meta?: PlayerMeta; fallbackLogo?:
   const jerseyNum = meta?.jersey ? String(meta.jersey).slice(0, 2) : '';
 
   return (
-    <div className="relative w-10 h-10 shrink-0 flex items-center justify-center">
+    <div className="relative w-12 h-12 sm:w-11 sm:h-11 shrink-0 flex items-center justify-center">
       <div
-        style={{ backgroundColor: `${jerseyFill}1f`, borderColor: `${jerseyFill}66` }}
-        className="w-10 h-10 rounded-full border flex items-center justify-center overflow-hidden"
+        style={{ backgroundColor: `${jerseyFill}24`, borderColor: `${jerseyFill}7a` }}
+        className="w-12 h-12 sm:w-11 sm:h-11 rounded-full border flex items-center justify-center overflow-hidden"
       >
-        <svg viewBox="0 0 36 36" className="w-7 h-7" aria-hidden="true">
+        <svg viewBox="0 0 36 36" className="w-9 h-9 sm:w-8 sm:h-8" aria-hidden="true">
           <path
             d="M11 6 L14.5 6 C15.2 8.2 16.4 9.2 18 9.2 C19.6 9.2 20.8 8.2 21.5 6 L25 6 L31 11.5 L27.2 15.5 L25 13.8 L25 30 L11 30 L11 13.8 L8.8 15.5 L5 11.5 Z"
             fill={jerseyFill}
             stroke={trimColor}
-            strokeWidth="1.35"
+            strokeWidth="1.4"
             strokeLinejoin="round"
           />
           <path
@@ -428,7 +428,7 @@ function JerseyBadge({ meta, fallbackLogo }: { meta?: PlayerMeta; fallbackLogo?:
               y="22.8"
               textAnchor="middle"
               fill={numColor}
-              fontSize="10.5"
+              fontSize={jerseyNum.length > 1 ? '10' : '11'}
               fontWeight="800"
               fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
             >
@@ -439,7 +439,7 @@ function JerseyBadge({ meta, fallbackLogo }: { meta?: PlayerMeta; fallbackLogo?:
       </div>
 
       {badgeLogo && !logoFailed && (
-        <div className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#0f121b] ring-1 ring-slate-700/90 flex items-center justify-center overflow-hidden p-[1px]">
+        <div className="absolute -bottom-0.5 -right-0.5 w-[22px] h-[22px] sm:w-[19px] sm:h-[19px] rounded-full bg-[#0b1118] ring-2 ring-[#0b1118] border border-slate-600/90 flex items-center justify-center overflow-hidden p-[2px]">
           <img
             src={badgeLogo}
             alt=""
@@ -1756,13 +1756,13 @@ export default function PlayerPropsPage() {
                 type="button"
                 className="flex items-center gap-2 px-3 py-2.5 min-h-[44px] rounded-xl bg-white/[0.03] hover:bg-slate-900/90 border border-slate-800/80 hover:border-slate-700 transition-colors min-w-0 max-w-full"
               >
-                <TeamLogoImg src={getTeamLogo(selectedGame.awayTeam, selectedGame.sport, findTeamLogo(selectedGame.awayTeam, logoIndex))} name={selectedGame.awayTeam} size="sm" />
+                <TeamLogoImg src={getTeamLogo(selectedGame.awayTeam, selectedGame.sport, findTeamLogo(selectedGame.awayTeam, logoIndex))} name={selectedGame.awayTeam} size="md" />
                 <span className="text-sm sm:text-base font-semibold text-white truncate">
                   {selectedGame.awayTeam}
                   <span className="text-slate-500 font-normal mx-1.5">@</span>
                   {selectedGame.homeTeam}
                 </span>
-                <TeamLogoImg src={getTeamLogo(selectedGame.homeTeam, selectedGame.sport, findTeamLogo(selectedGame.homeTeam, logoIndex))} name={selectedGame.homeTeam} size="sm" />
+                <TeamLogoImg src={getTeamLogo(selectedGame.homeTeam, selectedGame.sport, findTeamLogo(selectedGame.homeTeam, logoIndex))} name={selectedGame.homeTeam} size="md" />
                 <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
               </button>
             </PopoverTrigger>
@@ -1906,16 +1906,16 @@ export default function PlayerPropsPage() {
 
             {/* Clean Market Filter Tabs + Search Player */}
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-              {/* Mobile: Clean segmented mode switcher; show uniform grid only when Stats or Alts is selected */}
+              {/* Mobile: Pill-rounded segmented mode switcher matching sleek dark teal style */}
               <div className="lg:hidden space-y-2">
-                <div className="grid grid-flow-col auto-cols-fr gap-1 rounded-xl bg-[#0d1220] border border-white/[0.08] p-1">
+                <div className="grid grid-flow-col auto-cols-fr gap-1 rounded-full bg-[#0c131c] border border-white/[0.08] p-1">
                   <button
                     type="button"
                     onClick={() => setActiveMarketFilter('ALL')}
-                    className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                    className={`py-2 px-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
                       activeMarketFilter === 'ALL'
-                        ? 'bg-indigo-600 text-white shadow-sm'
-                        : 'text-slate-400 hover:text-white'
+                        ? 'bg-gradient-to-r from-[#01BDC6] to-[#0ea5b7] text-slate-950 font-bold shadow-[0_0_12px_rgba(1,189,198,0.28)]'
+                        : 'text-slate-300 hover:text-white'
                     }`}
                   >
                     All
@@ -1923,11 +1923,11 @@ export default function PlayerPropsPage() {
                   <button
                     type="button"
                     onClick={() => setActiveMarketFilter('MAIN_ONLY')}
-                    className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                    className={`py-2 px-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
                       activeMarketFilter === 'MAIN_ONLY' ||
                       mainMarketSections.some(s => s.marketKey === activeMarketFilter)
-                        ? 'bg-indigo-600 text-white shadow-sm'
-                        : 'text-slate-400 hover:text-white'
+                        ? 'bg-gradient-to-r from-[#01BDC6] to-[#0ea5b7] text-slate-950 font-bold shadow-[0_0_12px_rgba(1,189,198,0.28)]'
+                        : 'text-slate-300 hover:text-white'
                     }`}
                   >
                     Stats
@@ -1936,11 +1936,11 @@ export default function PlayerPropsPage() {
                     <button
                       type="button"
                       onClick={() => setActiveMarketFilter('ALT_ONLY')}
-                      className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                      className={`py-2 px-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
                         activeMarketFilter === 'ALT_ONLY' ||
                         altMarketSections.some(s => s.marketKey === activeMarketFilter)
-                          ? 'bg-indigo-600 text-white shadow-sm'
-                          : 'text-slate-400 hover:text-white'
+                          ? 'bg-gradient-to-r from-[#01BDC6] to-[#0ea5b7] text-slate-950 font-bold shadow-[0_0_12px_rgba(1,189,198,0.28)]'
+                          : 'text-slate-300 hover:text-white'
                       }`}
                     >
                       Alts
@@ -1954,10 +1954,10 @@ export default function PlayerPropsPage() {
                         setSelectedPlayerName(playersDirectory[0].playerName);
                       }
                     }}
-                    className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                    className={`py-2 px-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
                       activeMarketFilter === 'BY_PLAYER'
-                        ? 'bg-indigo-600 text-white shadow-sm'
-                        : 'text-slate-400 hover:text-white'
+                        ? 'bg-gradient-to-r from-[#01BDC6] to-[#0ea5b7] text-slate-950 font-bold shadow-[0_0_12px_rgba(1,189,198,0.28)]'
+                        : 'text-slate-300 hover:text-white'
                     }`}
                   >
                     Player
@@ -2104,20 +2104,20 @@ export default function PlayerPropsPage() {
               </div>
 
               <div className="relative w-full lg:w-44 shrink-0">
-                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-slate-400 lg:text-slate-500 absolute left-3 lg:left-2.5 top-1/2 -translate-y-1/2" />
                 <Input
                   value={playerSearch}
                   onChange={e => setPlayerSearch(e.target.value)}
-                  placeholder="Search player..."
-                  className="pl-8 pr-7 h-7 bg-[#0f121b] border-slate-800 text-[11px] rounded-md placeholder:text-slate-500"
+                  placeholder="Search player, team, prop..."
+                  className="pl-9 lg:pl-8 pr-8 lg:pr-7 h-10 lg:h-7 bg-[#0c131c] lg:bg-[#0f121b] border-white/[0.1] lg:border-slate-800 text-xs lg:text-[11px] rounded-xl lg:rounded-md placeholder:text-slate-400 lg:placeholder:text-slate-500"
                 />
                 {playerSearch && (
                   <button
                     type="button"
                     onClick={() => setPlayerSearch('')}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white"
+                    className="absolute right-2.5 lg:right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
                   >
-                    <X className="w-3 h-3" />
+                    <X className="w-3.5 h-3.5 lg:w-3 lg:h-3" />
                   </button>
                 )}
               </div>
@@ -2505,16 +2505,16 @@ export default function PlayerPropsPage() {
                                   <button
                                     type="button"
                                     onClick={() => setExpandedRowKey(isExpanded ? null : rowKey)}
-                                    className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-left group"
+                                    className="flex items-center gap-3 min-w-0 text-left group"
                                   >
                                     <JerseyBadge meta={meta} />
                                     <div className="min-w-0 flex-1">
                                       <div className="flex items-center gap-1.5">
-                                        <span className="text-sm font-semibold text-slate-100 group-hover:text-white truncate leading-tight">
+                                        <span className="text-[15px] font-bold sm:text-sm sm:font-semibold text-white sm:text-slate-100 group-hover:text-white truncate leading-tight">
                                           {row.playerName}
                                         </span>
                                         <BarChart3
-                                          className={`w-3.5 h-3.5 shrink-0 transition-colors ${
+                                          className={`hidden sm:inline w-3.5 h-3.5 shrink-0 transition-colors ${
                                             isExpanded
                                               ? 'text-indigo-400'
                                               : 'text-slate-600 group-hover:text-indigo-400'
@@ -2522,7 +2522,7 @@ export default function PlayerPropsPage() {
                                         />
                                       </div>
                                       {metaSub && (
-                                        <div className="text-[11px] text-slate-500 mt-0.5 leading-tight truncate">
+                                        <div className="text-xs sm:text-[11px] text-slate-400 sm:text-slate-500 mt-0.5 leading-tight truncate">
                                           {metaSub}
                                         </div>
                                       )}
@@ -2574,18 +2574,18 @@ export default function PlayerPropsPage() {
                                           key={tile.id}
                                           type="button"
                                           onClick={() => handleTileClick(row, section.baseLabel, tile)}
-                                          className={`shrink-0 ${row.tiles.length === 1 ? 'w-[86px] sm:w-[92px]' : 'w-[70px] sm:w-[92px]'} h-[56px] sm:h-[62px] rounded-lg border flex flex-col items-center justify-center px-1.5 sm:px-2 py-1.5 transition-all ${
+                                          className={`shrink-0 ${row.tiles.length === 1 ? 'w-[88px] sm:w-[92px]' : 'w-[72px] sm:w-[92px]'} h-[60px] sm:h-[62px] rounded-xl sm:rounded-lg border flex flex-col items-center justify-center px-1.5 sm:px-2 py-1.5 transition-all ${
                                             selected
-                                              ? 'bg-indigo-600/20 border-indigo-500 text-white'
-                                              : 'bg-[#141824] border-slate-700/60 hover:border-indigo-500/80 hover:bg-indigo-500/10'
+                                              ? 'bg-teal-500/20 border-teal-400 text-white'
+                                              : 'bg-[#121923] border-white/[0.1] hover:border-teal-400/70 hover:bg-teal-500/10'
                                           }`}
                                         >
                                           <span className="text-[11px] sm:text-[12px] font-semibold text-white leading-tight tabular-nums whitespace-nowrap">
                                             {tile.label}
                                           </span>
                                           <span
-                                            className={`text-[11px] sm:text-[12px] font-semibold font-mono tabular-nums mt-1 leading-tight ${
-                                              selected ? 'text-indigo-200' : 'text-indigo-400'
+                                            className={`text-[11px] sm:text-[12px] font-bold font-mono tabular-nums mt-1 leading-tight ${
+                                              selected ? 'text-teal-200' : 'text-teal-300'
                                             }`}
                                           >
                                             {formatOdds(tile.odds)}

@@ -112,42 +112,44 @@ export function MainLinesView({ game }: { game: Game }) {
   const isSoccer = ['EPL', 'UCL', 'LALIGA', 'BUNDESLIGA', 'SERIE A', 'LIGUE 1'].includes(sport);
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2.5 sm:space-y-2">
       {/* Column Headers */}
-      <div className="grid grid-cols-1 sm:grid-cols-[minmax(160px,1.15fr)_1fr] items-center gap-3 px-1">
-        <div className="hidden sm:block" />
-        <div className="grid grid-cols-3 gap-2.5 text-center text-[10px] font-medium uppercase tracking-wider text-slate-500">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(160px,1.15fr)_1fr] items-center gap-2 sm:gap-3 px-1">
+        <div />
+        <div className="grid grid-cols-[62px_62px_62px] sm:grid-cols-3 gap-1.5 sm:gap-2.5 text-center text-[10px] font-semibold uppercase tracking-wider text-slate-500">
           <div>Spread</div>
           <div>Total</div>
-          <div>Moneyline</div>
+          <div>ML</div>
         </div>
       </div>
 
       {/* Away Team Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-[minmax(160px,1.15fr)_1fr] items-center gap-2 sm:gap-3 px-1">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(160px,1.15fr)_1fr] items-center gap-2 sm:gap-3 px-1">
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
           {awayTeam.logo ? (
             <Image
               src={awayTeam.logo}
               alt={awayTeam.name}
-              width={22}
-              height={22}
+              width={26}
+              height={26}
               unoptimized
-              className="h-5 w-5 object-contain shrink-0"
+              className="h-6 w-6 sm:h-5 sm:w-5 object-contain shrink-0"
             />
           ) : (
-            <AwayIcon className="h-4 w-4 text-slate-500 shrink-0" />
+            <AwayIcon className="h-5 w-5 sm:h-4 sm:w-4 text-slate-500 shrink-0" />
           )}
-          <div className="flex items-baseline gap-1.5 min-w-0">
-            <span className="truncate text-sm font-medium text-slate-100">{awayTeam.name}</span>
+          <div className="flex flex-col sm:flex-row sm:items-baseline sm:gap-1.5 min-w-0">
+            <span className="truncate text-[13px] sm:text-sm font-semibold sm:font-medium text-slate-100 leading-tight">
+              {awayTeam.name}
+            </span>
             {!isSoccer && awayTeam.record && (
-              <span className="shrink-0 text-[11px] text-slate-500 tabular-nums">
+              <span className="shrink-0 text-[11px] text-slate-400 sm:text-slate-500 tabular-nums leading-tight">
                 {awayTeam.record}
               </span>
             )}
           </div>
         </div>
-        <div className="grid grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-[62px_62px_62px] sm:grid-cols-3 gap-1.5 sm:gap-2.5">
           {odds.spread && odds.spread.away !== undefined ? (
             <OddsButton
               onClick={() => handlePick(awaySpreadPick, odds.spread.away, 'spread')}
@@ -179,7 +181,7 @@ export function MainLinesView({ game }: { game: Game }) {
               disabled={!canBet || odds.total.over === 0}
               isSelected={isPickInSlip('total', `Over ${odds.total.points}`)}
             >
-              <span className="font-mono font-semibold tabular-nums">O {odds.total.points}</span>
+              <span className="font-mono font-semibold tabular-nums whitespace-nowrap">O {odds.total.points}</span>
               <span className="mt-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
                 {formatOdds(odds.total.over)}
               </span>
@@ -210,9 +212,9 @@ export function MainLinesView({ game }: { game: Game }) {
 
       {/* Draw Row for Soccer 3-Way Markets */}
       {isSoccer && odds.moneyline?.draw !== undefined && odds.moneyline.draw !== 0 ? (
-        <div className="grid grid-cols-1 sm:grid-cols-[minmax(160px,1.15fr)_1fr] items-center gap-2 sm:gap-3 px-1">
-          <div className="pl-7 text-sm font-medium text-slate-400">Draw</div>
-          <div className="grid grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(160px,1.15fr)_1fr] items-center gap-2 sm:gap-3 px-1">
+          <div className="pl-8 sm:pl-7 text-[13px] sm:text-sm font-medium text-slate-400">Draw</div>
+          <div className="grid grid-cols-[62px_62px_62px] sm:grid-cols-3 gap-1.5 sm:gap-2.5">
             <div className="flex h-12 items-center justify-center rounded-lg border border-white/5 text-xs text-slate-600">
               -
             </div>
@@ -233,30 +235,32 @@ export function MainLinesView({ game }: { game: Game }) {
       ) : null}
 
       {/* Home Team Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-[minmax(160px,1.15fr)_1fr] items-center gap-2 sm:gap-3 px-1">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(160px,1.15fr)_1fr] items-center gap-2 sm:gap-3 px-1">
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
           {homeTeam.logo ? (
             <Image
               src={homeTeam.logo}
               alt={homeTeam.name}
-              width={22}
-              height={22}
+              width={26}
+              height={26}
               unoptimized
-              className="h-5 w-5 object-contain shrink-0"
+              className="h-6 w-6 sm:h-5 sm:w-5 object-contain shrink-0"
             />
           ) : (
-            <HomeIcon className="h-4 w-4 text-slate-500 shrink-0" />
+            <HomeIcon className="h-5 w-5 sm:h-4 sm:w-4 text-slate-500 shrink-0" />
           )}
-          <div className="flex items-baseline gap-1.5 min-w-0">
-            <span className="truncate text-sm font-medium text-slate-100">{homeTeam.name}</span>
+          <div className="flex flex-col sm:flex-row sm:items-baseline sm:gap-1.5 min-w-0">
+            <span className="truncate text-[13px] sm:text-sm font-semibold sm:font-medium text-slate-100 leading-tight">
+              {homeTeam.name}
+            </span>
             {!isSoccer && homeTeam.record && (
-              <span className="shrink-0 text-[11px] text-slate-500 tabular-nums">
+              <span className="shrink-0 text-[11px] text-slate-400 sm:text-slate-500 tabular-nums leading-tight">
                 {homeTeam.record}
               </span>
             )}
           </div>
         </div>
-        <div className="grid grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-[62px_62px_62px] sm:grid-cols-3 gap-1.5 sm:gap-2.5">
           {odds.spread && odds.spread.home !== undefined ? (
             <OddsButton
               onClick={() => handlePick(homeSpreadPick, odds.spread.home, 'spread')}
@@ -288,7 +292,7 @@ export function MainLinesView({ game }: { game: Game }) {
               disabled={!canBet || odds.total.under === 0}
               isSelected={isPickInSlip('total', `Under ${odds.total.points}`)}
             >
-              <span className="font-mono font-semibold tabular-nums">U {odds.total.points}</span>
+              <span className="font-mono font-semibold tabular-nums whitespace-nowrap">U {odds.total.points}</span>
               <span className="mt-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
                 {formatOdds(odds.total.under)}
               </span>

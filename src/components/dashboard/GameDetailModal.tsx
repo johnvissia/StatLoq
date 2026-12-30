@@ -3,7 +3,13 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import type { Game, UserProfile, Team } from '@/lib/types';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { Heart, Loader2, ChevronDown, BarChart3, Lock, Crown, Trophy, ClipboardList, X } from 'lucide-react';
+import { Heart, Loader2, ChevronDown, BarChart3, Lock, Crown, Trophy, ClipboardList, X, ArrowLeft } from 'lucide-react';
+import {
+  resolveMatchupTeamColors,
+  getReadableTeamAccent,
+  hexAlpha,
+  buildDualTeamGradientStyle,
+} from '@/lib/team-colors';
 import Image from 'next/image';
 import { sportIconMap } from '@/lib/team-logos';
 import { nbaTeamNameToAbbreviation } from '@/lib/nba-data';
@@ -458,6 +464,10 @@ function SoccerGoalSummary({
   game,
   awayGoals,
   homeGoals,
+  awayColor,
+  homeColor,
+  awayAltColor,
+  homeAltColor,
   loading,
   statusLabel,
   isLive,
@@ -466,6 +476,10 @@ function SoccerGoalSummary({
   game: Game;
   awayGoals: SoccerGoalItem[];
   homeGoals: SoccerGoalItem[];
+  awayColor?: string;
+  homeColor?: string;
+  awayAltColor?: string;
+  homeAltColor?: string;
   loading: boolean;
   statusLabel?: string;
   isLive?: boolean;
@@ -475,9 +489,20 @@ function SoccerGoalSummary({
   const homeScore = game.liveScore?.home ?? 0;
   const hasGoals = awayGoals.length > 0 || homeGoals.length > 0;
   const FallbackIcon = sportIconMap[game.sport] || sportIconMap.Default;
+  const { awayHex: resolvedAwayColor, homeHex: resolvedHomeColor } = resolveMatchupTeamColors(
+    game.awayTeam.name,
+    game.homeTeam.name,
+    awayColor,
+    homeColor,
+    awayAltColor,
+    homeAltColor
+  );
 
   return (
-    <div className="rounded-xl border border-white/10 bg-white/[0.02] px-4 py-6 sm:px-6">
+    <div
+      style={buildDualTeamGradientStyle(resolvedAwayColor, resolvedHomeColor)}
+      className="rounded-2xl border px-4 py-6 sm:px-6"
+    >
       {/* Centered Score Row */}
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 sm:gap-6">
         {/* Away Team (Right-aligned toward score) */}
@@ -692,10 +717,22 @@ function BasketballFinalSummary({
     },
   ];
 
+  const { awayHex: resolvedAwayColor, homeHex: resolvedHomeColor } = resolveMatchupTeamColors(
+    game.awayTeam.name,
+    game.homeTeam.name,
+    data?.awayColor,
+    data?.homeColor,
+    data?.awayAltColor,
+    data?.homeAltColor
+  );
+
   return (
     <div className="space-y-4">
       {/* Scoreboard + What Covered Card */}
-      <div className="rounded-xl border border-white/10 bg-white/[0.02] px-4 py-6 sm:px-6">
+      <div
+        style={buildDualTeamGradientStyle(resolvedAwayColor, resolvedHomeColor)}
+        className="rounded-2xl border px-4 py-6 sm:px-6"
+      >
         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 sm:gap-6">
           {/* Away Team */}
           <div className="flex items-center justify-end gap-2.5 sm:gap-3 min-w-0">
@@ -2035,6 +2072,10 @@ function LiveBoxScoreSection({
           game={game}
           awayGoals={data?.awayGoals || []}
           homeGoals={data?.homeGoals || []}
+          awayColor={data?.awayColor}
+          homeColor={data?.homeColor}
+          awayAltColor={data?.awayAltColor}
+          homeAltColor={data?.homeAltColor}
           loading={loading}
           statusLabel={data?.statusDetail || game.statusDetail}
           isLive={isLive}
@@ -2818,6 +2859,33 @@ export function GameDetailModal({ game, isOpen, onClose, onLiveUpdate }: GameDet
   const hasMobileBoxTabs = isBoxScoreSport && (isLive || isFinal);
   const awayShortCode = getShortTeamCode(game.awayTeam.name);
   const homeShortCode = getShortTeamCode(game.homeTeam.name);
+  const { awayHex: awayBrandHex, homeHex: homeBrandHex } = resolveMatchupTeamColors(
+    game.awayTeam.name,
+    game.homeTeam.name
+  );
+  const awayAccentText = getReadableTeamAccent(awayBrandHex);
+  const homeAccentText = getReadableTeamAccent(homeBrandHex);
+  const dualTeamGradient = buildDualTeamGradientStyle(awayBrandHex, homeBrandHex);
+
+  const winProb = (() => {
+    const awayMl = game.odds?.moneyline?.away;
+    const homeMl = game.odds?.moneyline?.home;
+    const drawMl = isSoccer ? game.odds?.moneyline?.draw : undefined;
+    const pAway = americanToImpliedProb(awayMl);
+    const pHome = americanToImpliedProb(homeMl);
+    if (pAway === null || pHome === null) return null;
+    const pDraw = drawMl ? americanToImpliedProb(drawMl) : null;
+    const total = pAway + pHome + (pDraw ?? 0);
+    if (total <= 0) return null;
+    if (pDraw !== null && pDraw > 0) {
+      const awayPct = Math.round((pAway / total) * 100);
+      const drawPct = Math.round((pDraw / total) * 100);
+      const homePct = Math.max(0, 100 - awayPct - drawPct);
+      return { awayPct, drawPct, homePct };
+    }
+    const awayPct = Math.round((pAway / total) * 100);
+    return { awayPct, drawPct: null as number | null, homePct: Math.max(0, 100 - awayPct) };
+  })();
 
   return (
     <>
@@ -2835,29 +2903,63 @@ export function GameDetailModal({ game, isOpen, onClose, onLiveUpdate }: GameDet
         </DialogDescription>
 
         {/* Mobile (< 640px): Slim Sticky Top Bar & Full-Width Team Switcher Tabs */}
-        <div className="sm:hidden shrink-0 bg-zinc-950/95 backdrop-blur border-b border-white/[0.08] px-3 pt-3 pb-0">
+        <div
+          style={
+            hasMobileBoxTabs
+              ? {
+                  backgroundImage: [
+                    `radial-gradient(ellipse 65% 130% at 0% 100%, ${hexAlpha(awayBrandHex, 0.28)} 0%, transparent 70%)`,
+                    `radial-gradient(ellipse 65% 130% at 100% 100%, ${hexAlpha(homeBrandHex, 0.28)} 0%, transparent 70%)`,
+                  ].join(', '),
+                }
+              : undefined
+          }
+          className="sm:hidden shrink-0 bg-zinc-950/95 backdrop-blur border-b border-white/[0.08] px-3 pt-[calc(env(safe-area-inset-top)_+_0.75rem)] pb-0"
+        >
           <div className={cn('flex items-center justify-between gap-2', hasMobileBoxTabs ? 'pb-2.5' : 'pb-3')}>
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="rounded border border-white/15 bg-white/[0.05] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-200 shrink-0">
-                {game.sport}
-              </span>
-              {gameTimeOrStatus && (
-                <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400 truncate tabular-nums">
-                  {isLive && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />}
-                  <span className="truncate">{gameTimeOrStatus}</span>
+            {!isCleanFinalView ? (
+              <div className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close"
+                  className="h-8 w-8 -ml-1 rounded-full text-zinc-200 hover:text-white hover:bg-white/10 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+                >
+                  <ArrowLeft className="h-5 w-5" />
+                </button>
+                <span className="text-[17px] font-bold tracking-tight text-white truncate">
+                  Game Preview
                 </span>
-              )}
-            </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="rounded border border-white/15 bg-white/[0.05] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-200 shrink-0">
+                  {game.sport}
+                </span>
+                {gameTimeOrStatus && (
+                  <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400 truncate tabular-nums">
+                    {isLive && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />}
+                    <span className="truncate">{gameTimeOrStatus}</span>
+                  </span>
+                )}
+              </div>
+            )}
 
             <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close"
-                className="h-8 w-8 rounded-full bg-white/[0.06] text-zinc-300 hover:text-white hover:bg-white/10 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              {!isCleanFinalView ? (
+                <span className="rounded-md border border-white/15 bg-white/[0.05] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-200 shrink-0">
+                  {game.sport}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close"
+                  className="h-8 w-8 rounded-full bg-white/[0.06] text-zinc-300 hover:text-white hover:bg-white/10 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -2946,73 +3048,153 @@ export function GameDetailModal({ game, isOpen, onClose, onLiveUpdate }: GameDet
         {/* Scrollable Body */}
         <div
           className={cn(
-            'flex-1 overflow-y-auto overscroll-contain pb-8 sm:p-6 sm:pb-6 space-y-3',
+            'flex-1 overflow-y-auto overscroll-contain pb-[calc(env(safe-area-inset-bottom)_+_2rem)] sm:p-6 sm:pb-6 space-y-3',
             hasMobileBoxTabs ? 'p-0' : 'p-4'
           )}
         >
           {!isCleanFinalView && (
             <>
-              {/* Clean Centered Pre-Game Matchup Card */}
-              <div className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-4 sm:px-6 sm:py-5">
-                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-6">
-                  <div className="flex flex-col-reverse sm:flex-row items-center justify-center sm:justify-end gap-1.5 sm:gap-3 min-w-0">
-                    <button
-                      type="button"
-                      onClick={() => setRosterTarget({ name: game.awayTeam.name })}
-                      title={`View ${game.awayTeam.name} roster`}
-                      className="text-xs sm:text-lg font-semibold text-white hover:underline decoration-white/40 underline-offset-4 text-center sm:text-right leading-tight break-words sm:truncate cursor-pointer"
-                    >
-                      {game.awayTeam.name}
-                    </button>
+              {/* Dual-Team Gradient Matchup Hero Card (All Sports) */}
+              <div
+                style={dualTeamGradient}
+                className="rounded-2xl border overflow-hidden"
+              >
+                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-6 px-3.5 py-4 sm:px-6 sm:py-5">
+                  {/* Away Team */}
+                  <div className="flex flex-col items-center justify-center gap-1.5 sm:flex-row-reverse sm:justify-start sm:gap-3 min-w-0">
                     {game.awayTeam.logo ? (
                       <Image
                         src={game.awayTeam.logo}
                         alt={game.awayTeam.name}
-                        width={40}
-                        height={40}
+                        width={48}
+                        height={48}
                         unoptimized
-                        className="h-10 w-10 object-contain shrink-0"
+                        className="h-12 w-12 sm:h-11 sm:w-11 object-contain shrink-0 drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)]"
                       />
                     ) : (
-                      <FallbackIcon className="h-8 w-8 sm:h-7 sm:w-7 text-slate-400 shrink-0" />
+                      <FallbackIcon className="h-9 w-9 sm:h-8 sm:w-8 text-slate-400 shrink-0" />
                     )}
+                    <div className="flex flex-col items-center sm:items-end min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setRosterTarget({ name: game.awayTeam.name })}
+                        title={`View ${game.awayTeam.name} roster`}
+                        className="text-[13px] sm:text-lg font-bold text-white hover:underline decoration-white/40 underline-offset-4 text-center sm:text-right leading-tight break-words sm:truncate cursor-pointer"
+                      >
+                        {game.awayTeam.name}
+                      </button>
+                      {!isSoccer && game.awayTeam.record && (
+                        <span
+                          style={{ color: awayAccentText }}
+                          className="mt-0.5 text-[11px] font-semibold tabular-nums"
+                        >
+                          {game.awayTeam.record}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="flex flex-col items-center justify-center px-0.5 sm:px-1 shrink-0">
-                    <span className="text-sm font-semibold uppercase tracking-wider text-slate-400">
+                  {/* Center @ + Start Time */}
+                  <div className="flex flex-col items-center justify-center px-1 shrink-0">
+                    <span className="h-7 w-7 rounded-md border border-white/10 bg-white/[0.06] flex items-center justify-center text-xs font-semibold text-slate-300">
                       @
                     </span>
-                    <span className="mt-1 text-xs text-slate-400 whitespace-nowrap tabular-nums">
+                    <span className="mt-2 text-[11px] font-bold uppercase tracking-wide text-slate-200 whitespace-nowrap tabular-nums">
                       {gameTimeOrStatus}
                     </span>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1.5 sm:gap-3 min-w-0">
+                  {/* Home Team */}
+                  <div className="flex flex-col items-center justify-center gap-1.5 sm:flex-row sm:justify-start sm:gap-3 min-w-0">
                     {game.homeTeam.logo ? (
                       <Image
                         src={game.homeTeam.logo}
                         alt={game.homeTeam.name}
-                        width={40}
-                        height={40}
+                        width={48}
+                        height={48}
                         unoptimized
-                        className="h-10 w-10 object-contain shrink-0"
+                        className="h-12 w-12 sm:h-11 sm:w-11 object-contain shrink-0 drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)]"
                       />
                     ) : (
-                      <FallbackIcon className="h-8 w-8 sm:h-7 sm:w-7 text-slate-400 shrink-0" />
+                      <FallbackIcon className="h-9 w-9 sm:h-8 sm:w-8 text-slate-400 shrink-0" />
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setRosterTarget({ name: game.homeTeam.name })}
-                      title={`View ${game.homeTeam.name} roster`}
-                      className="text-xs sm:text-lg font-semibold text-white hover:underline decoration-white/40 underline-offset-4 text-center sm:text-left leading-tight break-words sm:truncate cursor-pointer"
-                    >
-                      {game.homeTeam.name}
-                    </button>
+                    <div className="flex flex-col items-center sm:items-start min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setRosterTarget({ name: game.homeTeam.name })}
+                        title={`View ${game.homeTeam.name} roster`}
+                        className="text-[13px] sm:text-lg font-bold text-white hover:underline decoration-white/40 underline-offset-4 text-center sm:text-left leading-tight break-words sm:truncate cursor-pointer"
+                      >
+                        {game.homeTeam.name}
+                      </button>
+                      {!isSoccer && game.homeTeam.record && (
+                        <span
+                          style={{ color: homeAccentText }}
+                          className="mt-0.5 text-[11px] font-semibold tabular-nums"
+                        >
+                          {game.homeTeam.record}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
+
+                {/* Win Probability Bar */}
+                {winProb && (
+                  <div className="border-t border-white/[0.08] px-3.5 sm:px-6 pt-2.5 pb-3.5 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-semibold tabular-nums">
+                      <span className="text-white">
+                        {awayShortCode}{' '}
+                        <span style={{ color: awayAccentText }}>{winProb.awayPct}%</span>
+                      </span>
+                      <span className="text-[9px] font-bold uppercase tracking-[0.14em] text-slate-400">
+                        {winProb.drawPct !== null ? `Draw ${winProb.drawPct}%` : 'Win Probability'}
+                      </span>
+                      <span className="text-white">
+                        <span style={{ color: homeAccentText }}>{winProb.homePct}%</span>{' '}
+                        {homeShortCode}
+                      </span>
+                    </div>
+
+                    <div className="relative h-2 w-full rounded-full overflow-hidden bg-white/[0.08] flex">
+                      <div
+                        style={{
+                          width: `${winProb.awayPct}%`,
+                          backgroundColor: awayBrandHex,
+                        }}
+                        className="h-full transition-all duration-300"
+                      />
+                      {winProb.drawPct !== null && winProb.drawPct > 0 && (
+                        <div
+                          style={{ width: `${winProb.drawPct}%` }}
+                          className="h-full bg-slate-500/70 transition-all duration-300"
+                        />
+                      )}
+                      <div
+                        style={{
+                          width: `${winProb.homePct}%`,
+                          backgroundColor: homeBrandHex,
+                        }}
+                        className="h-full transition-all duration-300"
+                      />
+                      {winProb.drawPct === null && (
+                        <span
+                          aria-hidden="true"
+                          style={{ left: `${winProb.awayPct}%` }}
+                          className="pointer-events-none absolute -top-0.5 -bottom-0.5 w-[2.5px] -translate-x-1/2 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)]"
+                        />
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <MainLinesView game={game} />
+              <div className="space-y-2 pt-1">
+                <div className="sm:hidden px-1 text-[11px] font-bold uppercase tracking-[0.12em] text-slate-400">
+                  Main Markets
+                </div>
+                <MainLinesView game={game} />
+              </div>
             </>
           )}
 

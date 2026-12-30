@@ -83,9 +83,11 @@ function getHexLuminance(hex: string): number {
 export function JerseyBadge({
   meta,
   fallbackLogo,
+  size = 'default',
 }: {
   meta?: PlayerMeta;
   fallbackLogo?: string | null;
+  size?: 'default' | 'lg';
 }) {
   const [logoFailed, setLogoFailed] = useState(false);
   const rawPrimary = (meta?.teamColor || '').replace('#', '');
@@ -110,13 +112,25 @@ export function JerseyBadge({
     setLogoFailed(false);
   }, [badgeLogo]);
 
+  const isLg = size === 'lg';
+
   return (
-    <div className="relative w-8 h-8 sm:w-10 sm:h-10 shrink-0 flex items-center justify-center">
+    <div
+      className={
+        isLg
+          ? 'relative w-[52px] h-[52px] shrink-0 flex items-center justify-center'
+          : 'relative w-12 h-12 sm:w-11 sm:h-11 shrink-0 flex items-center justify-center'
+      }
+    >
       <div
         style={{ backgroundColor: circleBg, borderColor: circleBorder }}
-        className="w-8 h-8 sm:w-10 sm:h-10 rounded-full border flex items-center justify-center overflow-hidden"
+        className={
+          isLg
+            ? 'w-[52px] h-[52px] rounded-xl border flex items-center justify-center overflow-hidden'
+            : 'w-12 h-12 sm:w-11 sm:h-11 rounded-full border flex items-center justify-center overflow-hidden'
+        }
       >
-        <svg viewBox="0 0 36 36" className="w-6 h-6 sm:w-8 sm:h-8" aria-hidden="true">
+        <svg viewBox="0 0 36 36" className={isLg ? 'w-10 h-10' : 'w-9 h-9 sm:w-8 sm:h-8'} aria-hidden="true">
           <path
             d="M11 6 L14.5 6 C15.2 8.2 16.4 9.2 18 9.2 C19.6 9.2 20.8 8.2 21.5 6 L25 6 L31 11.5 L27.2 15.5 L25 13.8 L25 30 L11 30 L11 13.8 L8.8 15.5 L5 11.5 Z"
             fill={jerseyFill}
@@ -147,7 +161,13 @@ export function JerseyBadge({
       </div>
 
       {badgeLogo && !logoFailed && (
-        <div className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full bg-[#0f121b] ring-1 ring-slate-700/90 flex items-center justify-center overflow-hidden p-[1px]">
+        <div
+          className={
+            isLg
+              ? 'absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-[#0b1118] ring-2 ring-[#0b1118] border border-slate-600/90 flex items-center justify-center overflow-hidden p-[2px]'
+              : 'absolute -bottom-0.5 -right-0.5 w-[22px] h-[22px] sm:w-[19px] sm:h-[19px] rounded-full bg-[#0b1118] ring-2 ring-[#0b1118] border border-slate-600/90 flex items-center justify-center overflow-hidden p-[2px]'
+          }
+        >
           <img
             src={badgeLogo}
             alt=""

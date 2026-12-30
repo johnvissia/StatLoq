@@ -21,13 +21,13 @@ import {
   User as UserIcon,
   CalendarDays,
   Flame,
-  Zap,
-  ReceiptText,
-  Menu,
+  Ticket,
+  Trophy,
+  MoreHorizontal,
+  ChevronRight,
   BarChart3,
   Cpu,
   TrendingUp,
-  X,
   Shield,
   Smartphone,
 } from 'lucide-react';
@@ -97,10 +97,13 @@ function InstallAppMoreTile({ onClose }: { onClose: () => void }) {
         onClose();
         void triggerInstall();
       }}
-      className="flex items-center gap-2.5 rounded-xl border border-[#01BDC6]/30 bg-[#01BDC6]/[0.08] px-3.5 py-3 text-sm font-medium text-white text-left"
+      className="w-full flex items-center gap-3.5 rounded-2xl border border-[#01BDC6]/25 bg-[#01BDC6]/[0.06] hover:bg-[#01BDC6]/[0.1] px-4 py-3.5 text-left transition-colors active:scale-[0.99]"
     >
-      <Smartphone className="h-4 w-4 text-[#01BDC6] shrink-0" />
-      <span className="truncate">Install App</span>
+      <span className="h-9 w-9 rounded-xl border border-[#01BDC6]/30 bg-[#01BDC6]/15 flex items-center justify-center shrink-0">
+        <Smartphone className="h-[18px] w-[18px] text-[#26d0d8]" />
+      </span>
+      <span className="text-[15px] font-semibold text-white flex-1 truncate">Install App</span>
+      <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
     </button>
   );
 }
@@ -186,8 +189,8 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
     >
       {/* ── Real Money Mode Watermark Banner ── */}
       {isRealMoneyMode && (
-        <div className="fixed top-0 left-0 right-0 z-[100] h-6 bg-emerald-500/10 backdrop-blur-sm pointer-events-none flex items-center justify-center overflow-hidden border-b border-emerald-500/20">
-          <div className="flex animate-[slide_10s_linear_infinite] whitespace-nowrap text-[10px] font-bold tracking-[0.2em] text-emerald-400/60 uppercase">
+        <div className="fixed top-0 left-0 right-0 z-[100] pt-[env(safe-area-inset-top)] bg-emerald-500/10 backdrop-blur-sm pointer-events-none flex items-end justify-center overflow-hidden border-b border-emerald-500/20">
+          <div className="flex h-6 items-center animate-[slide_10s_linear_infinite] whitespace-nowrap text-[10px] font-bold tracking-[0.2em] text-emerald-400/60 uppercase">
             {[...Array(20)].map((_, i) => (
               <span key={i} className="mx-8 flex items-center gap-2">
                 <Wallet className="h-2.5 w-2.5" />
@@ -202,7 +205,9 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
         <header
           className={cn(
             "sticky top-0 z-30 w-full border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-xl transition-all duration-300",
-            isRealMoneyMode && "mt-6 border-emerald-500/20 shadow-[0_4px_20px_-4px_rgba(16,185,129,0.1)]"
+            isRealMoneyMode
+              ? "pt-[calc(env(safe-area-inset-top)_+_1.5rem)] border-emerald-500/20 shadow-[0_4px_20px_-4px_rgba(16,185,129,0.1)]"
+              : "pt-[env(safe-area-inset-top)]"
           )}
         >
           <div className="mx-auto flex h-12 max-w-[1400px] items-center gap-2 px-3 md:gap-7 md:px-6">
@@ -428,20 +433,21 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
       {showNav && (
         <nav
           aria-label="Mobile Navigation"
-          className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-800/90 bg-slate-950/95 backdrop-blur-xl pb-[env(safe-area-inset-bottom)]"
+          className="md:hidden fixed bottom-0 inset-x-0 z-[55] border-t border-slate-800/90 bg-slate-950/95 backdrop-blur-xl pb-[env(safe-area-inset-bottom)]"
         >
           <div className="grid grid-cols-5 h-16">
             {[
-              { href: '/dashboard', label: 'Games', icon: CalendarDays, active: pathname === '/dashboard', duotone: false },
-              { href: '/player-props', label: 'Props', icon: Flame, active: pathname === '/player-props', duotone: true },
-              { href: '/parlay-builder', label: 'Parlays', icon: Zap, active: pathname === '/parlay-builder', duotone: true },
-              { href: '/my-picks', label: 'Picks', icon: ReceiptText, active: pathname === '/my-picks', duotone: true },
+              { href: '/dashboard', label: 'Games', icon: CalendarDays, active: !mobileMoreOpen && pathname === '/dashboard', duotone: false },
+              { href: '/player-props', label: 'Props', icon: Flame, active: !mobileMoreOpen && pathname === '/player-props', duotone: true },
+              { href: '/parlay-builder', label: 'Parlays', icon: Ticket, active: !mobileMoreOpen && pathname === '/parlay-builder', duotone: false },
+              { href: '/my-picks', label: 'Picks', icon: Trophy, active: !mobileMoreOpen && pathname === '/my-picks', duotone: false },
             ].map(item => {
               const Icon = item.icon;
               return (
                 <Link
                   key={item.href}
                   href={item.href}
+                  onClick={() => setMobileMoreOpen(false)}
                   className={cn(
                     'relative flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors active:scale-95',
                     item.active
@@ -461,7 +467,7 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
                     />
                   )}
                   <Icon
-                    strokeWidth={2.2}
+                    strokeWidth={2}
                     className={cn(
                       'h-5 w-5',
                       item.active &&
@@ -498,41 +504,63 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
                   )}
                 />
               )}
-              <Menu strokeWidth={2.2} className="h-5 w-5" />
+              <MoreHorizontal strokeWidth={2.2} className="h-5 w-5" />
               <span>More</span>
             </button>
           </div>
         </nav>
       )}
 
-      {/* ── Mobile "More" Drawer Sheet (Hidden on desktop md+) ── */}
+      {/* ── Mobile "More" Full-Screen Menu (Hidden on desktop md+) ── */}
       {showNav && mobileMoreOpen && (
         <div
-          className="md:hidden fixed inset-0 z-50 flex flex-col justify-end"
+          className="md:hidden fixed inset-0 z-50 bg-[#080d12] flex flex-col pt-[env(safe-area-inset-top)] pb-[calc(4rem+env(safe-area-inset-bottom))]"
           role="dialog"
           aria-modal="true"
           aria-label="More menu"
         >
-          <button
-            type="button"
-            aria-label="Close menu"
-            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-            onClick={() => setMobileMoreOpen(false)}
-          />
-          <div className="relative rounded-t-2xl border-t border-slate-800 bg-slate-950 px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+1.25rem)] shadow-2xl">
-            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-700" />
-            <div className="flex items-center justify-between mb-3 px-1">
-              <span className="text-sm font-bold text-white">More</span>
-              <button
-                type="button"
-                onClick={() => setMobileMoreOpen(false)}
-                className="p-1.5 rounded-full text-slate-400 hover:text-white hover:bg-slate-800"
-                aria-label="Close more menu"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-2.5">
+          {/* Top Header */}
+          <div className="flex items-center justify-between px-5 pt-5 pb-4 shrink-0">
+            <h2 className="text-[28px] font-bold tracking-tight text-white leading-none">More</h2>
+            <Link
+              href="/settings"
+              onClick={() => setMobileMoreOpen(false)}
+              aria-label="Account settings"
+              className="relative"
+            >
+              <Avatar className="h-10 w-10 border border-white/15">
+                {(user?.photoURL || userProfile?.photoURL) && (
+                  <AvatarImage
+                    src={user?.photoURL || userProfile?.photoURL || ''}
+                    alt={user?.displayName || userProfile?.displayName || 'User'}
+                  />
+                )}
+                <AvatarFallback className="bg-slate-800 text-slate-300 font-semibold text-sm">
+                  {(user?.displayName || userProfile?.displayName)
+                    ? (user?.displayName || userProfile?.displayName)!.slice(0, 2).toUpperCase()
+                    : <UserIcon className="h-5 w-5" />}
+                </AvatarFallback>
+              </Avatar>
+              {user && (
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'absolute -top-0.5 -right-0.5 h-3 w-3 rounded-full ring-2 ring-[#080d12]',
+                    isRealMoneyMode ? 'bg-emerald-400' : 'bg-[#01BDC6]'
+                  )}
+                />
+              )}
+            </Link>
+          </div>
+
+          {/* Scrollable Grouped Navigation */}
+          <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-6 space-y-6">
+            {/* MODELS & STATS */}
+            <div className="space-y-2.5">
+              <div className="px-1 text-[11px] font-bold uppercase tracking-[0.12em] text-slate-400">
+                Models &amp; Stats
+              </div>
+
               <Link
                 href="/model"
                 onClick={e => {
@@ -543,39 +571,18 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
                   }
                 }}
                 className={cn(
-                  'flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-3 text-sm font-medium',
+                  'w-full flex items-center gap-3.5 rounded-2xl border px-4 py-3.5 transition-colors active:scale-[0.99]',
                   pathname === '/model' || pathname === '/soccer-cl' || pathname === '/soccer-pl'
-                    ? 'border-[#01BDC6]/50 text-white'
-                    : 'text-slate-200'
+                    ? 'border-[#01BDC6]/50 bg-[#01BDC6]/[0.08]'
+                    : 'border-white/[0.08] bg-[#10161e] hover:bg-[#141c26]'
                 )}
               >
-                <Cpu className="h-4 w-4 text-emerald-400 shrink-0" />
-                <span className="truncate">Models</span>
-                {!isProUser && <Lock className="ml-auto h-3.5 w-3.5 text-emerald-400/90 shrink-0" />}
-              </Link>
-
-              <Link
-                href="/stats"
-                onClick={() => setMobileMoreOpen(false)}
-                className={cn(
-                  'flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-3 text-sm font-medium',
-                  pathname === '/stats' ? 'border-[#01BDC6]/50 text-white' : 'text-slate-200'
-                )}
-              >
-                <BarChart3 className="h-4 w-4 text-sky-400 shrink-0" />
-                <span className="truncate">My Stats</span>
-              </Link>
-
-              <Link
-                href="/teams"
-                onClick={() => setMobileMoreOpen(false)}
-                className={cn(
-                  'flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-3 text-sm font-medium',
-                  pathname === '/teams' ? 'border-[#01BDC6]/50 text-white' : 'text-slate-200'
-                )}
-              >
-                <Shield className="h-4 w-4 text-slate-300 shrink-0" />
-                <span className="truncate">Teams</span>
+                <span className="h-9 w-9 rounded-xl border border-emerald-500/30 bg-emerald-500/15 flex items-center justify-center shrink-0">
+                  <Cpu className="h-[18px] w-[18px] text-emerald-400" />
+                </span>
+                <span className="text-[15px] font-semibold text-white flex-1 truncate">Models</span>
+                {!isProUser && <Lock className="h-4 w-4 text-emerald-400/90 shrink-0" />}
+                <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
               </Link>
 
               {isProUser && (
@@ -583,49 +590,117 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
                   href="/accuracy"
                   onClick={() => setMobileMoreOpen(false)}
                   className={cn(
-                    'flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-3 text-sm font-medium',
-                    pathname === '/accuracy' ? 'border-[#01BDC6]/50 text-white' : 'text-slate-200'
+                    'w-full flex items-center gap-3.5 rounded-2xl border px-4 py-3.5 transition-colors active:scale-[0.99]',
+                    pathname === '/accuracy'
+                      ? 'border-[#01BDC6]/50 bg-[#01BDC6]/[0.08]'
+                      : 'border-white/[0.08] bg-[#10161e] hover:bg-[#141c26]'
                   )}
                 >
-                  <TrendingUp className="h-4 w-4 text-emerald-400 shrink-0" />
-                  <span className="truncate">Track Record</span>
+                  <span className="h-9 w-9 rounded-xl border border-cyan-500/30 bg-cyan-500/15 flex items-center justify-center shrink-0">
+                    <TrendingUp className="h-[18px] w-[18px] text-cyan-400" />
+                  </span>
+                  <span className="text-[15px] font-semibold text-white flex-1 truncate">Track Record</span>
+                  <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
                 </Link>
               )}
 
               <Link
-                href="/store"
+                href="/stats"
                 onClick={() => setMobileMoreOpen(false)}
                 className={cn(
-                  'flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-3 text-sm font-medium',
-                  pathname === '/store' ? 'border-[#01BDC6]/50 text-white' : 'text-slate-200'
+                  'w-full flex items-center gap-3.5 rounded-2xl border px-4 py-3.5 transition-colors active:scale-[0.99]',
+                  pathname === '/stats'
+                    ? 'border-[#01BDC6]/50 bg-[#01BDC6]/[0.08]'
+                    : 'border-white/[0.08] bg-[#10161e] hover:bg-[#141c26]'
                 )}
               >
-                <ShoppingCart className="h-4 w-4 text-amber-400 shrink-0" />
-                <span className="truncate">Store</span>
+                <span className="h-9 w-9 rounded-xl border border-sky-500/30 bg-sky-500/15 flex items-center justify-center shrink-0">
+                  <BarChart3 className="h-[18px] w-[18px] text-sky-400" />
+                </span>
+                <span className="text-[15px] font-semibold text-white flex-1 truncate">My Stats</span>
+                <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
+              </Link>
+            </div>
+
+            {/* RESOURCES */}
+            <div className="space-y-2.5">
+              <div className="px-1 text-[11px] font-bold uppercase tracking-[0.12em] text-slate-400">
+                Resources
+              </div>
+
+              <Link
+                href="/teams"
+                onClick={() => setMobileMoreOpen(false)}
+                className={cn(
+                  'w-full flex items-center gap-3.5 rounded-2xl border px-4 py-3.5 transition-colors active:scale-[0.99]',
+                  pathname === '/teams'
+                    ? 'border-[#01BDC6]/50 bg-[#01BDC6]/[0.08]'
+                    : 'border-white/[0.08] bg-[#10161e] hover:bg-[#141c26]'
+                )}
+              >
+                <span className="h-9 w-9 rounded-xl border border-amber-500/30 bg-amber-500/15 flex items-center justify-center shrink-0">
+                  <Shield className="h-[18px] w-[18px] text-amber-400" />
+                </span>
+                <span className="text-[15px] font-semibold text-white flex-1 truncate">Teams</span>
+                <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
               </Link>
 
               <Link
                 href="/coaching"
                 onClick={() => setMobileMoreOpen(false)}
                 className={cn(
-                  'flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-3 text-sm font-medium',
-                  pathname === '/coaching' ? 'border-[#01BDC6]/50 text-white' : 'text-slate-200'
+                  'w-full flex items-center gap-3.5 rounded-2xl border px-4 py-3.5 transition-colors active:scale-[0.99]',
+                  pathname === '/coaching'
+                    ? 'border-[#01BDC6]/50 bg-[#01BDC6]/[0.08]'
+                    : 'border-white/[0.08] bg-[#10161e] hover:bg-[#141c26]'
                 )}
               >
-                <GraduationCap className="h-4 w-4 text-indigo-400 shrink-0" />
-                <span className="truncate">Coaching</span>
+                <span className="h-9 w-9 rounded-xl border border-indigo-500/30 bg-indigo-500/15 flex items-center justify-center shrink-0">
+                  <GraduationCap className="h-[18px] w-[18px] text-indigo-400" />
+                </span>
+                <span className="text-[15px] font-semibold text-white flex-1 truncate">Coaching</span>
+                <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
               </Link>
+
+              <Link
+                href="/store"
+                onClick={() => setMobileMoreOpen(false)}
+                className={cn(
+                  'w-full flex items-center gap-3.5 rounded-2xl border px-4 py-3.5 transition-colors active:scale-[0.99]',
+                  pathname === '/store'
+                    ? 'border-[#01BDC6]/50 bg-[#01BDC6]/[0.08]'
+                    : 'border-white/[0.08] bg-[#10161e] hover:bg-[#141c26]'
+                )}
+              >
+                <span className="h-9 w-9 rounded-xl border border-orange-500/30 bg-orange-500/15 flex items-center justify-center shrink-0">
+                  <ShoppingCart className="h-[18px] w-[18px] text-orange-400" />
+                </span>
+                <span className="text-[15px] font-semibold text-white flex-1 truncate">Store</span>
+                <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
+              </Link>
+            </div>
+
+            {/* PREFERENCES */}
+            <div className="space-y-2.5">
+              <div className="px-1 text-[11px] font-bold uppercase tracking-[0.12em] text-slate-400">
+                Preferences
+              </div>
 
               <Link
                 href="/settings"
                 onClick={() => setMobileMoreOpen(false)}
                 className={cn(
-                  'flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900/70 px-3.5 py-3 text-sm font-medium',
-                  pathname === '/settings' ? 'border-[#01BDC6]/50 text-white' : 'text-slate-200'
+                  'w-full flex items-center gap-3.5 rounded-2xl border px-4 py-3.5 transition-colors active:scale-[0.99]',
+                  pathname === '/settings'
+                    ? 'border-[#01BDC6]/50 bg-[#01BDC6]/[0.08]'
+                    : 'border-white/[0.08] bg-[#10161e] hover:bg-[#141c26]'
                 )}
               >
-                <Settings className="h-4 w-4 text-slate-400 shrink-0" />
-                <span className="truncate">Settings</span>
+                <span className="h-9 w-9 rounded-xl border border-slate-600/40 bg-slate-700/25 flex items-center justify-center shrink-0">
+                  <Settings className="h-[18px] w-[18px] text-slate-300" />
+                </span>
+                <span className="text-[15px] font-semibold text-white flex-1 truncate">Settings</span>
+                <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
               </Link>
 
               <InstallAppMoreTile onClose={() => setMobileMoreOpen(false)} />
