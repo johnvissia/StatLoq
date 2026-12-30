@@ -29,6 +29,7 @@ import {
   TrendingUp,
   X,
   Shield,
+  Smartphone,
 } from 'lucide-react';
 import {
   DropdownMenu,
@@ -47,6 +48,11 @@ import { ModelUpgradeModal } from '@/components/shared/ModelUpgradeModal';
 import { ProUpgradeModal } from '@/components/dashboard/ProUpgradeModal';
 import { TabInstructionBanner } from '@/components/shared/TabInstructionBanner';
 import { VerifyEmailBanner } from '@/components/shared/VerifyEmailBanner';
+import {
+  InstallAppBanner,
+  InstallAppProvider,
+  useInstallApp,
+} from '@/components/shared/InstallAppPrompt';
 import { FooterDisclaimer } from '@/components/layout/FooterDisclaimer';
 
 const TOP_NAV_LINKS = [
@@ -64,6 +70,40 @@ const TOP_NAV_LINKS = [
   { href: '/accuracy', label: 'Track Record', match: (p: string) => p === '/accuracy' },
   { href: '/store', label: 'Store', match: (p: string) => p === '/store' },
 ];
+
+function InstallAppMenuItem() {
+  const { ready, isStandalone, triggerInstall } = useInstallApp();
+  if (!ready || isStandalone) return null;
+  return (
+    <DropdownMenuItem
+      className="cursor-pointer hover:bg-slate-800/80 focus:bg-slate-800/80 text-slate-300 rounded-xl px-2 py-1.5"
+      onSelect={() => {
+        void triggerInstall();
+      }}
+    >
+      <Smartphone className="mr-2.5 h-4 w-4 text-[#01BDC6]" />
+      <span>Install App</span>
+    </DropdownMenuItem>
+  );
+}
+
+function InstallAppMoreTile({ onClose }: { onClose: () => void }) {
+  const { ready, isStandalone, triggerInstall } = useInstallApp();
+  if (!ready || isStandalone) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        onClose();
+        void triggerInstall();
+      }}
+      className="flex items-center gap-2.5 rounded-xl border border-[#01BDC6]/30 bg-[#01BDC6]/[0.08] px-3.5 py-3 text-sm font-medium text-white text-left"
+    >
+      <Smartphone className="h-4 w-4 text-[#01BDC6] shrink-0" />
+      <span className="truncate">Install App</span>
+    </button>
+  );
+}
 
 export function SiteLayout({ children }: { children: React.ReactNode }) {
   const { user, isUserLoading } = useUser();
@@ -135,6 +175,7 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
   const isFullBleedPath = pathname === '/' || pathname === '/signup';
 
   return (
+    <InstallAppProvider>
     <div
       className={cn(
         "min-h-screen overflow-x-clip",
@@ -323,6 +364,9 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
                         <span>Settings</span>
                       </DropdownMenuItem>
 
+                      {/* Install App */}
+                      <InstallAppMenuItem />
+
                       {/* Log out */}
                       <DropdownMenuItem
                         className="cursor-pointer hover:bg-slate-800/80 focus:bg-slate-800/80 text-rose-400 focus:text-rose-400 rounded-xl px-2 py-1.5"
@@ -368,6 +412,7 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
           isFullBleedPath ? 'w-full p-0' : 'mx-auto max-w-[1400px] px-3 py-4 pb-24 md:px-6 md:py-6 md:pb-6'
         )}
       >
+        {showNav && <InstallAppBanner />}
         {showNav && <VerifyEmailBanner />}
         {showNav && (
           <TabInstructionBanner
@@ -582,6 +627,8 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
                 <Settings className="h-4 w-4 text-slate-400 shrink-0" />
                 <span className="truncate">Settings</span>
               </Link>
+
+              <InstallAppMoreTile onClose={() => setMobileMoreOpen(false)} />
             </div>
           </div>
         </div>
@@ -601,5 +648,6 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
         onClose={() => setProCheckoutOpen(false)}
       />
     </div>
+    </InstallAppProvider>
   );
 }
