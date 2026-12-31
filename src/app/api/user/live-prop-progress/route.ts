@@ -10,6 +10,7 @@ import {
   findMatchingEspnEvent,
   parseEspnSummaryBoxScore,
   getPlayerPropCurrentStat,
+  isPlayerDnpInBoxScore,
 } from '@/lib/espn-grading';
 
 export const dynamic = 'force-dynamic';
@@ -47,6 +48,7 @@ export interface LivePropProgressItem {
   statusDetail: string;
   hit: boolean;
   busted: boolean;
+  dnp?: boolean;
   teamColor?: string;
   teamAltColor?: string;
   jersey?: string;
@@ -329,25 +331,11 @@ export async function POST(request: NextRequest) {
       const parsedTarget = extractTargetFromPick(item);
       if (!parsedTarget) continue;
 
-      const current = getPlayerPropCurrentStat(
-        {
-          playerId: item.playerId,
-          playerName: item.playerName,
-          pick: item.pick,
-          market: item.market,
-        },
-        boxEntry.box
-      );
-      if (current === null) continue;
-
       const isFinal = boxEntry.state === 'final';
       const isLive = !isFinal;
-      const hit = parsedTarget.isUnder
-        ? isFinal && current < parsedTarget.target
-        : current >= parsedTarget.target;
-      const busted = parsedTarget.isUnder ? current > parsedTarget.target : false;
+      const hasBoxRows = boxEntry.box.byId.size > 0 || boxEntry.box.byName.size > 0;
 
-      const visual =
+      const findVisual = () =>
         (item.playerId && boxEntry.visualById.get(item.playerId)) ||
         (item.playerName ? boxEntry.visualByName.get(normPlayerKey(item.playerName)) : undefined) ||
         (() => {
@@ -369,6 +357,59 @@ export async function POST(request: NextRequest) {
           }
           return undefined;
         })();
+
+      // Zero minutes / DNP in a completed game -> void/refund (never show as 0 / target Missed)
+      if (
+        isFinal &&
+        hasBoxRows &&
+        isPlayerDnpInBoxScore(
+          {
+            playerId: item.playerId,
+            playerName: item.playerName,
+            pick: item.pick,
+            market: item.market,
+          },
+          boxEntry.box
+        )
+      ) {
+        const visual = findVisual();
+        progress[item.key] = {
+          current: 0,
+          target: parsedTarget.target,
+          displayTarget: parsedTarget.displayTarget,
+          isUnder: parsedTarget.isUnder,
+          isLive: false,
+          isFinal: true,
+          statusDetail: boxEntry.statusDetail,
+          hit: false,
+          busted: false,
+          dnp: true,
+          ...(visual?.color ? { teamColor: visual.color } : {}),
+          ...(visual?.altColor ? { teamAltColor: visual.altColor } : {}),
+          ...(visual?.jersey ? { jersey: visual.jersey } : {}),
+          ...(visual?.logo ? { teamLogo: visual.logo } : {}),
+          ...(visual?.abbr ? { teamAbbr: visual.abbr } : {}),
+          ...(visual?.teamName ? { teamName: visual.teamName } : {}),
+        };
+        continue;
+      }
+
+      const current = getPlayerPropCurrentStat(
+        {
+          playerId: item.playerId,
+          playerName: item.playerName,
+          pick: item.pick,
+          market: item.market,
+        },
+        boxEntry.box
+      );
+      if (current === null) continue;
+
+      const hit = parsedTarget.isUnder
+        ? isFinal && current < parsedTarget.target
+        : current >= parsedTarget.target;
+      const busted = parsedTarget.isUnder ? current > parsedTarget.target : false;
+      const visual = findVisual();
 
       progress[item.key] = {
         current,

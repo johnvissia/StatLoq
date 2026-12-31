@@ -431,6 +431,7 @@ export interface TicketLiveProgress {
   statusDetail: string;
   hit: boolean;
   busted: boolean;
+  dnp?: boolean;
   teamColor?: string;
   teamAltColor?: string;
   jersey?: string;
@@ -513,7 +514,7 @@ export function BetTicket({
       if (legState !== 'pending') return false;
       const key = isParlay ? `${bet.id}:${index}` : `${bet.id}:0`;
       const prog = leg.betType === 'player_prop' ? liveProgress?.[key] : undefined;
-      if (prog && (prog.busted || (prog.isFinal && !prog.hit))) return true;
+      if (prog && !prog.dnp && (prog.busted || (prog.isFinal && !prog.hit))) return true;
       const score = leg.betType !== 'player_prop' ? liveScores?.[key] : undefined;
       if (score && isGamePickLiveLost(leg, score)) return true;
       return false;
@@ -533,7 +534,7 @@ export function BetTicket({
       const score = leg.betType !== 'player_prop' ? liveScores?.[key] : undefined;
       const isMissed =
         rawStatus === 'lost' ||
-        Boolean(rawStatus === 'pending' && prog && (prog.busted || (prog.isFinal && !prog.hit))) ||
+        Boolean(rawStatus === 'pending' && prog && !prog.dnp && (prog.busted || (prog.isFinal && !prog.hit))) ||
         Boolean(rawStatus === 'pending' && score && isGamePickLiveLost(leg, score));
       if (!isMissed) return;
       const { primary, propLine } = parseTicketPickDisplay(leg);
@@ -562,6 +563,9 @@ export function BetTicket({
   const toWinAmount = useMemo(() => {
     switch (displayStatus) {
       case 'won':
+        return typeof bet.payout === 'number' && Number.isFinite(bet.payout) && bet.payout > 0
+          ? bet.payout
+          : bet.potentialWinnings;
       case 'pending':
         return bet.potentialWinnings;
       case 'push':
@@ -570,7 +574,7 @@ export function BetTicket({
       default:
         return 0;
     }
-  }, [displayStatus, bet.potentialWinnings, bet.stake]);
+  }, [displayStatus, bet.payout, bet.potentialWinnings, bet.stake]);
 
   return (
     <Card
@@ -645,15 +649,17 @@ export function BetTicket({
             const jerseyFill = prog
               ? pickVisibleJerseyBarColor(prog.teamColor, prog.teamAltColor)
               : '#cbd5e1';
-            const legHit = legStatus === 'won' || Boolean(prog?.hit && legStatus === 'pending');
+            const legDnp = Boolean(prog?.dnp);
+            const legHit = !legDnp && (legStatus === 'won' || Boolean(prog?.hit && legStatus === 'pending'));
             const propMissed =
-              legStatus === 'lost' ||
-              Boolean(legStatus === 'pending' && prog && (prog.busted || (prog.isFinal && !prog.hit)));
+              !legDnp &&
+              (legStatus === 'lost' ||
+                Boolean(legStatus === 'pending' && prog && (prog.busted || (prog.isFinal && !prog.hit))));
             const gameMissed = Boolean(
               legStatus === 'pending' && gameScore && isGamePickLiveLost(leg, gameScore)
             );
             const legMissed = propMissed || gameMissed;
-            const legPush = legStatus === 'push';
+            const legPush = legStatus === 'push' || legDnp;
             const barClass = prog
               ? legPush
                 ? 'bg-zinc-400/70'
@@ -669,7 +675,7 @@ export function BetTicket({
               : '';
             const useJerseyStyle = Boolean(prog && !prog.isUnder && !legHit && !propMissed && !legPush);
             const oddsText = leg.odds > 0 ? `+${leg.odds}` : String(leg.odds);
-            const showSettledChip = !prog && legStatus !== 'pending';
+            const showSettledChip = (!prog && legStatus !== 'pending') || legDnp;
             const showMissedRowHighlight = isParlay && legMissed;
 
             return (
@@ -720,7 +726,13 @@ export function BetTicket({
                   <div className="flex-1 min-w-0">
                     {/* Line 1: Player Name + Prop Line (left) | Odds (right) */}
                     <div className="flex items-baseline justify-between gap-2 min-w-0">
-                      <p title={leg.pick} className="min-w-0 truncate leading-snug">
+                      <p
+                        title={leg.pick}
+                        className={cn(
+                          'min-w-0 truncate leading-snug',
+                          legMissed && 'line-through decoration-rose-500 decoration-2'
+                        )}
+                      >
                         <span
                           className={cn(
                             'text-sm font-semibold',
@@ -766,15 +778,23 @@ export function BetTicket({
                         <span
                           className={cn(
                             'inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full shrink-0 whitespace-nowrap',
-                            legStatus === 'won' && 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/25',
-                            legStatus === 'lost' && 'bg-rose-500/15 text-rose-400 border border-rose-500/25',
-                            legStatus === 'push' && 'bg-white/10 text-zinc-300 border border-white/10'
+                            legStatus === 'won' && !legDnp && 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/25',
+                            legStatus === 'lost' && !legDnp && 'bg-rose-500/15 text-rose-400 border border-rose-500/25',
+                            (legStatus === 'push' || legDnp) && 'bg-white/10 text-zinc-300 border border-white/10'
                           )}
                         >
                           {legStatus === 'won' && <Check className="h-2.5 w-2.5" strokeWidth={3} />}
                           {legStatus === 'lost' && <XCircle className="h-2.5 w-2.5" />}
-                          {legStatus === 'push' && <MinusCircle className="h-2.5 w-2.5" />}
-                          <span>{legStatus === 'won' ? 'Hit' : legStatus === 'lost' ? 'Missed' : 'Push'}</span>
+                          {(legStatus === 'push' || legDnp) && <MinusCircle className="h-2.5 w-2.5" />}
+                          <span>
+                            {legDnp
+                              ? 'DNP · Refund'
+                              : legStatus === 'won'
+                                ? 'Hit'
+                                : legStatus === 'lost'
+                                  ? 'Missed'
+                                  : 'Push'}
+                          </span>
                         </span>
                       )}
                     </div>
@@ -837,8 +857,8 @@ export function BetTicket({
                       );
                     })()}
 
-                    {/* Live / Final Player Prop Progress Bar */}
-                    {prog && (
+                    {/* Live / Final Player Prop Progress Bar (hidden when DNP/0 min) */}
+                    {prog && !legDnp && (
                       <div className="mt-2 space-y-1.5">
                         <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
                           <span className="inline-flex items-center gap-1.5 text-zinc-400 min-w-0 truncate">

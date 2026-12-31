@@ -225,7 +225,10 @@ export async function POST(request: NextRequest) {
         );
         if (!res.ok) return;
         const json = await res.json();
-        boxScoresByEventId.set(ev.id, parseEspnSummaryBoxScore(ev.sport, json));
+        const parsedBox = parseEspnSummaryBoxScore(ev.sport, json);
+        // Never grade props off an empty box score (avoids false DNP refunds right as a game ends)
+        if (parsedBox.byId.size === 0 && parsedBox.byName.size === 0) return;
+        boxScoresByEventId.set(ev.id, parsedBox);
       })
     );
 

@@ -16,7 +16,10 @@ interface CompletedPlayerStats {
         blocks: number;
         turnovers: number;
         threePointersMade: number;
+        minutes?: number | string;
     };
+    minutes?: number | string;
+    didNotPlay?: boolean;
     completed: boolean;
 }
 
@@ -219,6 +222,22 @@ export function gradeUserBets(
                     return leg;
                 }
 
+                // DNP / 0 minutes -> refund (push) across all sports
+                const rawMin = playerStats.minutes ?? playerStats.stats?.minutes;
+                const minStr = rawMin !== undefined && rawMin !== null ? String(rawMin).trim() : '';
+                const isZeroMin =
+                    Boolean(playerStats.didNotPlay) ||
+                    minStr === '0' ||
+                    minStr === '0.0' ||
+                    minStr === '0:00' ||
+                    minStr === '--';
+                if (isZeroMin) {
+                    legResult = 'push';
+                    haveLegsChanged = true;
+                    pushCount++;
+                    return { ...leg, status: 'push' as const };
+                }
+
                 // Map our app's market name to the specific stat key from the API
                 const marketMap: Record<string, keyof CompletedPlayerStats['stats'] | 'combo'> = {
                     'points': 'points', 'pts': 'points',
@@ -248,7 +267,8 @@ export function gradeUserBets(
                         actualValue = (playerStats.stats.blocks || 0) + (playerStats.stats.steals || 0);
                     }
                 } else {
-                    actualValue = playerStats.stats[marketKey];
+                    const rawVal = playerStats.stats[marketKey];
+                    actualValue = typeof rawVal === 'number' ? rawVal : undefined;
                 }
 
                 if (typeof actualValue !== 'number') {

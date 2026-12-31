@@ -584,7 +584,7 @@ export default function MyPicksPage() {
           if (st !== 'pending') return false;
           const key = `${bet.id}:${idx}`;
           const prog = leg.betType === 'player_prop' ? liveProgress[key] : undefined;
-          if (prog && (prog.busted || (prog.isFinal && !prog.hit))) return true;
+          if (prog && !prog.dnp && (prog.busted || (prog.isFinal && !prog.hit))) return true;
           const score = leg.betType !== 'player_prop' ? liveScores[key] : undefined;
           if (score && isGamePickLiveLost(leg, score)) return true;
           return false;
@@ -593,7 +593,7 @@ export default function MyPicksPage() {
 
       const key = `${bet.id}:0`;
       const prog = bet.betType === 'player_prop' ? liveProgress[key] : undefined;
-      if (prog && (prog.busted || (prog.isFinal && !prog.hit))) return true;
+      if (prog && !prog.dnp && (prog.busted || (prog.isFinal && !prog.hit))) return true;
       const score = bet.betType !== 'player_prop' ? liveScores[key] : undefined;
       if (score) {
         const syntheticLeg: ParlayLeg = {
@@ -657,6 +657,10 @@ export default function MyPicksPage() {
           if (st === 'lost') return false;
           const key = `${bet.id}:${idx}`;
           const prog = leg.betType === 'player_prop' ? liveProgress[key] : undefined;
+          if (prog && prog.dnp) {
+            hasLiveHit = true;
+            return true;
+          }
           if (prog && prog.hit && !prog.isUnder) {
             hasLiveHit = true;
             return true;
@@ -671,7 +675,7 @@ export default function MyPicksPage() {
       } else {
         const key = `${bet.id}:0`;
         const prog = bet.betType === 'player_prop' ? liveProgress[key] : undefined;
-        const propHit = Boolean(prog && prog.hit && !prog.isUnder);
+        const propHit = Boolean(prog && ((prog.hit && !prog.isUnder) || prog.dnp));
         const totalHit =
           bet.betType !== 'player_prop' &&
           isLiveTotalOverHit(bet.betType, bet.pick, bet.line, liveScores[key]);

@@ -14,6 +14,7 @@ export interface LiveInjuryItem {
   name: string;
   status: string;
   detail?: string;
+  athleteId?: string;
 }
 
 const CACHE = new Map<string, { expiresAt: number; data: Record<string, LiveInjuryItem[]> }>();
@@ -67,10 +68,18 @@ export async function GET(request: NextRequest) {
         if (!name || !status) continue;
         if (IGNORED_STATUSES.has(status.toLowerCase())) continue;
 
+        let athleteId = inj?.athlete?.id ? String(inj.athlete.id).trim() : '';
+        if (!athleteId && Array.isArray(inj?.athlete?.links)) {
+          const link = inj.athlete.links.find((l: any) => typeof l?.href === 'string' && /\/id\/\d+/.test(l.href));
+          const m = link?.href?.match(/\/id\/(\d+)/);
+          if (m) athleteId = m[1];
+        }
+
         list.push({
           name,
           status,
           detail: inj?.shortComment ? String(inj.shortComment).trim() : undefined,
+          ...(athleteId ? { athleteId } : {}),
         });
       }
 

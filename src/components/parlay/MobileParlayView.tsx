@@ -35,7 +35,7 @@ import {
   type BeneficiaryOpportunity,
 } from '@/lib/nba-opportunity';
 import { getOutlierMatchupBadge } from '@/lib/nfl-matchup';
-import { EV_THRESHOLD_GOOD, formatEvTooltip } from '@/lib/propValue';
+import type { PlayerInjuryWarning } from '@/lib/injury-status';
 import {
   LEG_COUNT_OPTIONS,
   TARGET_MULTIPLIER_PRESETS,
@@ -43,7 +43,7 @@ import {
   type ParlayMatchResult,
 } from '@/lib/parlay-builder';
 
-const WAGER_PRESETS = [10, 20, 50, 100] as const;
+const WAGER_PRESETS = [5, 10, 20, 50, 100] as const;
 
 export function MobileParlayHeader({
   trendsLoading,
@@ -126,8 +126,6 @@ export function ParlayMultiplierGauge({
   legCount,
   targetLegCount,
   withinTolerance,
-  wager,
-  onWagerChange,
 }: {
   combinedDecimal: number;
   combinedDecimalDisplay: string;
@@ -137,11 +135,8 @@ export function ParlayMultiplierGauge({
   legCount: number;
   targetLegCount: number;
   withinTolerance: boolean;
-  wager: number;
-  onWagerChange: (value: number) => void;
 }) {
   const safeTarget = Math.max(targetMultiplier, 1.01);
-  const rawPct = Math.round((combinedDecimal / safeTarget) * 100);
   const arcFraction = Math.max(0.06, Math.min(1, combinedDecimal / safeTarget));
 
   const size = 240;
@@ -150,11 +145,6 @@ export function ParlayMultiplierGauge({
   const radius = 92;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - arcFraction);
-
-  const potentialPayout = wager * combinedDecimal;
-  const sliderMin = 5;
-  const sliderMax = 250;
-  const sliderPct = Math.max(0, Math.min(100, ((wager - sliderMin) / (sliderMax - sliderMin)) * 100));
 
   const oddsText = combinedAmerican !== 0 ? formatOdds(combinedAmerican) : '—';
 
@@ -258,77 +248,88 @@ export function ParlayMultiplierGauge({
           <span className="text-sm font-bold text-white tabular-nums leading-tight">
             {targetMultiplier.toFixed(2)}x
           </span>
-          <span className="text-[10px] font-medium text-emerald-400 tabular-nums">
-            {Math.min(rawPct, 999)}% full
-          </span>
         </div>
       </div>
 
       {/* Compact inline Goal row for very narrow phones (<380px) */}
       <div className="min-[380px]:hidden flex items-center justify-center gap-2 text-[11px] text-slate-400 tabular-nums mb-1.5">
         <span>Goal {targetMultiplier.toFixed(2)}x</span>
-        <span className="text-slate-600">·</span>
-        <span className="text-emerald-400 font-semibold">{Math.min(rawPct, 999)}% full</span>
+      </div>
+    </div>
+  );
+}
+
+export function MobileParlayWagerBar({
+  combinedDecimal,
+  wager,
+  onWagerChange,
+}: {
+  combinedDecimal: number;
+  wager: number;
+  onWagerChange: (value: number) => void;
+}) {
+  const potentialPayout = wager * combinedDecimal;
+  const sliderMin = 5;
+  const sliderMax = 250;
+  const sliderPct = Math.max(0, Math.min(100, ((wager - sliderMin) / (sliderMax - sliderMin)) * 100));
+
+  return (
+    <div className="lg:hidden rounded-xl border border-white/10 bg-[#0d161d]/95 backdrop-blur-md px-3.5 py-2.5 shadow-xl space-y-2">
+      <div className="flex items-center justify-between text-xs tabular-nums">
+        <span className="text-slate-400">
+          Wager: <strong className="text-white font-bold">${wager}</strong>
+        </span>
+        <span className="text-slate-400">
+          Payout:{' '}
+          <strong className="text-emerald-400 font-bold">
+            ${potentialPayout.toFixed(2)}
+          </strong>
+        </span>
       </div>
 
-      {/* Docked Wager Slider Card */}
-      <div className="relative z-10 -mt-5 rounded-xl border border-white/10 bg-[#0d161d]/95 backdrop-blur-md px-3.5 py-2.5 shadow-xl space-y-2">
-        <div className="flex items-center justify-between text-xs tabular-nums">
-          <span className="text-slate-400">
-            Wager: <strong className="text-white font-bold">${wager}</strong>
-          </span>
-          <span className="text-slate-400">
-            Payout:{' '}
-            <strong className="text-emerald-400 font-bold">
-              ${potentialPayout.toFixed(2)}
-            </strong>
-          </span>
+      <div className="flex items-center gap-2">
+        <div className="relative flex-1 flex items-center h-6">
+          <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+            <div
+              style={{ width: `${sliderPct}%` }}
+              className="h-full rounded-full bg-gradient-to-r from-[#01BDC6] to-emerald-400"
+            />
+          </div>
+          <input
+            type="range"
+            min={sliderMin}
+            max={sliderMax}
+            step={5}
+            value={Math.min(sliderMax, Math.max(sliderMin, wager))}
+            onChange={e => onWagerChange(Number(e.target.value))}
+            aria-label="Parlay wager amount"
+            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+          />
+          <span
+            aria-hidden="true"
+            style={{ left: `${sliderPct}%` }}
+            className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 h-4 w-4 rounded-full bg-white border-2 border-[#0d161d] shadow-[0_0_8px_rgba(52,211,153,0.5)]"
+          />
         </div>
 
-        <div className="flex items-center gap-2.5">
-          <div className="relative flex-1 flex items-center h-6">
-            <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
-              <div
-                style={{ width: `${sliderPct}%` }}
-                className="h-full rounded-full bg-gradient-to-r from-[#01BDC6] to-emerald-400"
-              />
-            </div>
-            <input
-              type="range"
-              min={sliderMin}
-              max={sliderMax}
-              step={5}
-              value={Math.min(sliderMax, Math.max(sliderMin, wager))}
-              onChange={e => onWagerChange(Number(e.target.value))}
-              aria-label="Parlay wager amount"
-              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-            />
-            <span
-              aria-hidden="true"
-              style={{ left: `${sliderPct}%` }}
-              className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 h-4 w-4 rounded-full bg-white border-2 border-[#0d161d] shadow-[0_0_8px_rgba(52,211,153,0.5)]"
-            />
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            {WAGER_PRESETS.map(amt => {
-              const active = wager === amt;
-              return (
-                <button
-                  key={amt}
-                  type="button"
-                  onClick={() => onWagerChange(amt)}
-                  className={`h-7 px-2 rounded-md text-[11px] font-bold tabular-nums transition-colors ${
-                    active
-                      ? 'bg-emerald-400 text-slate-950 shadow-[0_0_10px_rgba(52,211,153,0.35)]'
-                      : 'bg-white/[0.06] text-slate-300 hover:bg-white/[0.1]'
-                  }`}
-                >
-                  ${amt}
-                </button>
-              );
-            })}
-          </div>
+        <div className="flex items-center gap-1 shrink-0">
+          {WAGER_PRESETS.map(amt => {
+            const active = wager === amt;
+            return (
+              <button
+                key={amt}
+                type="button"
+                onClick={() => onWagerChange(amt)}
+                className={`h-7 px-1.5 min-[420px]:px-2 rounded-md text-[10px] min-[420px]:text-[11px] font-bold tabular-nums transition-colors ${
+                  active
+                    ? 'bg-emerald-400 text-slate-950 shadow-[0_0_10px_rgba(52,211,153,0.35)]'
+                    : 'bg-white/[0.06] text-slate-300 hover:bg-white/[0.1]'
+                }`}
+              >
+                ${amt}
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>
@@ -346,6 +347,8 @@ export function MobileParlayChain({
   formatShortMatchup,
   getUnderTrapOpp,
   underTrapCount,
+  getPlayerInjuryWarning,
+  injuryWarningCount = 0,
   onToggleExpand,
   onToggleLock,
   onReplace,
@@ -363,6 +366,8 @@ export function MobileParlayChain({
   formatShortMatchup: (leg: ParlayCandidate) => string;
   getUnderTrapOpp: (leg: ParlayCandidate) => BeneficiaryOpportunity | undefined;
   underTrapCount: number;
+  getPlayerInjuryWarning?: (leg: ParlayCandidate) => PlayerInjuryWarning | null;
+  injuryWarningCount?: number;
   onToggleExpand: (legId: string) => void;
   onToggleLock: (legId: string) => void;
   onReplace: (idx: number) => void;
@@ -374,7 +379,7 @@ export function MobileParlayChain({
     <div className="lg:hidden space-y-2.5">
       <div className="flex items-center justify-between gap-2 px-0.5">
         <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-slate-400 tabular-nums">
-          {currentLegs.length}-Leg Parlay Chain
+          {currentLegs.length}-Leg Parlay
         </span>
         <button
           type="button"
@@ -386,6 +391,17 @@ export function MobileParlayChain({
           <span>{lockedCount > 0 ? 'Reroll Unlocked' : 'Reroll'}</span>
         </button>
       </div>
+
+      {injuryWarningCount > 0 && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/[0.08] px-3 py-2 flex items-center gap-2 text-xs text-amber-200">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <span>
+            {injuryWarningCount === 1
+              ? '1 player in this parlay is listed as a game-time decision or out. Picks with 0 min are refunded.'
+              : `${injuryWarningCount} players in this parlay are listed as game-time decisions or out. Picks with 0 min are refunded.`}
+          </span>
+        </div>
+      )}
 
       {underTrapCount > 0 && (
         <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.07] px-3 py-2 flex items-center gap-2 text-xs text-amber-300">
@@ -411,6 +427,7 @@ export function MobileParlayChain({
           const isLocked = lockedIds.has(leg.id);
           const isExpanded = expandedLegId === leg.id;
           const underTrapOpp = getUnderTrapOpp(leg);
+          const injuryWarning = getPlayerInjuryWarning?.(leg) ?? null;
           const trapShortNames = underTrapOpp
             ? getRelevantTriggersForMarket(underTrapOpp, leg.marketKey)
                 .slice(0, 2)
@@ -418,13 +435,6 @@ export function MobileParlayChain({
                 .join(' & ')
             : '';
           const oddsLabel = formatOdds(leg.odds);
-          const evCompact = `${leg.evPercent >= 0 ? '+' : ''}${leg.evPercent.toFixed(1)}% EV`;
-          const evPillClass =
-            leg.evPercent >= EV_THRESHOLD_GOOD
-              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
-              : leg.evPercent >= -2
-                ? 'bg-white/[0.05] text-slate-300 border-white/10'
-                : 'bg-rose-500/15 text-rose-300 border-rose-400/30';
 
           const nbaBadgeText = isPro ? leg.nbaMatchupEdge?.badgeText : undefined;
           const nflBadge = isPro ? getOutlierMatchupBadge(leg.nflMatchupEdge) : null;
@@ -481,15 +491,32 @@ export function MobileParlayChain({
                     <div className="text-[11px] font-medium text-slate-400 uppercase tracking-wide mt-0.5 truncate">
                       {formatShortMatchup(leg)}
                     </div>
-                    <div className="mt-1.5 inline-flex items-center rounded-md border border-white/15 bg-white/[0.04] px-2 py-0.5 text-[11px] font-semibold text-slate-100 whitespace-nowrap max-w-full truncate">
+                    <div className="mt-2 inline-flex items-center rounded-lg border border-teal-400/35 bg-teal-400/10 px-2.5 py-1 text-[13px] font-bold tracking-tight text-teal-200 whitespace-nowrap max-w-full truncate">
                       {leg.displayProp}
-                      {leg.isAlt ? ' (Alt)' : ''}
                     </div>
 
                     {insightText && (
                       <div className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[10px] font-medium text-slate-200 max-w-full">
                         <Lightbulb className="h-3 w-3 text-amber-300 shrink-0" />
                         <span className="truncate">{insightText}</span>
+                      </div>
+                    )}
+
+                    {injuryWarning && (
+                      <div
+                        title={injuryWarning.detail || injuryWarning.label}
+                        className={`mt-1.5 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold max-w-full ${
+                          injuryWarning.level === 'out'
+                            ? 'border-rose-500/35 bg-rose-500/15 text-rose-300'
+                            : 'border-amber-500/35 bg-amber-500/15 text-amber-300'
+                        }`}
+                      >
+                        <AlertTriangle
+                          className={`h-3 w-3 shrink-0 ${
+                            injuryWarning.level === 'out' ? 'text-rose-400' : 'text-amber-400'
+                          }`}
+                        />
+                        <span className="truncate">{injuryWarning.badgeText}</span>
                       </div>
                     )}
 
@@ -505,8 +532,8 @@ export function MobileParlayChain({
                     )}
                   </div>
 
-                  {/* Right actions + odds + Pro-only EV pill (no 5/5 L5) */}
-                  <div className="shrink-0 flex flex-col items-end justify-between gap-1.5 min-h-[68px]">
+                  {/* Right actions + odds */}
+                  <div className="shrink-0 flex flex-col items-end justify-between gap-2.5 self-stretch py-0.5">
                     <div className="flex items-center gap-0.5 -mt-0.5 -mr-0.5">
                       <button
                         type="button"
@@ -541,42 +568,38 @@ export function MobileParlayChain({
                       </button>
                     </div>
 
-                    <span className="text-[19px] font-extrabold text-white tabular-nums leading-none">
+                    <span className="text-[19px] font-extrabold text-white tabular-nums leading-none pb-0.5">
                       {oddsLabel}
                     </span>
-
-                    {isPro && (
-                      <Popover>
-                        <PopoverTrigger asChild>
-                          <button
-                            type="button"
-                            onClick={e => e.stopPropagation()}
-                            className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-bold tabular-nums whitespace-nowrap ${evPillClass}`}
-                          >
-                            {evCompact}
-                          </button>
-                        </PopoverTrigger>
-                        <PopoverContent
-                          align="end"
-                          onClick={e => e.stopPropagation()}
-                          className="w-72 max-w-[calc(100vw-2rem)] bg-[#111520] border-white/10 text-slate-100 shadow-2xl p-3.5 space-y-1.5"
-                        >
-                          <div className="text-xs font-semibold text-white">Estimated Value</div>
-                          <p className="text-xs text-slate-300 leading-relaxed">
-                            {formatEvTooltip(leg)}
-                          </p>
-                          <p className="text-[11px] text-slate-500">
-                            Positive (%) means this trend hits more often than the odds imply.
-                          </p>
-                        </PopoverContent>
-                      </Popover>
-                    )}
                   </div>
                 </div>
 
                 {/* Expandable Trend Chart + Matchup / Usage Trap Details */}
                 {isExpanded && (
                   <div className="border-t border-white/5 bg-white/[0.015]">
+                    {injuryWarning && (
+                      <div className="px-3 pt-3 pb-1">
+                        <div
+                          className={`rounded-lg border px-2.5 py-2 text-[11px] leading-snug flex items-start gap-2 ${
+                            injuryWarning.level === 'out'
+                              ? 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+                              : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                          }`}
+                        >
+                          <AlertTriangle
+                            className={`h-3.5 w-3.5 shrink-0 mt-0.5 ${
+                              injuryWarning.level === 'out' ? 'text-rose-400' : 'text-amber-400'
+                            }`}
+                          />
+                          <div className="min-w-0">
+                            <span className="font-semibold">{injuryWarning.label}</span>
+                            {injuryWarning.detail && (
+                              <p className="text-slate-300 mt-0.5">{injuryWarning.detail}</p>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )}
                     {isPro && leg.nflMatchupEdge && (
                       <div className="px-3 pt-3 pb-1">
                         <NflMatchupMiniCard edge={leg.nflMatchupEdge} />
@@ -651,7 +674,7 @@ export function MobileParlayDock({
   onToggleFilters: () => void;
 }) {
   return (
-    <div className="lg:hidden rounded-2xl border border-white/10 bg-[#0d161d]/95 p-3 space-y-3 shadow-xl">
+    <div className="lg:hidden relative z-10 -mt-3 rounded-2xl border border-white/10 bg-[#0d161d]/95 backdrop-blur-md p-3 space-y-3 shadow-xl">
       {/* Row 1: Target Payout + Filters Toggle */}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">

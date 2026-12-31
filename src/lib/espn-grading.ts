@@ -451,6 +451,24 @@ function toNum(v: any): number {
 }
 
 /**
+ * Returns true if a box-score minutes / time-on-ice string represents zero playing time.
+ */
+function isZeroMinutesValue(raw: unknown): boolean {
+  if (raw === null || raw === undefined) return true;
+  const s = String(raw).trim().toUpperCase();
+  if (!s || s === '-' || s === '--' || s === '0' || s === '0.0' || s === 'DNP' || s === 'N/A') {
+    return true;
+  }
+  if (s.includes(':')) {
+    const [m, sec] = s.split(':').map(Number);
+    if (!Number.isFinite(m)) return true;
+    return m === 0 && (!Number.isFinite(sec) || sec === 0);
+  }
+  const n = Number(s);
+  return Number.isFinite(n) && n === 0;
+}
+
+/**
  * Parse official player box-score statistics from ESPN's summary?event=... endpoint once per game.
  */
 export function parseEspnSummaryBoxScore(sport: SportName, summary: any): {
@@ -480,12 +498,24 @@ export function parseEspnSummaryBoxScore(sport: SportName, summary: any): {
         const assists = stats.goalAssists ?? stats.assists ?? 0;
         const shots = stats.totalShots ?? stats.shots ?? 0;
         const shotsOnTarget = stats.shotsOnTarget ?? 0;
-        const appearances = stats.appearances ?? (entry?.starter ? 1 : 0);
+        const minutes = stats.minutes ?? stats.minutesPlayed ?? 0;
+        const subIns = stats.subIns ?? 0;
+        const hasAppearances = Object.prototype.hasOwnProperty.call(stats, 'appearances');
+        const appearances = hasAppearances ? stats.appearances : (entry?.starter ? 1 : 0);
 
         register({
           athleteId: String(athlete.id || ''),
           name: String(athlete.displayName),
-          played: appearances > 0 || Boolean(entry?.starter) || shots > 0 || goals > 0 || assists > 0,
+          played:
+            appearances > 0 ||
+            Boolean(entry?.starter) ||
+            Boolean(entry?.subbedIn) ||
+            subIns > 0 ||
+            minutes > 0 ||
+            shots > 0 ||
+            shotsOnTarget > 0 ||
+            goals > 0 ||
+            assists > 0,
           stats: {
             goals,
             goal_scorer_anytime: goals,
@@ -509,7 +539,7 @@ export function parseEspnSummaryBoxScore(sport: SportName, summary: any): {
     const getOrCreate = (id: string, name: string): ParsedBoxScorePlayer => {
       const k = id || normalizePlayerKey(name);
       if (!acc.has(k)) {
-        acc.set(k, { athleteId: id, name, played: true, stats: {} });
+        acc.set(k, { athleteId: id, name, played: false, stats: {} });
       }
       return acc.get(k)!;
     };
@@ -526,6 +556,9 @@ export function parseEspnSummaryBoxScore(sport: SportName, summary: any): {
           if (!name) continue;
           const st: any[] = a?.stats || [];
           const player = getOrCreate(id, name);
+          if (!a?.didNotPlay && st.length > 0) {
+            player.played = true;
+          }
 
           if (groupName === 'passing') {
             player.stats.pass_yds = (player.stats.pass_yds || 0) + toNum(st[idxOf('YDS')]);
@@ -551,6 +584,63 @@ export function parseEspnSummaryBoxScore(sport: SportName, summary: any): {
     return { byId, byName };
   }
 
+  if (sport === 'NHL') {
+    for (const team of teams) {
+      for (const group of team?.statistics || []) {
+        const labels: string[] = (group?.labels || []).map((l: any) => String(l).toUpperCase());
+        const idxOf = (...candidates: string[]) => {
+          for (const c of candidates) {
+            const i = labels.indexOf(c);
+            if (i !== -1) return i;
+          }
+          return -1;
+        };
+
+        const toiIdx = idxOf('TOI', 'MIN');
+        const gIdx = idxOf('G');
+        const aIdx = idxOf('A');
+        const sogIdx = idxOf('SOG', 'S');
+        const sIdx = idxOf('S', 'SOG');
+        const svIdx = idxOf('SV');
+        const bsIdx = idxOf('BS');
+
+        for (const a of group?.athletes || []) {
+          const athlete = a?.athlete;
+          if (!athlete?.displayName) continue;
+          const st: any[] = a?.stats || [];
+          const didNotPlay =
+            Boolean(a?.didNotPlay) ||
+            st.length === 0 ||
+            (toiIdx !== -1 && isZeroMinutesValue(st[toiIdx]));
+
+          const goals = gIdx !== -1 ? toNum(st[gIdx]) : 0;
+          const assists = aIdx !== -1 ? toNum(st[aIdx]) : 0;
+          const shotsOnTarget = sogIdx !== -1 ? toNum(st[sogIdx]) : 0;
+          const shots = sIdx !== -1 ? toNum(st[sIdx]) : shotsOnTarget;
+          const saves = svIdx !== -1 ? toNum(st[svIdx]) : 0;
+          const blocks = bsIdx !== -1 ? toNum(st[bsIdx]) : 0;
+
+          register({
+            athleteId: String(athlete.id || ''),
+            name: String(athlete.displayName),
+            played: !didNotPlay,
+            stats: {
+              goals,
+              goal_scorer_anytime: goals,
+              assists,
+              points: goals + assists,
+              shots,
+              shots_on_target: shotsOnTarget,
+              saves,
+              blocks,
+            },
+          });
+        }
+      }
+    }
+    return { byId, byName };
+  }
+
   // Default: NBA / NCAAM / MLB-style single-table stats
   for (const team of teams) {
     for (const group of team?.statistics || []) {
@@ -563,7 +653,7 @@ export function parseEspnSummaryBoxScore(sport: SportName, summary: any): {
         return -1;
       };
 
-      const minIdx = idxOf('MIN');
+      const minIdx = idxOf('MIN', 'TOI');
       const ptsIdx = idxOf('PTS');
       const rebIdx = idxOf('REB');
       const astIdx = idxOf('AST');
@@ -571,7 +661,11 @@ export function parseEspnSummaryBoxScore(sport: SportName, summary: any): {
       const blkIdx = idxOf('BLK');
       const toIdx = idxOf('TO');
       const threesIdx = idxOf('3PT', '3PM');
-      // MLB batting helpers
+      // MLB batting / pitching helpers
+      const abIdx = idxOf('AB');
+      const paIdx = idxOf('PA');
+      const bbIdx = idxOf('BB');
+      const ipIdx = idxOf('IP');
       const hitsIdx = idxOf('H');
       const rIdx = idxOf('R');
       const rbiIdx = idxOf('RBI');
@@ -582,8 +676,10 @@ export function parseEspnSummaryBoxScore(sport: SportName, summary: any): {
         const athlete = a?.athlete;
         if (!athlete?.displayName) continue;
         const st: any[] = a?.stats || [];
-        const minStr = minIdx !== -1 ? String(st[minIdx] || '') : '';
-        const didNotPlay = Boolean(a?.didNotPlay) || (minIdx !== -1 && (minStr === '' || minStr === '0' || minStr === '0:00' || minStr === '--'));
+        let didNotPlay =
+          Boolean(a?.didNotPlay) ||
+          st.length === 0 ||
+          (minIdx !== -1 && isZeroMinutesValue(st[minIdx]));
 
         const points = ptsIdx !== -1 ? toNum(st[ptsIdx]) : 0;
         const rebounds = rebIdx !== -1 ? toNum(st[rebIdx]) : 0;
@@ -592,6 +688,20 @@ export function parseEspnSummaryBoxScore(sport: SportName, summary: any): {
         const blocks = blkIdx !== -1 ? toNum(st[blkIdx]) : 0;
         const turnovers = toIdx !== -1 ? toNum(st[toIdx]) : 0;
         const threes = threesIdx !== -1 ? toNum(st[threesIdx]) : 0;
+        const hits = hitsIdx !== -1 ? toNum(st[hitsIdx]) : 0;
+        const runs = rIdx !== -1 ? toNum(st[rIdx]) : 0;
+        const rbi = rbiIdx !== -1 ? toNum(st[rbiIdx]) : 0;
+        const homeRuns = hrIdx !== -1 ? toNum(st[hrIdx]) : 0;
+        const strikeouts = soIdx !== -1 ? toNum(st[soIdx]) : 0;
+
+        if (!didNotPlay && sport === 'MLB') {
+          const zeroIp = ipIdx !== -1 && isZeroMinutesValue(st[ipIdx]);
+          const ab = abIdx !== -1 ? toNum(st[abIdx]) : 0;
+          const pa = paIdx !== -1 ? toNum(st[paIdx]) : 0;
+          const bb = bbIdx !== -1 ? toNum(st[bbIdx]) : 0;
+          const zeroAb = abIdx !== -1 && ab === 0 && pa === 0 && bb === 0 && hits === 0 && runs === 0 && rbi === 0;
+          if (zeroIp || zeroAb) didNotPlay = true;
+        }
 
         register({
           athleteId: String(athlete.id || ''),
@@ -610,11 +720,11 @@ export function parseEspnSummaryBoxScore(sport: SportName, summary: any): {
             points_assists: points + assists,
             rebounds_assists: rebounds + assists,
             steals_blocks: steals + blocks,
-            hits: hitsIdx !== -1 ? toNum(st[hitsIdx]) : 0,
-            runs: rIdx !== -1 ? toNum(st[rIdx]) : 0,
-            rbi: rbiIdx !== -1 ? toNum(st[rbiIdx]) : 0,
-            home_runs: hrIdx !== -1 ? toNum(st[hrIdx]) : 0,
-            strikeouts: soIdx !== -1 ? toNum(st[soIdx]) : 0,
+            hits,
+            runs,
+            rbi,
+            home_runs: homeRuns,
+            strikeouts,
           },
         });
       }
@@ -649,6 +759,12 @@ function resolvePropStatKey(market: string): string | null {
   if (m.includes('goal')) return 'goals';
   if (m.includes('shot') && m.includes('target')) return 'shots_on_target';
   if (m.includes('shot')) return 'shots';
+  if (m === 'saves' || m === 'sv') return 'saves';
+  if (m === 'hits' || m === 'h') return 'hits';
+  if (m === 'runs' || m === 'r') return 'runs';
+  if (m === 'rbi' || m === 'rbis') return 'rbi';
+  if (m === 'hr' || m === 'home_runs' || m === 'home runs' || m.includes('home run')) return 'home_runs';
+  if (m === 'k' || m === 'so' || m === 'strikeouts' || m.includes('strikeout')) return 'strikeouts';
   return null;
 }
 
@@ -694,6 +810,15 @@ function findPlayerInBoxScore(
   }
 
   return null;
+}
+
+export function isPlayerDnpInBoxScore(
+  leg: Pick<ParlayLeg, 'playerId' | 'playerName' | 'pick' | 'market'>,
+  boxScore: { byId: Map<string, ParsedBoxScorePlayer>; byName: Map<string, ParsedBoxScorePlayer> }
+): boolean {
+  if (boxScore.byId.size === 0 && boxScore.byName.size === 0) return false;
+  const player = findPlayerInBoxScore(leg, boxScore);
+  return !player || !player.played;
 }
 
 export function getPlayerPropCurrentStat(
