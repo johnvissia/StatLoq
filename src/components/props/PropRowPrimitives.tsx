@@ -281,8 +281,7 @@ export function PlayerTrendPanel({
   return (
     <div className="bg-[#0b0e17] px-4 sm:px-6 pt-3 pb-4 space-y-3">
       <div className="flex items-center justify-between flex-wrap gap-2">
-        <div className="flex items-center gap-4 text-xs">
-          <span className="text-slate-400">Last {displayed.length}</span>
+        <div className="flex items-center gap-3.5 sm:gap-4 text-xs">
           <span className="text-slate-400">
             Avg <span className="font-mono font-semibold text-white tabular-nums ml-0.5">{avgVal}</span>
           </span>
@@ -324,12 +323,12 @@ export function PlayerTrendPanel({
       </div>
 
       <div className="pt-1">
-        <div className={`relative h-28 flex items-end justify-around ${isDense ? 'gap-1 sm:gap-1.5' : 'gap-1.5 sm:gap-2.5'} border-b border-slate-800/80`}>
+        <div className={`relative h-28 pr-10 sm:pr-11 flex items-end justify-around ${isDense ? 'gap-1 sm:gap-1.5' : 'gap-1.5 sm:gap-2.5'} border-b border-slate-800/80`}>
           <div
-            className="absolute left-0 right-0 h-0 border-t border-dashed border-slate-400/50 pointer-events-none z-10"
+            className="absolute left-0 right-0 h-0 border-t border-dashed border-slate-200/55 pointer-events-none z-30"
             style={{ bottom: `${lineBottomPct}%` }}
           >
-            <span className="absolute right-0 top-0 text-[10px] font-mono text-slate-300 bg-[#0b0e17] pl-1.5 -translate-y-1/2 tabular-nums leading-none">
+            <span className="absolute right-0 top-0 -translate-y-1/2 rounded bg-[#131826] border border-slate-400/35 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-white tabular-nums leading-none shadow-sm">
               {line}
             </span>
           </div>
@@ -361,7 +360,7 @@ export function PlayerTrendPanel({
           })}
         </div>
 
-        <div className={`flex items-start justify-around ${isDense ? 'gap-1 sm:gap-1.5' : 'gap-1.5 sm:gap-2.5'} pt-2`}>
+        <div className={`pr-10 sm:pr-11 flex items-start justify-around ${isDense ? 'gap-1 sm:gap-1.5' : 'gap-1.5 sm:gap-2.5'} pt-2`}>
           {displayed.map((g, idx) => {
             const val = values[idx];
             const isHit = didStatHit(val, line, side, isAlt);

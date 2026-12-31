@@ -455,12 +455,12 @@ export function MobileParlayChain({
                       </div>
                     )}
                     {isPro && leg.nflMatchupEdge && (
-                      <div className="px-3 pt-3 pb-1">
+                      <div className="px-2.5 pt-2.5 pb-0.5">
                         <NflMatchupMiniCard edge={leg.nflMatchupEdge} />
                       </div>
                     )}
                     {isPro && leg.nbaMatchupEdge && (
-                      <div className="px-3 pt-3 pb-1">
+                      <div className="px-2.5 pt-2.5 pb-0.5">
                         <NbaMatchupMiniLine edge={leg.nbaMatchupEdge} />
                       </div>
                     )}

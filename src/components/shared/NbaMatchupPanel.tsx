@@ -200,14 +200,22 @@ export function NbaMatchupMiniLine({ edge }: { edge: NbaPropMatchupEdge }) {
 
   const marker = `${edge.defenseAbbr} allows `;
   const tail = edge.plainLine.startsWith(marker) ? edge.plainLine.slice(marker.length) : edge.plainLine;
+  const compactTail = tail
+    .replace(/\bper game\b/i, '/g')
+    .replace(/\b3-pointers\b/i, '3PM')
+    .replace(/\brebounds\b/i, 'reb')
+    .replace(/\bassists\b/i, 'ast')
+    .replace(/\bpoints\b/i, 'pts');
 
   return (
-    <div className="inline-flex items-center gap-2 text-[13px] text-slate-200">
+    <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 text-[11px] sm:text-[13px] tracking-[-0.01em] sm:tracking-normal text-slate-200 leading-tight">
       <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', dotClass)} aria-hidden="true" />
-      <span>
+      <span className="whitespace-nowrap truncate">
         {edge.plainLine.startsWith(marker) ? (
           <>
-            {edge.defenseAbbr} allows <span className={cn('font-medium', accentText)}>{tail}</span>
+            {edge.defenseAbbr} allows{' '}
+            <span className={cn('font-medium sm:hidden', accentText)}>{compactTail}</span>
+            <span className={cn('font-medium hidden sm:inline', accentText)}>{tail}</span>
           </>
         ) : (
           edge.plainLine
