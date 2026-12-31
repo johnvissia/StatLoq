@@ -100,7 +100,6 @@ import { JerseyBadge, PlayerTrendPanel, TeamLogoImg } from '@/components/props/P
 import {
   MobileParlayHeader,
   ParlayMultiplierGauge,
-  MobileParlayWagerBar,
   MobileParlayChain,
   MobileParlayDock,
   MobileParlayStickyCta,
@@ -445,7 +444,6 @@ export default function ParlayBuilderPage() {
   const [includeUnders, setIncludeUnders] = useState<boolean>(false);
   const [moreOptionsOpen, setMoreOptionsOpen] = useState<boolean>(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
-  const [wager, setWager] = useState<number>(5);
   const [showQualifyingPool, setShowQualifyingPool] = useState<boolean>(false);
   const [poolSort, setPoolSort] = useState<CandidateSortMode>('ev');
   const [gamesOpen, setGamesOpen] = useState(false);
@@ -1903,8 +1901,6 @@ export default function ParlayBuilderPage() {
       <MobileParlayHeader
         trendsLoading={trendsLoading}
         trendsProgress={trendsProgress}
-        unlockedCount={unlockedCount}
-        onReroll={() => runGenerate({ keepLocks: true, preferRandomness: true })}
       />
 
       {/* Minimalist Desktop Header (lg+) */}
@@ -2948,8 +2944,6 @@ export default function ParlayBuilderPage() {
                   <ParlayMultiplierGauge
                     combinedDecimal={combinedDecimal}
                     combinedDecimalDisplay={combinedDecimalDisplay}
-                    combinedAmerican={combinedAmerican}
-                    formatOdds={formatOdds}
                     targetMultiplier={targetMultiplier}
                     legCount={currentLegs.length}
                     targetLegCount={legCount}
@@ -3373,14 +3367,8 @@ export default function ParlayBuilderPage() {
             </>
           )}
 
-          {/* Mobile (< lg): Wager Bar above Sticky CTA (or Target/Pick dock when no legs are displayed yet) */}
-          {currentLegs.length > 0 && !isInitialLoading ? (
-            <MobileParlayWagerBar
-              combinedDecimal={combinedDecimal}
-              wager={wager}
-              onWagerChange={setWager}
-            />
-          ) : (
+          {/* Mobile (< lg): Target/Pick dock when no legs are displayed yet */}
+          {(currentLegs.length === 0 || isInitialLoading) && (
             <div className="lg:hidden pt-3">
               <MobileParlayDock
                 targetMultiplier={targetMultiplier}
@@ -3404,9 +3392,7 @@ export default function ParlayBuilderPage() {
           {!isInitialLoading && currentLegs.length > 0 && (
             <MobileParlayStickyCta
               legCount={currentLegs.length}
-              combinedDecimal={combinedDecimal}
               combinedDecimalDisplay={combinedDecimalDisplay}
-              wager={wager}
               onAddAll={handleAddAllToSlip}
             />
           )}

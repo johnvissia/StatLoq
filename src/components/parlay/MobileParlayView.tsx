@@ -7,7 +7,6 @@ import {
   ArrowLeftRight,
   ArrowRight,
   ChevronDown,
-  Info,
   Lightbulb,
   Loader2,
   Lock,
@@ -15,11 +14,6 @@ import {
   SlidersHorizontal,
   Unlock,
 } from 'lucide-react';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
 import { JerseyBadge, PlayerTrendPanel } from '@/components/props/PropRowPrimitives';
 import {
   OpportunityBreakdownCard,
@@ -43,18 +37,12 @@ import {
   type ParlayMatchResult,
 } from '@/lib/parlay-builder';
 
-const WAGER_PRESETS = [5, 10, 20, 50, 100] as const;
-
 export function MobileParlayHeader({
   trendsLoading,
   trendsProgress,
-  unlockedCount,
-  onReroll,
 }: {
   trendsLoading: boolean;
   trendsProgress: { done: number; total: number };
-  unlockedCount: number;
-  onReroll: () => void;
 }) {
   return (
     <div className="lg:hidden flex items-center justify-between gap-2 pb-2">
@@ -74,45 +62,14 @@ export function MobileParlayHeader({
         </span>
       </div>
 
-      <div className="flex items-center gap-1 shrink-0">
-        {trendsLoading && (
-          <span className="inline-flex items-center gap-1 text-[11px] text-slate-400 tabular-nums mr-1">
-            <Loader2 className="h-3 w-3 animate-spin" />
-            <span>
-              {trendsProgress.done}/{trendsProgress.total}
-            </span>
+      {trendsLoading && (
+        <span className="inline-flex items-center gap-1 text-[11px] text-slate-400 tabular-nums shrink-0">
+          <Loader2 className="h-3 w-3 animate-spin" />
+          <span>
+            {trendsProgress.done}/{trendsProgress.total}
           </span>
-        )}
-        <Popover>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              aria-label="How Parlay Builder works"
-              className="h-8 w-8 rounded-full inline-flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/[0.06] transition-colors"
-            >
-              <Info className="h-[18px] w-[18px]" />
-            </button>
-          </PopoverTrigger>
-          <PopoverContent
-            align="end"
-            className="w-72 max-w-[calc(100vw-2rem)] bg-[#0f171d] border-white/10 text-slate-200 p-3.5 text-xs space-y-1.5 shadow-2xl"
-          >
-            <div className="font-semibold text-white">How it works</div>
-            <p className="text-slate-400 leading-relaxed">
-              Pick a target payout multiplier and leg count. StatLoq matches qualifying player props to hit your goal. Lock legs you like, swap any leg, or tap a card for recent game trends.
-            </p>
-          </PopoverContent>
-        </Popover>
-        <button
-          type="button"
-          disabled={unlockedCount === 0}
-          onClick={onReroll}
-          aria-label="Reroll unlocked legs"
-          className="h-8 w-8 rounded-full inline-flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/[0.06] transition-colors disabled:opacity-40 disabled:pointer-events-none"
-        >
-          <RefreshCw className="h-[18px] w-[18px]" />
-        </button>
-      </div>
+        </span>
+      )}
     </div>
   );
 }
@@ -120,8 +77,6 @@ export function MobileParlayHeader({
 export function ParlayMultiplierGauge({
   combinedDecimal,
   combinedDecimalDisplay,
-  combinedAmerican,
-  formatOdds,
   targetMultiplier,
   legCount,
   targetLegCount,
@@ -129,8 +84,6 @@ export function ParlayMultiplierGauge({
 }: {
   combinedDecimal: number;
   combinedDecimalDisplay: string;
-  combinedAmerican: number;
-  formatOdds: (odds: number) => string;
   targetMultiplier: number;
   legCount: number;
   targetLegCount: number;
@@ -146,8 +99,6 @@ export function ParlayMultiplierGauge({
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - arcFraction);
 
-  const oddsText = combinedAmerican !== 0 ? formatOdds(combinedAmerican) : '—';
-
   return (
     <div className="lg:hidden relative pt-1 pb-2">
       {/* Ambient radial glow behind gauge */}
@@ -156,7 +107,7 @@ export function ParlayMultiplierGauge({
         className="pointer-events-none absolute left-1/2 top-4 h-56 w-56 -translate-x-1/2 rounded-full bg-gradient-to-tr from-[#01BDC6]/20 via-emerald-400/15 to-transparent blur-3xl"
       />
 
-      {/* Ring + Right Goal Callout */}
+      {/* Ring */}
       <div className="relative mx-auto flex items-center justify-center">
         <div className="relative w-[228px] h-[228px]">
           <svg
@@ -214,122 +165,18 @@ export function ParlayMultiplierGauge({
           </svg>
 
           {/* Center Readout */}
-          <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-5 pb-4">
-            <span className="text-[44px] font-extrabold tracking-tight text-white tabular-nums leading-none">
+          <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-5">
+            <span className="text-[46px] font-extrabold tracking-tight text-white tabular-nums leading-none">
               {combinedDecimalDisplay}x
             </span>
             <span
-              className={`mt-1.5 text-[10px] font-bold uppercase tracking-[0.14em] tabular-nums ${
+              className={`mt-2 text-[10px] font-bold uppercase tracking-[0.14em] tabular-nums ${
                 withinTolerance ? 'text-emerald-400' : 'text-amber-400'
               }`}
             >
               {withinTolerance ? 'On Target' : 'Closest'} · {legCount}/{targetLegCount} Picks
             </span>
-            <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#0b1318]/90 px-2.5 py-1 text-[10px] font-medium text-slate-300 tabular-nums shadow-md">
-              <span>
-                Odds <strong className="text-white font-semibold">{oddsText}</strong>
-              </span>
-              <span className="text-slate-600">|</span>
-              <span>
-                Return <strong className="text-emerald-400 font-semibold">{combinedDecimalDisplay}x</strong>
-              </span>
-            </div>
           </div>
-        </div>
-
-        {/* Right-side Goal callout */}
-        <div className="hidden min-[380px]:flex flex-col items-start absolute right-0 top-[44%] -translate-y-1/2 pl-1.5 text-left">
-          <div className="flex items-center gap-1 mb-0.5">
-            <span className="h-[2px] w-3 bg-emerald-400/70 rounded-full" />
-            <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
-              Goal
-            </span>
-          </div>
-          <span className="text-sm font-bold text-white tabular-nums leading-tight">
-            {targetMultiplier.toFixed(2)}x
-          </span>
-        </div>
-      </div>
-
-      {/* Compact inline Goal row for very narrow phones (<380px) */}
-      <div className="min-[380px]:hidden flex items-center justify-center gap-2 text-[11px] text-slate-400 tabular-nums mb-1.5">
-        <span>Goal {targetMultiplier.toFixed(2)}x</span>
-      </div>
-    </div>
-  );
-}
-
-export function MobileParlayWagerBar({
-  combinedDecimal,
-  wager,
-  onWagerChange,
-}: {
-  combinedDecimal: number;
-  wager: number;
-  onWagerChange: (value: number) => void;
-}) {
-  const potentialPayout = wager * combinedDecimal;
-  const sliderMin = 5;
-  const sliderMax = 250;
-  const sliderPct = Math.max(0, Math.min(100, ((wager - sliderMin) / (sliderMax - sliderMin)) * 100));
-
-  return (
-    <div className="lg:hidden rounded-xl border border-white/10 bg-[#0d161d]/95 backdrop-blur-md px-3.5 py-2.5 shadow-xl space-y-2">
-      <div className="flex items-center justify-between text-xs tabular-nums">
-        <span className="text-slate-400">
-          Wager: <strong className="text-white font-bold">${wager}</strong>
-        </span>
-        <span className="text-slate-400">
-          Payout:{' '}
-          <strong className="text-emerald-400 font-bold">
-            ${potentialPayout.toFixed(2)}
-          </strong>
-        </span>
-      </div>
-
-      <div className="flex items-center gap-2">
-        <div className="relative flex-1 flex items-center h-6">
-          <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
-            <div
-              style={{ width: `${sliderPct}%` }}
-              className="h-full rounded-full bg-gradient-to-r from-[#01BDC6] to-emerald-400"
-            />
-          </div>
-          <input
-            type="range"
-            min={sliderMin}
-            max={sliderMax}
-            step={5}
-            value={Math.min(sliderMax, Math.max(sliderMin, wager))}
-            onChange={e => onWagerChange(Number(e.target.value))}
-            aria-label="Parlay wager amount"
-            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-          />
-          <span
-            aria-hidden="true"
-            style={{ left: `${sliderPct}%` }}
-            className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 h-4 w-4 rounded-full bg-white border-2 border-[#0d161d] shadow-[0_0_8px_rgba(52,211,153,0.5)]"
-          />
-        </div>
-
-        <div className="flex items-center gap-1 shrink-0">
-          {WAGER_PRESETS.map(amt => {
-            const active = wager === amt;
-            return (
-              <button
-                key={amt}
-                type="button"
-                onClick={() => onWagerChange(amt)}
-                className={`h-7 px-1.5 min-[420px]:px-2 rounded-md text-[10px] min-[420px]:text-[11px] font-bold tabular-nums transition-colors ${
-                  active
-                    ? 'bg-emerald-400 text-slate-950 shadow-[0_0_10px_rgba(52,211,153,0.35)]'
-                    : 'bg-white/[0.06] text-slate-300 hover:bg-white/[0.1]'
-                }`}
-              >
-                ${amt}
-              </button>
-            );
-          })}
         </div>
       </div>
     </div>
@@ -476,102 +323,109 @@ export function MobileParlayChain({
                       onToggleExpand(leg.id);
                     }
                   }}
-                  className="p-3 flex items-start gap-2.5 cursor-pointer active:bg-white/[0.02]"
+                  className="p-3 cursor-pointer active:bg-white/[0.02]"
                 >
-                  {/* Jersey Avatar (instead of face photo) */}
-                  <div className="shrink-0 mt-0.5">
-                    <JerseyBadge meta={leg.meta} size="lg" />
-                  </div>
-
-                  {/* Center info */}
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[15px] font-bold text-white leading-tight truncate">
-                      {leg.playerName}
-                    </div>
-                    <div className="text-[11px] font-medium text-slate-400 uppercase tracking-wide mt-0.5 truncate">
-                      {formatShortMatchup(leg)}
-                    </div>
-                    <div className="mt-2 inline-flex items-center rounded-lg border border-teal-400/35 bg-teal-400/10 px-2.5 py-1 text-[13px] font-bold tracking-tight text-teal-200 whitespace-nowrap max-w-full truncate">
-                      {leg.displayProp}
+                  <div className="flex items-start gap-2.5">
+                    {/* Jersey Avatar (instead of face photo) */}
+                    <div className="shrink-0 mt-0.5">
+                      <JerseyBadge meta={leg.meta} size="lg" />
                     </div>
 
-                    {insightText && (
-                      <div className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[10px] font-medium text-slate-200 max-w-full">
-                        <Lightbulb className="h-3 w-3 text-amber-300 shrink-0" />
-                        <span className="truncate">{insightText}</span>
+                    {/* Center info */}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[15px] font-bold text-white leading-tight truncate">
+                        {leg.playerName}
                       </div>
-                    )}
+                      <div className="text-[11px] font-medium text-slate-400 uppercase tracking-wide mt-0.5 truncate">
+                        {formatShortMatchup(leg)}
+                      </div>
+                      <div className="mt-2 inline-flex items-center rounded-lg border border-teal-400/35 bg-teal-400/10 px-2.5 py-1 text-[13px] font-bold tracking-tight text-teal-200 max-w-full leading-tight">
+                        {leg.displayProp}
+                      </div>
+                    </div>
 
-                    {injuryWarning && (
-                      <div
-                        title={injuryWarning.detail || injuryWarning.label}
-                        className={`mt-1.5 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold max-w-full ${
-                          injuryWarning.level === 'out'
-                            ? 'border-rose-500/35 bg-rose-500/15 text-rose-300'
-                            : 'border-amber-500/35 bg-amber-500/15 text-amber-300'
-                        }`}
-                      >
-                        <AlertTriangle
-                          className={`h-3 w-3 shrink-0 ${
-                            injuryWarning.level === 'out' ? 'text-rose-400' : 'text-amber-400'
+                    {/* Right actions + odds */}
+                    <div className="shrink-0 flex flex-col items-end justify-between gap-2.5 self-stretch py-0.5">
+                      <div className="flex items-center gap-0.5 -mt-0.5 -mr-0.5">
+                        <button
+                          type="button"
+                          onClick={e => {
+                            e.stopPropagation();
+                            onToggleLock(leg.id);
+                          }}
+                          aria-pressed={isLocked}
+                          aria-label={isLocked ? `Unlock ${leg.playerName}` : `Lock ${leg.playerName}`}
+                          className={`h-7 w-7 rounded-md inline-flex items-center justify-center transition-colors ${
+                            isLocked
+                              ? 'text-white bg-white/[0.14]'
+                              : 'text-slate-400 hover:text-white hover:bg-white/[0.06]'
                           }`}
-                        />
-                        <span className="truncate">{injuryWarning.badgeText}</span>
+                        >
+                          {isLocked ? (
+                            <Lock className="h-3.5 w-3.5" />
+                          ) : (
+                            <Unlock className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={e => {
+                            e.stopPropagation();
+                            onReplace(idx);
+                          }}
+                          aria-label={`Replace ${leg.playerName}`}
+                          className="h-7 w-7 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.06] inline-flex items-center justify-center transition-colors"
+                        >
+                          <ArrowLeftRight className="h-3.5 w-3.5" />
+                        </button>
                       </div>
-                    )}
 
-                    {underTrapOpp && (
-                      <div className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-300 max-w-full">
-                        <AlertTriangle className="h-3 w-3 shrink-0 text-amber-400" />
-                        <span className="truncate">
-                          {underTrapOpp.isWatchOnly
-                            ? `Watch: ${trapShortNames} GTD`
-                            : `Usage Trap: ${trapShortNames} OUT`}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Right actions + odds */}
-                  <div className="shrink-0 flex flex-col items-end justify-between gap-2.5 self-stretch py-0.5">
-                    <div className="flex items-center gap-0.5 -mt-0.5 -mr-0.5">
-                      <button
-                        type="button"
-                        onClick={e => {
-                          e.stopPropagation();
-                          onToggleLock(leg.id);
-                        }}
-                        aria-pressed={isLocked}
-                        aria-label={isLocked ? `Unlock ${leg.playerName}` : `Lock ${leg.playerName}`}
-                        className={`h-7 w-7 rounded-md inline-flex items-center justify-center transition-colors ${
-                          isLocked
-                            ? 'text-white bg-white/[0.14]'
-                            : 'text-slate-400 hover:text-white hover:bg-white/[0.06]'
-                        }`}
-                      >
-                        {isLocked ? (
-                          <Lock className="h-3.5 w-3.5" />
-                        ) : (
-                          <Unlock className="h-3.5 w-3.5" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={e => {
-                          e.stopPropagation();
-                          onReplace(idx);
-                        }}
-                        aria-label={`Replace ${leg.playerName}`}
-                        className="h-7 w-7 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.06] inline-flex items-center justify-center transition-colors"
-                      >
-                        <ArrowLeftRight className="h-3.5 w-3.5" />
-                      </button>
+                      <span className="text-[19px] font-extrabold text-white tabular-nums leading-none pb-0.5">
+                        {oddsLabel}
+                      </span>
                     </div>
-
-                    <span className="text-[19px] font-extrabold text-white tabular-nums leading-none pb-0.5">
-                      {oddsLabel}
-                    </span>
                   </div>
+
+                  {/* Full-width Tips & Warnings row so badges are easy to read and fit cleanly */}
+                  {(insightText || injuryWarning || underTrapOpp) && (
+                    <div className="mt-2.5 pt-2 border-t border-white/[0.06] flex flex-col gap-1.5">
+                      {insightText && (
+                        <div className="flex items-start gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-medium text-slate-100 leading-snug">
+                          <Lightbulb className="h-3.5 w-3.5 text-amber-300 shrink-0 mt-px" />
+                          <span className="min-w-0 break-words">{insightText}</span>
+                        </div>
+                      )}
+
+                      {injuryWarning && (
+                        <div
+                          title={injuryWarning.detail || injuryWarning.label}
+                          className={`flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold leading-snug ${
+                            injuryWarning.level === 'out'
+                              ? 'border-rose-500/35 bg-rose-500/15 text-rose-200'
+                              : 'border-amber-500/35 bg-amber-500/15 text-amber-200'
+                          }`}
+                        >
+                          <AlertTriangle
+                            className={`h-3.5 w-3.5 shrink-0 mt-px ${
+                              injuryWarning.level === 'out' ? 'text-rose-400' : 'text-amber-400'
+                            }`}
+                          />
+                          <span className="min-w-0 break-words">{injuryWarning.badgeText}</span>
+                        </div>
+                      )}
+
+                      {underTrapOpp && (
+                        <div className="flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/12 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 leading-snug">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-px text-amber-400" />
+                          <span className="min-w-0 break-words">
+                            {underTrapOpp.isWatchOnly
+                              ? `Watch: ${trapShortNames} GTD`
+                              : `Usage Trap: ${trapShortNames} OUT`}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Expandable Trend Chart + Matchup / Usage Trap Details */}
@@ -795,36 +649,26 @@ export function MobileParlayDock({
 
 export function MobileParlayStickyCta({
   legCount,
-  combinedDecimal,
   combinedDecimalDisplay,
-  wager,
   onAddAll,
 }: {
   legCount: number;
-  combinedDecimal: number;
   combinedDecimalDisplay: string;
-  wager: number;
   onAddAll: () => void;
 }) {
   if (legCount === 0) return null;
-  const potentialPayout = (wager * combinedDecimal).toFixed(2);
 
   return (
     <div className="lg:hidden sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-20 -mx-2.5 px-2.5 pt-2 pb-2 bg-gradient-to-t from-[#070b0d] via-[#070b0d]/95 to-transparent">
       <button
         type="button"
         onClick={onAddAll}
-        className="w-full h-14 rounded-xl bg-gradient-to-r from-[#22d3ee] via-[#10e5b5] to-[#2ee680] active:scale-[0.985] transition-transform shadow-[0_0_24px_rgba(16,229,181,0.35)] flex flex-col items-center justify-center text-[#041513]"
+        className="w-full h-12 rounded-xl bg-gradient-to-r from-[#22d3ee] via-[#10e5b5] to-[#2ee680] active:scale-[0.985] transition-transform shadow-[0_0_24px_rgba(16,229,181,0.35)] flex items-center justify-center gap-1.5 text-[#041513] text-[14px] font-extrabold uppercase tracking-tight leading-none"
       >
-        <span className="inline-flex items-center gap-1.5 text-[14px] font-extrabold uppercase tracking-tight leading-none">
-          <span>
-            Add {legCount}-Leg Parlay to Slip · {combinedDecimalDisplay}x
-          </span>
-          <ArrowRight className="h-4 w-4 shrink-0" strokeWidth={2.5} />
+        <span>
+          Add {legCount}-Leg Parlay to Slip · {combinedDecimalDisplay}x
         </span>
-        <span className="text-[11px] font-semibold text-[#041513]/75 tabular-nums mt-0.5">
-          Potential Payout: ${potentialPayout}
-        </span>
+        <ArrowRight className="h-4 w-4 shrink-0" strokeWidth={2.5} />
       </button>
     </div>
   );
