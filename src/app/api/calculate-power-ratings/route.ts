@@ -23,7 +23,7 @@ const INJURY_DAMPING = 0.75;
 // WEIGHT_SEASON and WEIGHT_RECENCY are now DYNAMIC - see getRecencyWeight()
 const SRS_CONVERGENCE_THRESHOLD = 0.01;
 const MAX_ITERATIONS = 100;
-const BAYESIAN_PADDING_GAMES = 10; // For early-season stabilization
+const BAYESIAN_PADDING_GAMES = 5; // Mild early-season stabilization applied once after SRS converges
 
 // TIERED REPLACEMENT SYSTEM (accounts for player quality)
 const REPLACEMENT_BPM_STAR = 0;    // Star players replaced by decent backups
@@ -203,24 +203,32 @@ function calculateSRS(teams: TeamWithRating[]): number {
       const newSRS = team.avgNetRating + avgOpponentRating;
 
       updates.push({ team, newSRS });
+    });
 
-      const change = Math.abs(newSRS - team.srsRating);
+    // Mean-center each iteration so SRS stays anchored around 0 and converges cleanly
+    const meanSRS = updates.length > 0
+      ? updates.reduce((sum, u) => sum + u.newSRS, 0) / updates.length
+      : 0;
+
+    updates.forEach(({ team, newSRS }) => {
+      const centered = newSRS - meanSRS;
+      const change = Math.abs(centered - team.srsRating);
       if (change > maxChange) {
         maxChange = change;
       }
-    });
-
-    updates.forEach(({ team, newSRS }) => {
-      // Apply Bayesian shrinkage to stabilize early-season ratings
-      const shrunkSRS = applyBayesianShrinkage(
-        newSRS,
-        team.games.length,
-        0, // League average net rating
-        BAYESIAN_PADDING_GAMES
-      );
-      team.srsRating = shrunkSRS;
+      team.srsRating = centered;
     });
   }
+
+  // Apply mild Bayesian shrinkage once after convergence (never inside the loop)
+  teams.forEach(team => {
+    team.srsRating = applyBayesianShrinkage(
+      team.srsRating,
+      team.games.length,
+      0, // League average net rating
+      BAYESIAN_PADDING_GAMES
+    );
+  });
 
   return maxChange;
 }

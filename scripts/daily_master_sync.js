@@ -1023,6 +1023,25 @@ async function runDailyMasterSync() {
       const prodUrl = process.env.PROD_URL ? process.env.PROD_URL.replace(/\/$/, '') : '';
       const cronSecret = process.env.CRON_SECRET || '';
       if (prodUrl && cronSecret) {
+        console.log('\n🏀 Syncing NBA team game logs before refreshing power ratings...');
+        let nbaSynced = 0;
+        for (const batch of [1, 2, 3]) {
+          const nbaSyncRes = await fetch(`${prodUrl}/api/sync-all-nba-teams`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${cronSecret}`,
+            },
+            body: JSON.stringify({ batch }),
+          }).catch(() => null);
+          if (nbaSyncRes?.ok) {
+            nbaSynced++;
+          } else {
+            console.log(`  ⚠️ NBA team sync batch ${batch} skipped (${nbaSyncRes?.status || 'network'}).`);
+          }
+        }
+        if (nbaSynced === 3) console.log('  ✅ All 30 NBA team game logs synced.');
+
         console.log('\n📊 Refreshing power ratings before running models...');
         const prRes = await fetch(`${prodUrl}/api/calculate-power-ratings`, {
           method: 'POST',

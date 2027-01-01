@@ -85,6 +85,34 @@ function resolvePickTeam(p: GradedPrediction): { team: string; isHome: boolean; 
     return { team, isHome, line };
 }
 
+const LEAGUE_LOGO_URLS: Record<string, string> = {
+    NBA: 'https://a.espncdn.com/i/teamlogos/leagues/500/nba.png',
+    NFL: 'https://a.espncdn.com/i/teamlogos/leagues/500/nfl.png',
+    MLB: 'https://a.espncdn.com/i/teamlogos/leagues/500/mlb.png',
+    NHL: 'https://a.espncdn.com/i/teamlogos/leagues/500/nhl.png',
+    NCAAM: 'https://a.espncdn.com/i/espn/misc_logos/500/ncaa.png',
+};
+
+function renderLeagueIcon(sport: string, sizeClass = 'w-4 h-4') {
+    const key = (sport || '').toUpperCase();
+    const logoUrl = LEAGUE_LOGO_URLS[key];
+    if (logoUrl) {
+        return (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+                src={logoUrl}
+                alt={key}
+                className={`${sizeClass} object-contain shrink-0`}
+            />
+        );
+    }
+    if (key === 'SOCCER' || SOCCER_LEAGUES.has(key)) {
+        const SoccerIcon = sportIconMap.Soccer;
+        return <SoccerIcon className={`${sizeClass} text-white shrink-0`} />;
+    }
+    return null;
+}
+
 const SPORTS_ORDER = ['ALL', 'NFL', 'NBA', 'MLB', 'UCL', 'EPL'] as const;
 const MOBILE_SPORTS_ORDER = [
     { id: 'ALL', label: 'All' },
@@ -526,32 +554,68 @@ export default function AccuracyPage() {
         return `${recMascot || recTeam} ${formatSpreadNum(pickLine)}`;
     };
 
-    const renderMobileTierBadge = (signal: string) => {
+    const formatSignalLabel = (signal: string) => {
         const s = signal?.toUpperCase() || 'NO PLAY';
+        if (s.includes('ELITE')) return 'Best Pick';
+        if (s.includes('STRONG')) return 'Strong Value';
+        if (s.includes('PLAYABLE')) return 'Playable';
+        return 'No Play';
+    };
+
+    const renderMobileOutcomePill = (p: GradedPrediction, isNoPlay: boolean) => {
+        const s = (p.betSignal || '').toUpperCase();
+        const tierLabel = formatSignalLabel(p.betSignal);
+        const isGraded = p.status === 'graded';
+        const { line: pickLine } = resolvePickTeam(p);
+        const isMlPick = /\b(to\s+win|draw|moneyline|\bml\b)\b/i.test(p.recommendedSide || '');
+
+        if (isNoPlay) {
+            return (
+                <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-semibold bg-slate-800 text-slate-400 shrink-0">
+                    No Play
+                </span>
+            );
+        }
+
+        if (isGraded && typeof p.correct === 'boolean') {
+            if (p.correct) {
+                const lineText = !isMlPick && Number.isFinite(pickLine) ? ` (${formatSpreadNum(pickLine)})` : '';
+                return (
+                    <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-bold bg-[#188c4b] text-white whitespace-nowrap shrink-0">
+                        {tierLabel} · {isMlPick ? 'Won' : `Covered${lineText}`}
+                    </span>
+                );
+            }
+            return (
+                <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-bold bg-[#c93f3b] text-white whitespace-nowrap shrink-0">
+                    {tierLabel} · {isMlPick ? 'Missed' : 'No Cover'}
+                </span>
+            );
+        }
+
         if (s.includes('ELITE')) {
             return (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border border-[#2ee6c5]/60 bg-[#0d3b37]/80 text-[#3bf2d2] shadow-[0_0_12px_rgba(46,230,197,0.18)] shrink-0">
+                <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-bold bg-[#22c9b0] text-[#051a18] whitespace-nowrap shrink-0">
                     Best Pick
                 </span>
             );
         }
         if (s.includes('STRONG')) {
             return (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border border-[#2ee6c5]/60 bg-[#0d3b37]/70 text-[#3bf2d2] shrink-0">
-                    <Star className="w-2.5 h-2.5 fill-current" />
-                    Strong
+                <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-bold bg-[#1a9f65] text-white whitespace-nowrap shrink-0">
+                    Strong Value
                 </span>
             );
         }
         if (s.includes('PLAYABLE')) {
             return (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border border-[#d49a3a]/65 bg-[#3a260f]/75 text-[#f0b44c] shrink-0">
+                <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-bold bg-[#c98727] text-[#1a1102] whitespace-nowrap shrink-0">
                     Playable
                 </span>
             );
         }
         return (
-            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider border border-slate-700/80 bg-slate-800/70 text-slate-400 shrink-0">
+            <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-semibold bg-slate-800 text-slate-400 whitespace-nowrap shrink-0">
                 No Play
             </span>
         );
@@ -600,48 +664,16 @@ export default function AccuracyPage() {
 
     return (
         <div className="w-full max-w-7xl mx-auto px-3 py-3 sm:px-6 sm:py-6 md:py-8 space-y-4 sm:space-y-6">
-            {/* Mobile (< md) Header + Summary Glass Card + Sport Pills */}
+            {/* Mobile (< md) Header + Summary Card + Sport Pills */}
             <div className="md:hidden space-y-4">
-                <header className="flex items-center justify-between gap-3 pt-1">
-                    <div className="flex items-start gap-1.5 min-w-0">
-                        <h1 className="text-[28px] leading-none font-bold tracking-tight text-white">
-                            Track Record
-                        </h1>
-                        <span
-                            className="mt-0.5 h-2 w-2 rounded-full bg-[#2ee6c5] shrink-0"
-                            style={{ boxShadow: '0 0 10px rgba(46, 230, 197, 0.85)' }}
-                        />
-                    </div>
-                    <span className="inline-flex items-center px-3 py-1 rounded-full text-[11px] font-medium text-slate-300 border border-white/15 bg-[#101c20]/75 backdrop-blur-md whitespace-nowrap shrink-0">
-                        {activePicksCount} Active {activePicksCount === 1 ? 'Pick' : 'Picks'}
-                    </span>
+                <header className="pt-1">
+                    <h1 className="text-[28px] leading-none font-bold tracking-tight text-white">
+                        Track Record
+                    </h1>
                 </header>
 
-                {/* Hero Summary Glass Card */}
-                <div
-                    className="relative rounded-2xl border border-white/12 px-2 py-4 overflow-hidden backdrop-blur-xl"
-                    style={{
-                        backgroundImage:
-                            'radial-gradient(ellipse 70% 90% at 22% 0%, rgba(46, 230, 197, 0.14) 0%, transparent 62%), radial-gradient(ellipse 70% 90% at 78% 100%, rgba(46, 230, 197, 0.12) 0%, transparent 62%), linear-gradient(180deg, rgba(20, 38, 42, 0.72) 0%, rgba(11, 22, 26, 0.84) 100%)',
-                        boxShadow:
-                            'inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 16px 36px -22px rgba(0, 0, 0, 0.85)',
-                    }}
-                >
-                    <span
-                        className="pointer-events-none absolute top-0 left-[14%] right-[36%] h-px"
-                        style={{
-                            background:
-                                'linear-gradient(90deg, transparent, rgba(46, 230, 197, 0.75), transparent)',
-                        }}
-                    />
-                    <span
-                        className="pointer-events-none absolute bottom-0 left-[38%] right-[14%] h-px"
-                        style={{
-                            background:
-                                'linear-gradient(90deg, transparent, rgba(46, 230, 197, 0.55), transparent)',
-                        }}
-                    />
-
+                {/* Hero Summary Card */}
+                <div className="rounded-2xl border border-white/10 bg-[#0d161b]/95 px-2 py-4">
                     <div className="grid grid-cols-3 items-center divide-x divide-white/10">
                         {/* Win Rate Ring */}
                         <div className="flex flex-col items-center justify-center gap-1.5 px-2">
@@ -657,7 +689,10 @@ export default function AccuracyPage() {
                                 {stats.losses}
                             </div>
                             <span className="text-[11px] font-medium text-slate-400">Record</span>
-                            <div className="mt-1.5 h-1.5 w-14 rounded-full bg-white/10 overflow-hidden flex gap-0.5">
+                            <span className="text-[10px] font-medium text-slate-500 tabular-nums mt-0.5">
+                                {stats.wins}W · {stats.losses}L
+                            </span>
+                            <div className="mt-1 h-1.5 w-16 rounded-full bg-white/10 overflow-hidden flex gap-0.5">
                                 {stats.total > 0 ? (
                                     <>
                                         <div
@@ -688,7 +723,6 @@ export default function AccuracyPage() {
                 <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 -mx-3 px-3">
                     {MOBILE_SPORTS_ORDER.map(opt => {
                         const active = selectedSport === opt.id;
-                        const Icon = opt.id === 'SOCCER' ? sportIconMap.Soccer : sportIconMap[opt.id];
                         return (
                             <button
                                 key={opt.id}
@@ -696,19 +730,19 @@ export default function AccuracyPage() {
                                 onClick={() => setSelectedSport(opt.id)}
                                 className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-all ${
                                     active
-                                        ? 'bg-[#2ee6c5] text-[#051b18] shadow-[0_0_16px_rgba(46,230,197,0.40)]'
-                                        : 'bg-[#111e23]/90 border border-white/12 text-slate-300 hover:border-white/25'
+                                        ? 'bg-[#22c9b0] text-white shadow-[0_0_14px_rgba(34,201,176,0.32)]'
+                                        : 'bg-[#101a20] border border-white/12 text-slate-200 hover:border-white/25'
                                 }`}
                             >
                                 {opt.id === 'ALL' ? (
                                     <span
                                         className={`h-2.5 w-2.5 rounded-full ${
-                                            active ? 'bg-[#051b18]' : 'bg-slate-400'
+                                            active ? 'bg-white' : 'bg-slate-400'
                                         }`}
                                     />
-                                ) : Icon ? (
-                                    <Icon className="w-3.5 h-3.5 shrink-0" />
-                                ) : null}
+                                ) : (
+                                    renderLeagueIcon(opt.id, 'w-4 h-4')
+                                )}
                                 {opt.label}
                             </button>
                         );
@@ -1006,7 +1040,7 @@ export default function AccuracyPage() {
                     </div>
                 ) : (
                     <>
-                        {/* Mobile (< md): Ambient glass matchup cards — tap to view full details */}
+                        {/* Mobile (< md): Clean stacked scoreboard cards — tap to view full details */}
                         <div className="md:hidden space-y-3">
                             {filteredPredictions.map(p => {
                                 const homeMascot = getMascot(p.homeTeam || '', p.sport);
@@ -1019,97 +1053,134 @@ export default function AccuracyPage() {
                                 const isLive = !isGraded && isLocked;
                                 const awayLogo = resolveLogo(p.awayTeam, p.sport);
                                 const homeLogo = resolveLogo(p.homeTeam, p.sport);
-                                const { awayHex, homeHex } = resolveMatchupTeamColors(p.awayTeam, p.homeTeam);
                                 const dateLabel = formatGameDate(p.startTime);
                                 const timeLabel = formatGameTime(p.startTime);
                                 const leagueLabel = formatLeagueLabel(p.sport);
+                                const hasScore =
+                                    p.actualScore &&
+                                    typeof p.actualScore.away === 'number' &&
+                                    typeof p.actualScore.home === 'number' &&
+                                    Number.isFinite(p.actualScore.away) &&
+                                    Number.isFinite(p.actualScore.home) &&
+                                    (isGraded || p.actualScore.away > 0 || p.actualScore.home > 0);
+                                const awayWon = Boolean(hasScore && p.actualScore.away > p.actualScore.home);
+                                const homeWon = Boolean(hasScore && p.actualScore.home > p.actualScore.away);
 
                                 return (
                                     <button
                                         key={p.id}
                                         type="button"
                                         onClick={() => setSelectedPrediction(p)}
-                                        className="w-full text-left rounded-2xl border border-white/[0.11] px-4 py-3.5 space-y-2.5 transition-all active:scale-[0.985] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2ee6c5]/60"
-                                        style={buildMobileCardGlowStyle(awayHex, homeHex)}
+                                        className="w-full text-left rounded-2xl border border-white/[0.09] bg-[#111921] hover:bg-[#15202a] px-4 py-3.5 space-y-3 transition-all active:scale-[0.985] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#22c9b0]/60"
                                     >
-                                        {/* Row 1: Status / Date & League */}
-                                        <div className="flex items-center justify-between gap-2 text-[11px] leading-none">
-                                            {isLive ? (
-                                                <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[#ff6d64]">
-                                                    <span className="h-1.5 w-1.5 rounded-full bg-[#ff5b52] animate-pulse" />
+                                        {/* Row 1: League Logo + Name (Left) | Solid Status Badge (Right) */}
+                                        <div className="flex items-center justify-between gap-2">
+                                            <div className="flex items-center gap-2 min-w-0">
+                                                {renderLeagueIcon(p.sport, 'w-4 h-4')}
+                                                <span className="text-[13px] font-medium text-slate-300 truncate">
+                                                    {leagueLabel}
+                                                </span>
+                                            </div>
+
+                                            {isGraded ? (
+                                                isNoPlay || typeof p.correct !== 'boolean' ? (
+                                                    <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-bold uppercase tracking-wide bg-slate-700/80 text-slate-200 shrink-0">
+                                                        Final
+                                                    </span>
+                                                ) : p.correct ? (
+                                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold uppercase tracking-wide bg-[#1f9d55] text-white shrink-0">
+                                                        <Check className="w-3 h-3" strokeWidth={3} />
+                                                        Won
+                                                    </span>
+                                                ) : (
+                                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold uppercase tracking-wide bg-[#d64545] text-white shrink-0">
+                                                        <X className="w-3 h-3" strokeWidth={3} />
+                                                        Lost
+                                                    </span>
+                                                )
+                                            ) : isLive ? (
+                                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold uppercase tracking-wide bg-[#e0483e] text-white shrink-0">
+                                                    <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
                                                     Live
                                                 </span>
-                                            ) : isGraded ? (
-                                                <span
-                                                    className={`inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider ${
-                                                        isNoPlay || typeof p.correct !== 'boolean'
-                                                            ? 'text-slate-400'
-                                                            : p.correct
-                                                              ? 'text-[#31e3a0]'
-                                                              : 'text-[#ff6d64]'
-                                                    }`}
-                                                >
-                                                    <span
-                                                        className={`h-1.5 w-1.5 rounded-full ${
-                                                            isNoPlay || typeof p.correct !== 'boolean'
-                                                                ? 'bg-slate-500'
-                                                                : p.correct
-                                                                  ? 'bg-[#31e3a0]'
-                                                                  : 'bg-[#ff5b52]'
-                                                        }`}
-                                                    />
-                                                    {isNoPlay || typeof p.correct !== 'boolean'
-                                                        ? 'Final'
-                                                        : p.correct
-                                                          ? 'Final · Win'
-                                                          : 'Final · Loss'}
-                                                </span>
                                             ) : (
-                                                <span className="text-slate-400 font-medium">
+                                                <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-medium bg-white/[0.06] border border-white/10 text-slate-300 shrink-0">
                                                     {dateLabel}
                                                     {timeLabel ? ` · ${timeLabel}` : ''}
                                                 </span>
                                             )}
-
-                                            <span className="text-slate-400 font-medium truncate">
-                                                {leagueLabel}
-                                            </span>
                                         </div>
 
-                                        {/* Row 2: Matchup */}
-                                        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 py-0.5">
-                                            <div className="flex items-center gap-2 min-w-0">
-                                                {awayLogo && (
-                                                    // eslint-disable-next-line @next/next/no-img-element
-                                                    <img
-                                                        src={awayLogo}
-                                                        alt=""
-                                                        className="w-6 h-6 object-contain shrink-0"
-                                                    />
+                                        {/* Rows 2 & 3: Stacked Scoreboard (Away on top, Home on bottom) */}
+                                        <div className="space-y-2">
+                                            <div className="flex items-center justify-between gap-3">
+                                                <div className="flex items-center gap-2.5 min-w-0">
+                                                    {awayLogo && (
+                                                        // eslint-disable-next-line @next/next/no-img-element
+                                                        <img
+                                                            src={awayLogo}
+                                                            alt=""
+                                                            className="w-5 h-5 object-contain shrink-0"
+                                                        />
+                                                    )}
+                                                    <span
+                                                        className={`text-[15px] truncate ${
+                                                            hasScore && !awayWon && homeWon
+                                                                ? 'font-medium text-slate-400'
+                                                                : 'font-bold text-white'
+                                                        }`}
+                                                    >
+                                                        {awayMascot || p.awayTeam}
+                                                    </span>
+                                                </div>
+                                                {hasScore && (
+                                                    <span
+                                                        className={`text-[15px] tabular-nums shrink-0 ${
+                                                            awayWon || !homeWon
+                                                                ? 'font-bold text-white'
+                                                                : 'font-medium text-slate-400'
+                                                        }`}
+                                                    >
+                                                        {p.actualScore.away}
+                                                    </span>
                                                 )}
-                                                <span className="text-[15px] font-semibold text-white truncate">
-                                                    {awayMascot || p.awayTeam}
-                                                </span>
                                             </div>
-                                            <span className="text-xs font-medium text-slate-400/80 px-1">
-                                                vs
-                                            </span>
-                                            <div className="flex items-center justify-end gap-2 min-w-0">
-                                                {homeLogo && (
-                                                    // eslint-disable-next-line @next/next/no-img-element
-                                                    <img
-                                                        src={homeLogo}
-                                                        alt=""
-                                                        className="w-6 h-6 object-contain shrink-0"
-                                                    />
+
+                                            <div className="flex items-center justify-between gap-3">
+                                                <div className="flex items-center gap-2.5 min-w-0">
+                                                    {homeLogo && (
+                                                        // eslint-disable-next-line @next/next/no-img-element
+                                                        <img
+                                                            src={homeLogo}
+                                                            alt=""
+                                                            className="w-5 h-5 object-contain shrink-0"
+                                                        />
+                                                    )}
+                                                    <span
+                                                        className={`text-[15px] truncate ${
+                                                            hasScore && !homeWon && awayWon
+                                                                ? 'font-medium text-slate-400'
+                                                                : 'font-bold text-white'
+                                                        }`}
+                                                    >
+                                                        {homeMascot || p.homeTeam}
+                                                    </span>
+                                                </div>
+                                                {hasScore && (
+                                                    <span
+                                                        className={`text-[15px] tabular-nums shrink-0 ${
+                                                            homeWon || !awayWon
+                                                                ? 'font-bold text-white'
+                                                                : 'font-medium text-slate-400'
+                                                        }`}
+                                                    >
+                                                        {p.actualScore.home}
+                                                    </span>
                                                 )}
-                                                <span className="text-[15px] font-semibold text-white truncate">
-                                                    {homeMascot || p.homeTeam}
-                                                </span>
                                             </div>
                                         </div>
 
-                                        {/* Row 3: Pick & Tier Badge */}
+                                        {/* Row 4: Pick (Left) | Outcome / Tier Pill (Right) */}
                                         <div className="flex items-center justify-between gap-2 pt-0.5">
                                             <span
                                                 className={`text-[15px] font-bold tracking-tight truncate ${
@@ -1118,7 +1189,7 @@ export default function AccuracyPage() {
                                             >
                                                 {pickLabel}
                                             </span>
-                                            {renderMobileTierBadge(isNoPlay ? 'NO PLAY' : p.betSignal)}
+                                            {renderMobileOutcomePill(p, isNoPlay)}
                                         </div>
                                     </button>
                                 );

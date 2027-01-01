@@ -569,8 +569,9 @@ export async function GET(request: NextRequest) {
         const homeAdaptation = calculateTeamAdaptationFactor(0);
         const awayAdaptation = calculateTeamAdaptationFactor(0);
 
-        // Cap total team injury penalty so stacked long-term/bench injuries cannot blow out spreads
-        const MAX_TEAM_INJURY_PENALTY = -5.0;
+        // Cap total team injury penalty so stacked bench injuries cannot blow out spreads,
+        // while still differentiating multi-star/depleted lineups from a single star out.
+        const MAX_TEAM_INJURY_PENALTY = -8.5;
         const homeFinalInjury = Math.max(MAX_TEAM_INJURY_PENALTY, homeInjuryPenalty * homeAdaptation);
         const awayFinalInjury = Math.max(MAX_TEAM_INJURY_PENALTY, awayInjuryPenalty * awayAdaptation);
 
