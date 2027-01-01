@@ -5,6 +5,13 @@ import { normalizeTeamName } from '@/lib/team-names';
 import { DailyGame } from '@/lib/types';
 import { resilientGetCollection, resilientSetDoc } from '@/lib/firestore-rest';
 import { syncAllInjuriesFromESPN } from '@/lib/services/espn-injuries';
+import {
+    buildInjuryFingerprint,
+    buildInjurySnapshot,
+    extractTeamNameFromPick,
+    mergePredictionWithLock,
+} from '@/lib/prediction-lock';
+import { selectPreferredSpreadFromBookmakers } from '@/lib/preferred-odds';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -32,11 +39,17 @@ export async function POST(request: NextRequest) {
             console.warn('[run-nba-engine] Failed to sync injuries:', e.message);
         });
 
-        // 2. Fetch full schedule and odds
-        const [allGames, dailyGames] = await Promise.all([
+        // 2. Fetch full schedule, odds, and existing predictions (for sticky pick locking)
+        const [allGames, dailyGames, existingPredictions] = await Promise.all([
             fetchEspnSchedule(),
-            resilientGetCollection<DailyGame>('daily_games', 3000)
+            resilientGetCollection<DailyGame>('daily_games', 3000),
+            resilientGetCollection<any>('model_predictions', 3000).catch(() => []),
         ]);
+        const existingByGameId = new Map<string, any>();
+        for (const p of existingPredictions) {
+            const gid = String(p.gameId || p.id || '').replace(/^[A-Z]+_/, '').trim();
+            if (gid) existingByGameId.set(gid, p);
+        }
 
         const formatNyDate = (date: Date) => {
             const parts = new Intl.DateTimeFormat('en-US', {
@@ -79,21 +92,10 @@ export async function POST(request: NextRequest) {
 
             let spreadPoints = 0;
             let spreadSource = 'Consensus';
-            if (dg?.bookmakerOdds) {
-                for (const bkStr of dg.bookmakerOdds) {
-                    try {
-                        const bookmaker = JSON.parse(bkStr);
-                        const sm = bookmaker.markets?.find((m: any) => m.key === 'spreads');
-                        if (sm) {
-                            const outcome = sm.outcomes?.find((o: any) => normalizeTeamName(o.name) === hName);
-                            if (outcome && outcome.point !== undefined) {
-                                spreadPoints = outcome.point;
-                                spreadSource = bookmaker.title || 'Odds API';
-                                if (spreadPoints !== 0) break;
-                            }
-                        }
-                    } catch (e) {}
-                }
+            const preferredSpread = selectPreferredSpreadFromBookmakers(dg?.bookmakerOdds, game.homeTeam.name);
+            if (preferredSpread) {
+                spreadPoints = preferredSpread.points;
+                spreadSource = preferredSpread.source;
             }
 
             try {
@@ -117,31 +119,47 @@ export async function POST(request: NextRequest) {
                         confidence: predJson.confidence ?? 'Medium'
                     };
 
-                    const gameData = {
-                        id: game.id,
-                        gameId: game.id,
-                        sport: 'NBA',
-                        matchup: `${game.awayTeam.name} @ ${game.homeTeam.name}`,
-                        homeTeam: game.homeTeam.name,
-                        awayTeam: game.awayTeam.name,
-                        startTime: game.startTime,
-                        snapshotTime: now.toISOString(),
-                        marketSpread: spreadPoints,
-                        spreadSource,
-                        projectedSpread: prediction.projectedSpread,
-                        zScore: prediction.zScore,
-                        signal: prediction.betSignal || 'No Play',
-                        betSignal: prediction.betSignal || 'No Play',
-                        recommendedSide: prediction.recommendedSide,
-                        confidence: prediction.confidence,
-                        status: 'pending',
-                        isFrozen: false
-                    };
+                    const rawRec = prediction.recommendedSide ?? predJson.recommendedSide ?? predJson.modelPick ?? null;
+                    const cleanRec = extractTeamNameFromPick(rawRec, game.homeTeam.name, game.awayTeam.name);
+                    const injurySnapshot = buildInjurySnapshot(
+                        predJson.injuries,
+                        game.homeTeam.name,
+                        game.awayTeam.name
+                    );
+                    const injuryFingerprint = buildInjuryFingerprint(injurySnapshot);
+                    const existing = existingByGameId.get(String(game.id));
+
+                    const { record: gameData } = mergePredictionWithLock(
+                        existing,
+                        {
+                            id: existing?.id || game.id,
+                            gameId: game.id,
+                            sport: 'NBA',
+                            matchup: `${game.awayTeam.name} @ ${game.homeTeam.name}`,
+                            homeTeam: game.homeTeam.name,
+                            awayTeam: game.awayTeam.name,
+                            startTime: game.startTime,
+                            snapshotTime: now.toISOString(),
+                            marketSpread: spreadPoints,
+                            spreadSource,
+                            projectedSpread: prediction.projectedSpread,
+                            zScore: prediction.zScore,
+                            signal: prediction.betSignal || 'No Play',
+                            betSignal: prediction.betSignal || 'No Play',
+                            recommendedSide: cleanRec || null,
+                            confidence: prediction.confidence,
+                            injurySnapshot,
+                            injuryFingerprint,
+                            status: 'pending',
+                            isFrozen: false
+                        },
+                        now.toISOString()
+                    );
 
                     predictedGames.push(gameData);
 
-                    // Persist prediction to Firestore
-                    await resilientSetDoc('model_predictions', game.id, gameData).catch(err => {
+                    // Persist prediction to Firestore (sticking to existing pick unless injuries changed)
+                    await resilientSetDoc('model_predictions', gameData.id || game.id, gameData).catch(err => {
                         console.warn(`[run-nba-engine] Failed to cache prediction for ${game.id}:`, err.message);
                     });
                 }

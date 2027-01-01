@@ -28,6 +28,23 @@ export async function POST(request: NextRequest) {
     const userRef = db.collection('users').doc(uid);
 
     if (action === 'cancel') {
+      const userSnap = await userRef.get();
+      const userData = userSnap.exists ? userSnap.data() : null;
+      if (
+        userData?.proSource === 'stripe' &&
+        userData?.stripeSubscriptionId &&
+        ['active', 'trialing', 'past_due', 'unpaid'].includes(userData?.subscriptionStatus)
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'Stripe subscriptions must be canceled through the Billing Portal.',
+            usePortal: true,
+          },
+          { status: 400 }
+        );
+      }
+
       await userRef.update({
         isPro: false,
         membershipTier: 'Free Tier',
@@ -39,14 +56,12 @@ export async function POST(request: NextRequest) {
 
     if (action === 'upgrade') {
       if (paymentMethod === 'card') {
-        // Card billing must be verified via a payment processor webhook (e.g. Stripe)
-        // before granting Pro status. Never grant Pro blindly from a client request.
         return NextResponse.json(
           {
             success: false,
-            error: 'Card payments are not enabled yet. Please use a valid promo code.',
+            error: 'Please use /api/stripe/checkout to start a Stat Elite subscription.',
           },
-          { status: 501 }
+          { status: 400 }
         );
       }
 
@@ -107,6 +122,7 @@ export async function POST(request: NextRequest) {
             {
               isPro: true,
               membershipTier: 'Stat Elite',
+              proSource: 'promo',
               updatedAt: FieldValue.serverTimestamp(),
             },
             { merge: true }

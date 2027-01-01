@@ -30,6 +30,8 @@ import {
   TrendingUp,
   Shield,
   Smartphone,
+  FileText,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   DropdownMenu,
@@ -148,11 +150,12 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
 
   const showNav = !isPublicPath;
 
+  const isModelRoute =
+    pathname === '/model' || pathname === '/soccer-cl' || pathname === '/soccer-pl';
+
   const isMoreRouteActive =
     pathname === '/teams' ||
-    pathname === '/model' ||
-    pathname === '/soccer-cl' ||
-    pathname === '/soccer-pl' ||
+    (!isProUser && isModelRoute) ||
     pathname === '/stats' ||
     pathname === '/accuracy' ||
     pathname === '/store' ||
@@ -430,86 +433,94 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
       {!isFullBleedPath && <FooterDisclaimer />}
 
       {/* ── Mobile Bottom Tab Bar (Hidden on desktop md+) ── */}
-      {showNav && (
-        <nav
-          aria-label="Mobile Navigation"
-          className="md:hidden fixed bottom-0 inset-x-0 z-[55] border-t border-slate-800/90 bg-slate-950/95 backdrop-blur-xl pb-[env(safe-area-inset-bottom)]"
-        >
-          <div className="grid grid-cols-5 h-16">
-            {[
-              { href: '/dashboard', label: 'Games', icon: CalendarDays, active: !mobileMoreOpen && pathname === '/dashboard', duotone: false },
-              { href: '/player-props', label: 'Props', icon: Flame, active: !mobileMoreOpen && pathname === '/player-props', duotone: true },
-              { href: '/parlay-builder', label: 'Parlays', icon: Ticket, active: !mobileMoreOpen && pathname === '/parlay-builder', duotone: false },
-              { href: '/my-picks', label: 'Picks', icon: Trophy, active: !mobileMoreOpen && pathname === '/my-picks', duotone: false },
-            ].map(item => {
-              const Icon = item.icon;
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  onClick={() => setMobileMoreOpen(false)}
-                  className={cn(
-                    'relative flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors active:scale-95',
-                    item.active
-                      ? isRealMoneyMode
-                        ? 'text-emerald-400'
-                        : 'text-teal-400'
-                      : 'text-slate-400'
-                  )}
-                >
-                  {item.active && (
-                    <span
-                      aria-hidden="true"
+      {showNav && (() => {
+        const mobileNavItems = [
+          { href: '/dashboard', label: 'Games', icon: CalendarDays, active: !mobileMoreOpen && pathname === '/dashboard', duotone: false },
+          { href: '/player-props', label: 'Props', icon: Flame, active: !mobileMoreOpen && pathname === '/player-props', duotone: true },
+          { href: '/parlay-builder', label: 'Parlays', icon: Ticket, active: !mobileMoreOpen && pathname === '/parlay-builder', duotone: false },
+          ...(isProUser
+            ? [{ href: '/model', label: 'Models', icon: Cpu, active: !mobileMoreOpen && isModelRoute, duotone: false }]
+            : []),
+          { href: '/my-picks', label: 'Picks', icon: Trophy, active: !mobileMoreOpen && pathname === '/my-picks', duotone: false },
+        ];
+        return (
+          <nav
+            aria-label="Mobile Navigation"
+            className="md:hidden fixed bottom-0 inset-x-0 z-[55] border-t border-slate-800/90 bg-slate-950/95 backdrop-blur-xl pb-[env(safe-area-inset-bottom)]"
+          >
+            <div className={cn('grid h-16', isProUser ? 'grid-cols-6' : 'grid-cols-5')}>
+              {mobileNavItems.map(item => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setMobileMoreOpen(false)}
+                    className={cn(
+                      'relative flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors active:scale-95',
+                      item.active
+                        ? isRealMoneyMode
+                          ? 'text-emerald-400'
+                          : 'text-teal-400'
+                        : 'text-slate-400'
+                    )}
+                  >
+                    {item.active && (
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'absolute top-0 h-[2px] rounded-full',
+                          isProUser ? 'inset-x-3' : 'inset-x-4',
+                          isRealMoneyMode ? 'bg-emerald-400' : 'bg-teal-400'
+                        )}
+                      />
+                    )}
+                    <Icon
+                      strokeWidth={2}
                       className={cn(
-                        'absolute top-0 inset-x-4 h-[2px] rounded-full',
-                        isRealMoneyMode ? 'bg-emerald-400' : 'bg-teal-400'
+                        'h-5 w-5',
+                        item.active &&
+                          item.duotone &&
+                          (isRealMoneyMode
+                            ? 'fill-emerald-400/20 text-emerald-400'
+                            : 'fill-teal-400/20 text-teal-400')
                       )}
                     />
-                  )}
-                  <Icon
-                    strokeWidth={2}
+                    <span>{item.label}</span>
+                  </Link>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(prev => !prev)}
+                aria-expanded={mobileMoreOpen}
+                aria-label="More navigation options"
+                className={cn(
+                  'relative flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors active:scale-95',
+                  mobileMoreOpen || isMoreRouteActive
+                    ? isRealMoneyMode
+                      ? 'text-emerald-400'
+                      : 'text-teal-400'
+                    : 'text-slate-400'
+                )}
+              >
+                {(mobileMoreOpen || isMoreRouteActive) && (
+                  <span
+                    aria-hidden="true"
                     className={cn(
-                      'h-5 w-5',
-                      item.active &&
-                        item.duotone &&
-                        (isRealMoneyMode
-                          ? 'fill-emerald-400/20 text-emerald-400'
-                          : 'fill-teal-400/20 text-teal-400')
+                      'absolute top-0 h-[2px] rounded-full',
+                      isProUser ? 'inset-x-3' : 'inset-x-4',
+                      isRealMoneyMode ? 'bg-emerald-400' : 'bg-teal-400'
                     )}
                   />
-                  <span>{item.label}</span>
-                </Link>
-              );
-            })}
-            <button
-              type="button"
-              onClick={() => setMobileMoreOpen(prev => !prev)}
-              aria-expanded={mobileMoreOpen}
-              aria-label="More navigation options"
-              className={cn(
-                'relative flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors active:scale-95',
-                mobileMoreOpen || isMoreRouteActive
-                  ? isRealMoneyMode
-                    ? 'text-emerald-400'
-                    : 'text-teal-400'
-                  : 'text-slate-400'
-              )}
-            >
-              {(mobileMoreOpen || isMoreRouteActive) && (
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    'absolute top-0 inset-x-4 h-[2px] rounded-full',
-                    isRealMoneyMode ? 'bg-emerald-400' : 'bg-teal-400'
-                  )}
-                />
-              )}
-              <MoreHorizontal strokeWidth={2.2} className="h-5 w-5" />
-              <span>More</span>
-            </button>
-          </div>
-        </nav>
-      )}
+                )}
+                <MoreHorizontal strokeWidth={2.2} className="h-5 w-5" />
+                <span>More</span>
+              </button>
+            </div>
+          </nav>
+        );
+      })()}
 
       {/* ── Mobile "More" Full-Screen Menu (Hidden on desktop md+) ── */}
       {showNav && mobileMoreOpen && (
@@ -704,6 +715,78 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
               </Link>
 
               <InstallAppMoreTile onClose={() => setMobileMoreOpen(false)} />
+            </div>
+
+            {/* LEGAL & INFO */}
+            <div className="space-y-2.5">
+              <div className="px-1 text-[11px] font-bold uppercase tracking-[0.12em] text-slate-400">
+                Legal &amp; Info
+              </div>
+
+              <Link
+                href="/terms"
+                onClick={() => setMobileMoreOpen(false)}
+                className={cn(
+                  'w-full flex items-center gap-3.5 rounded-2xl border px-4 py-3.5 transition-colors active:scale-[0.99]',
+                  pathname === '/terms'
+                    ? 'border-[#01BDC6]/50 bg-[#01BDC6]/[0.08]'
+                    : 'border-white/[0.08] bg-[#10161e] hover:bg-[#141c26]'
+                )}
+              >
+                <span className="h-9 w-9 rounded-xl border border-slate-600/40 bg-slate-700/25 flex items-center justify-center shrink-0">
+                  <FileText className="h-[18px] w-[18px] text-slate-300" />
+                </span>
+                <span className="text-[15px] font-semibold text-white flex-1 truncate">Terms of Service</span>
+                <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
+              </Link>
+
+              <Link
+                href="/privacy"
+                onClick={() => setMobileMoreOpen(false)}
+                className={cn(
+                  'w-full flex items-center gap-3.5 rounded-2xl border px-4 py-3.5 transition-colors active:scale-[0.99]',
+                  pathname === '/privacy'
+                    ? 'border-[#01BDC6]/50 bg-[#01BDC6]/[0.08]'
+                    : 'border-white/[0.08] bg-[#10161e] hover:bg-[#141c26]'
+                )}
+              >
+                <span className="h-9 w-9 rounded-xl border border-slate-600/40 bg-slate-700/25 flex items-center justify-center shrink-0">
+                  <ShieldCheck className="h-[18px] w-[18px] text-slate-300" />
+                </span>
+                <span className="text-[15px] font-semibold text-white flex-1 truncate">Privacy Policy</span>
+                <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
+              </Link>
+
+              <Link
+                href="/settings"
+                onClick={() => setMobileMoreOpen(false)}
+                className="w-full flex items-center gap-3.5 rounded-2xl border border-white/[0.08] bg-[#10161e] hover:bg-[#141c26] px-4 py-3.5 transition-colors active:scale-[0.99]"
+              >
+                <span className="h-9 w-9 rounded-xl border border-slate-600/40 bg-slate-700/25 flex items-center justify-center shrink-0">
+                  <Settings className="h-[18px] w-[18px] text-slate-300" />
+                </span>
+                <span className="text-[15px] font-semibold text-white flex-1 truncate">Settings &amp; Privacy Controls</span>
+                <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
+              </Link>
+
+              <div className="rounded-2xl border border-white/[0.06] bg-[#0c1118] px-4 py-3 text-[11px] leading-relaxed text-slate-400 space-y-1.5">
+                <p className="font-semibold text-slate-300">Educational &amp; Strategy Simulation Platform</p>
+                <p>
+                  StatLoq is an analytics and betting simulation platform for educational and entertainment purposes only. Not a licensed sportsbook. Virtual coins have zero cash value.
+                </p>
+                <p className="text-slate-500">
+                  Responsible gaming: <strong className="text-slate-300">1-800-GAMBLER</strong> ·{' '}
+                  <a
+                    href="https://www.ncpgambling.org"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[#01BDC6] hover:underline"
+                  >
+                    ncpgambling.org
+                  </a>{' '}
+                  · &copy; {new Date().getFullYear()} StatLoq
+                </p>
+              </div>
             </div>
           </div>
         </div>

@@ -23,11 +23,14 @@ import {
   Trash2,
   Loader2,
 } from 'lucide-react';
-import { useMemo } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import { JerseyBadge } from '@/components/props/PropRowPrimitives';
 import type { PlayerMeta } from '@/lib/prop-shared';
+import { findTeamLogo, normalizeLogoKey } from '@/lib/prop-shared';
 import { normalizePlayerName } from '@/lib/prop-utils';
+import { normalizeTeamName } from '@/lib/team-names';
 import { nbaTeamNameToAbbreviation } from '@/lib/nba-data';
+import { useRetroLogos } from '@/context/RetroLogosContext';
 
 const SHORT_MARKET_MAP: Record<string, string> = {
   'passing yards': 'Pass Yds',
@@ -308,6 +311,8 @@ const LegProgressPill = ({
 export interface TicketLiveGameScore {
   awayName?: string;
   homeName?: string;
+  awayLogo?: string;
+  homeLogo?: string;
   awayLabel: string;
   homeLabel: string;
   awayScore: number;
@@ -315,6 +320,301 @@ export interface TicketLiveGameScore {
   statusDetail: string;
   isLive: boolean;
   isFinal: boolean;
+}
+
+export interface TicketGameLogoInfo {
+  awayName?: string;
+  homeName?: string;
+  awayLogo?: string;
+  homeLogo?: string;
+}
+
+type ResolvedPickLogo =
+  | { kind: 'single'; name: string; logo: string }
+  | { kind: 'matchup'; away: { name: string; logo: string }; home: { name: string; logo: string } };
+
+function parseMatchupTeams(matchup?: string): { away: string; home: string } | null {
+  const raw = (matchup || '').trim();
+  if (!raw || raw === 'N/A') return null;
+  const parts = raw.split(/\s+(?:@|vs\.?|v\.?)\s+/i);
+  if (parts.length !== 2) return null;
+  const away = parts[0].trim();
+  const home = parts[1].trim();
+  if (!away || !home) return null;
+  return { away, home };
+}
+
+function extractPickedTeamCandidate(pick?: string): string | null {
+  let raw = (pick || '').trim();
+  if (!raw) return null;
+
+  // Pure game totals or soccer draws do not refer to a single team
+  if (/^(?:over|under|[ou])\s+\d+(?:\.\d+)?(?:\s*(?:pts|points|goals|runs))?$/i.test(raw)) {
+    return null;
+  }
+  if (/^(?:draw|tie)(?:\s+no\s+bet)?$/i.test(raw)) {
+    return null;
+  }
+
+  // Strip team-total suffix (e.g. "Los Angeles Lakers Under 112.5")
+  raw = raw.replace(/\s+(?:over|under|[ou])\s+\d+(?:\.\d+)?.*$/i, '').trim();
+  // Strip trailing spread / PK suffix (e.g. "Los Angeles Lakers -4.5", "Utah Mammoth PK")
+  raw = raw.replace(/\s+(?:[-+]\d+(?:\.\d+)?|pk|pick(?:'em)?|ev|even)\s*$/i, '').trim();
+  // Strip trailing moneyline qualifier (e.g. "Arsenal ML", "Arsenal (ML)")
+  raw = raw.replace(/\s+(?:\(ml\)|ml|moneyline)\s*$/i, '').trim();
+  // Strip leading/trailing punctuation
+  raw = raw.replace(/^[-–—:]+|[-–—:]+$/g, '').trim();
+
+  if (!raw || /^(?:over|under|draw|tie)$/i.test(raw)) return null;
+  return raw;
+}
+
+function lookupTeamLogoUrl(teamName: string, logoIndex?: Map<string, string>): string | null {
+  if (!teamName || !logoIndex || logoIndex.size === 0) return null;
+  const normalized = normalizeTeamName(teamName);
+  const normKey = normalizeLogoKey(normalized);
+  if (normKey && logoIndex.has(normKey)) return logoIndex.get(normKey)!;
+
+  const directKey = normalizeLogoKey(teamName);
+  if (directKey && logoIndex.has(directKey)) return logoIndex.get(directKey)!;
+
+  return findTeamLogo(normalized || teamName, logoIndex);
+}
+
+function doesCandidateMatchTeam(candidate: string, teamName: string, sport?: string): boolean {
+  if (!candidate || !teamName) return false;
+  const candNorm = normalizeLogoKey(normalizeTeamName(candidate));
+  const candDirect = normalizeLogoKey(candidate);
+  const teamNorm = normalizeLogoKey(normalizeTeamName(teamName));
+  const teamDirect = normalizeLogoKey(teamName);
+
+  if (
+    (candNorm && (candNorm === teamNorm || candNorm === teamDirect)) ||
+    (candDirect && (candDirect === teamNorm || candDirect === teamDirect))
+  ) {
+    return true;
+  }
+
+  const candAbbr = candidate.trim().toUpperCase();
+  const teamAbbr = getTeamAbbrCompact(teamName, sport).toUpperCase();
+  if (/^[A-Z]{2,4}$/.test(candAbbr) && candAbbr === teamAbbr) {
+    return true;
+  }
+
+  if (candNorm.length >= 4 && teamNorm.length >= 4) {
+    if (teamNorm.includes(candNorm) || candNorm.includes(teamNorm)) return true;
+  }
+
+  // Compare nickname/last word when unambiguous (e.g. "Lakers" vs "Los Angeles Lakers")
+  const candTokens = candidate.toLowerCase().replace(/[^a-z0-9\s]/g, '').split(/\s+/).filter(Boolean);
+  const teamTokens = teamName.toLowerCase().replace(/[^a-z0-9\s]/g, '').split(/\s+/).filter(Boolean);
+  const candLast = candTokens[candTokens.length - 1] || '';
+  const teamLast = teamTokens[teamTokens.length - 1] || '';
+  if (candTokens.length === 1 && candLast.length >= 4 && candLast === teamLast) {
+    return true;
+  }
+
+  return false;
+}
+
+function resolveGamePickLogos(
+  leg: ParlayLeg,
+  sport: string | undefined,
+  gameScore: TicketLiveGameScore | undefined,
+  gameLogoInfo: TicketGameLogoInfo | undefined,
+  logoIndex: Map<string, string> | undefined,
+  getTeamLogo: (teamName?: string | null, sport?: string | null, fallbackUrl?: string | null) => string
+): ResolvedPickLogo | null {
+  const matchupTeams = parseMatchupTeams(leg.matchup);
+  const awayName = gameScore?.awayName || gameLogoInfo?.awayName || matchupTeams?.away || '';
+  const homeName = gameScore?.homeName || gameLogoInfo?.homeName || matchupTeams?.home || '';
+  const awayFallback = gameScore?.awayLogo || gameLogoInfo?.awayLogo || lookupTeamLogoUrl(awayName, logoIndex) || '';
+  const homeFallback = gameScore?.homeLogo || gameLogoInfo?.homeLogo || lookupTeamLogoUrl(homeName, logoIndex) || '';
+
+  const resolveFinalLogo = (name: string, fallback: string) =>
+    getTeamLogo(name, sport, fallback) || fallback || '';
+
+  const candidate = extractPickedTeamCandidate(leg.pick);
+
+  if (candidate) {
+    const matchesAway = awayName ? doesCandidateMatchTeam(candidate, awayName, sport) : false;
+    const matchesHome = homeName ? doesCandidateMatchTeam(candidate, homeName, sport) : false;
+
+    if (matchesAway && !matchesHome) {
+      const logo = resolveFinalLogo(awayName, awayFallback);
+      if (logo) return { kind: 'single', name: awayName, logo };
+    }
+    if (matchesHome && !matchesAway) {
+      const logo = resolveFinalLogo(homeName, homeFallback);
+      if (logo) return { kind: 'single', name: homeName, logo };
+    }
+
+    // Fallback: direct lookup of the candidate name (covers missing/N/A matchup)
+    const directFallback = lookupTeamLogoUrl(candidate, logoIndex) || '';
+    const resolvedName = normalizeTeamName(candidate) || candidate;
+    const directLogo = resolveFinalLogo(resolvedName, directFallback);
+    if (directLogo) {
+      return { kind: 'single', name: resolvedName, logo: directLogo };
+    }
+  }
+
+  // Game-level pick (e.g. "Over 220.5", "Under 220.5", "Draw") -> show matchup team logos
+  const awayLogo = awayName ? resolveFinalLogo(awayName, awayFallback) : '';
+  const homeLogo = homeName ? resolveFinalLogo(homeName, homeFallback) : '';
+  if (awayLogo && homeLogo) {
+    return {
+      kind: 'matchup',
+      away: { name: awayName, logo: awayLogo },
+      home: { name: homeName, logo: homeLogo },
+    };
+  }
+  if (awayLogo) return { kind: 'single', name: awayName, logo: awayLogo };
+  if (homeLogo) return { kind: 'single', name: homeName, logo: homeLogo };
+
+  return null;
+}
+
+function TicketTeamLogoBadge({
+  resolved,
+  legStatus,
+  gameMissed,
+  fallbackIcon,
+}: {
+  resolved: ResolvedPickLogo;
+  legStatus: ParlayLeg['status'];
+  gameMissed: boolean;
+  fallbackIcon: React.ReactNode;
+}) {
+  const [singleFailed, setSingleFailed] = useState(false);
+  const [awayFailed, setAwayFailed] = useState(false);
+  const [homeFailed, setHomeFailed] = useState(false);
+
+  const singleSrc = resolved.kind === 'single' ? resolved.logo : '';
+  const awaySrc = resolved.kind === 'matchup' ? resolved.away.logo : '';
+  const homeSrc = resolved.kind === 'matchup' ? resolved.home.logo : '';
+
+  useEffect(() => {
+    setSingleFailed(false);
+  }, [singleSrc]);
+  useEffect(() => {
+    setAwayFailed(false);
+  }, [awaySrc]);
+  useEffect(() => {
+    setHomeFailed(false);
+  }, [homeSrc]);
+
+  const showMissedCorner = gameMissed || legStatus === 'lost';
+  const ringClass = showMissedCorner
+    ? 'bg-rose-500/10 border-rose-500/30'
+    : legStatus === 'won'
+      ? 'bg-emerald-500/10 border-emerald-500/25'
+      : 'bg-white/[0.04] border-white/[0.08]';
+
+  if (resolved.kind === 'single') {
+    if (!resolved.logo || singleFailed) return <>{fallbackIcon}</>;
+    return (
+      <>
+        <div
+          className={cn(
+            'w-9 h-9 rounded-full border flex items-center justify-center overflow-hidden p-1.5 shrink-0',
+            ringClass
+          )}
+        >
+          <img
+            src={resolved.logo}
+            alt={resolved.name}
+            className="w-full h-full object-contain"
+            loading="lazy"
+            onError={() => setSingleFailed(true)}
+          />
+        </div>
+        {showMissedCorner && (
+          <span
+            className="absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full bg-zinc-950 flex items-center justify-center"
+            aria-hidden="true"
+          >
+            <XCircle className="h-3.5 w-3.5 text-rose-400" />
+          </span>
+        )}
+      </>
+    );
+  }
+
+  const awayOk = Boolean(resolved.away.logo && !awayFailed);
+  const homeOk = Boolean(resolved.home.logo && !homeFailed);
+  if (!awayOk && !homeOk) return <>{fallbackIcon}</>;
+  if (awayOk !== homeOk) {
+    const only = awayOk ? resolved.away : resolved.home;
+    return (
+      <>
+        <div
+          className={cn(
+            'w-9 h-9 rounded-full border flex items-center justify-center overflow-hidden p-1.5 shrink-0',
+            ringClass
+          )}
+        >
+          <img
+            src={only.logo}
+            alt={only.name}
+            className="w-full h-full object-contain"
+            loading="lazy"
+            onError={() => (awayOk ? setAwayFailed(true) : setHomeFailed(true))}
+          />
+        </div>
+        {showMissedCorner && (
+          <span
+            className="absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full bg-zinc-950 flex items-center justify-center"
+            aria-hidden="true"
+          >
+            <XCircle className="h-3.5 w-3.5 text-rose-400" />
+          </span>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div className="relative w-9 h-9 shrink-0">
+        <div
+          className={cn(
+            'absolute top-0 left-0 w-[22px] h-[22px] rounded-full border flex items-center justify-center overflow-hidden p-0.5 bg-zinc-900',
+            ringClass
+          )}
+        >
+          <img
+            src={resolved.away.logo}
+            alt={resolved.away.name}
+            className="w-full h-full object-contain"
+            loading="lazy"
+            onError={() => setAwayFailed(true)}
+          />
+        </div>
+        <div
+          className={cn(
+            'absolute bottom-0 right-0 w-[22px] h-[22px] rounded-full border ring-2 ring-zinc-900 flex items-center justify-center overflow-hidden p-0.5 bg-zinc-900',
+            ringClass
+          )}
+        >
+          <img
+            src={resolved.home.logo}
+            alt={resolved.home.name}
+            className="w-full h-full object-contain"
+            loading="lazy"
+            onError={() => setHomeFailed(true)}
+          />
+        </div>
+      </div>
+      {showMissedCorner && (
+        <span
+          className="absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full bg-zinc-950 flex items-center justify-center z-10"
+          aria-hidden="true"
+        >
+          <XCircle className="h-3.5 w-3.5 text-rose-400" />
+        </span>
+      )}
+    </>
+  );
 }
 
 function evaluatePickStanding(
@@ -470,6 +770,8 @@ export function BetTicket({
   liveProgress,
   liveScores,
   playerJerseys,
+  teamLogoIndex,
+  gameLogos,
   onDelete,
 }: {
   bet: UserBet;
@@ -479,8 +781,11 @@ export function BetTicket({
   liveProgress?: Record<string, TicketLiveProgress>;
   liveScores?: Record<string, TicketLiveGameScore>;
   playerJerseys?: Record<string, PlayerMeta>;
+  teamLogoIndex?: Map<string, string>;
+  gameLogos?: Record<string, TicketGameLogoInfo>;
   onDelete?: (bet: UserBet) => void;
 }) {
+  const { getTeamLogo } = useRetroLogos();
   const isParlay = bet.betType === 'parlay';
   const ticketOdds = useMemo(() => bet.odds, [bet.odds]);
 
@@ -617,7 +922,19 @@ export function BetTicket({
               leg.betType !== 'player_prop' && legStatus === 'pending'
                 ? liveScores?.[progressKey]
                 : undefined;
+            const gameLogoInfo =
+              leg.betType !== 'player_prop' ? gameLogos?.[progressKey] : undefined;
             const isPlayerProp = leg.betType === 'player_prop';
+            const resolvedTeamLogo = !isPlayerProp
+              ? resolveGamePickLogos(
+                  leg,
+                  leg.sport || bet.sport,
+                  gameScore,
+                  gameLogoInfo,
+                  teamLogoIndex,
+                  getTeamLogo
+                )
+              : null;
             const pregameJersey = isPlayerProp
               ? lookupJerseyMeta(leg, bet.sport, playerJerseys)
               : undefined;
@@ -704,6 +1021,28 @@ export function BetTicket({
                           </span>
                         )}
                       </>
+                    ) : resolvedTeamLogo ? (
+                      <TicketTeamLogoBadge
+                        resolved={resolvedTeamLogo}
+                        legStatus={legStatus}
+                        gameMissed={gameMissed}
+                        fallbackIcon={
+                          <div
+                            className={cn(
+                              'w-8 h-8 rounded-full border flex items-center justify-center shrink-0',
+                              gameMissed
+                                ? 'bg-rose-500/15 border-rose-500/30'
+                                : iconBg
+                            )}
+                          >
+                            {gameMissed ? (
+                              <XCircle className="h-4 w-4 text-rose-400" />
+                            ) : (
+                              <Icon className={cn('h-4 w-4', iconColor)} />
+                            )}
+                          </div>
+                        }
+                      />
                     ) : (
                       <div
                         className={cn(

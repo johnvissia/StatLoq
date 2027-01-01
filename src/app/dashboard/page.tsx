@@ -8,9 +8,18 @@ import { useProAccess } from '@/hooks/use-pro-access';
 import {
   fetchLiveModelPrediction,
   getCachedLiveModelPrediction,
+  getGameMarketSpread,
   getModelEndpoint,
+  getPredictionCacheKey,
   type LiveModelPrediction,
 } from '@/lib/model-predictions-client';
+import {
+  buildInjuryFingerprint,
+  buildInjurySnapshot,
+  dedupePredictions,
+  mergePredictionWithLock,
+} from '@/lib/prediction-lock';
+import { selectPreferredSportsbookOdds } from '@/lib/preferred-odds';
 import { useRetroLogos } from '@/context/RetroLogosContext';
 import { getConference } from '@/lib/ncaa-conferences';
 import { isLiveStateRegression } from '@/lib/live-score-guard';
@@ -32,9 +41,14 @@ import { GameDetailModal, type GameLiveUpdate } from '@/components/dashboard/Gam
 import { useRouter } from 'next/navigation';
 
 const CLIENT_CACHE_TTL_MS = 5 * 60_000; // 5 minutes (server snapshot read is cached & 1 read)
-const DASHBOARD_SLATE_STORAGE_KEY = 'statloq_dashboard_slate_v2';
-const LOCKED_LINES_STORAGE_KEY = 'statloq_locked_game_lines_v2';
-const LEGACY_STORAGE_KEYS = ['statloq_dashboard_slate_v1', 'statloq_locked_game_lines_v1'];
+const DASHBOARD_SLATE_STORAGE_KEY = 'statloq_dashboard_slate_v3';
+const LOCKED_LINES_STORAGE_KEY = 'statloq_locked_game_lines_v3';
+const LEGACY_STORAGE_KEYS = [
+  'statloq_dashboard_slate_v1',
+  'statloq_locked_game_lines_v1',
+  'statloq_dashboard_slate_v2',
+  'statloq_locked_game_lines_v2',
+];
 const USER_META_STORAGE_KEY = 'statloq_user_meta_v1';
 const LOCKED_LINE_MAX_AGE_MS = 72 * 60 * 60 * 1000; // keep locked lines 72h
 
@@ -204,30 +218,33 @@ function getGameLineKey(g: Game): string {
 }
 
 /**
- * Lock discovered lines in localStorage so once a game's line is known,
- * reloads keep that exact line instead of re-fetching or overwriting it.
+ * Cache discovered lines in localStorage as a fallback when a game is live/final
+ * or missing complete odds from the server. Pre-game lines always accept fresh
+ * server odds so line moves stay synced with Model Rankings.
  */
 function mergeAndLockGameLines(incoming: Game[]): Game[] {
   const store = readLockedLinesStore();
   let dirty = false;
   const now = Date.now();
 
-  const merged = incoming.map(game => {
+  const merged = incoming.map(rawGame => {
+    const preferredBook =
+      Array.isArray(rawGame.allOdds) && rawGame.allOdds.length > 1
+        ? selectPreferredSportsbookOdds(rawGame.allOdds)
+        : undefined;
+    const game =
+      preferredBook?.odds && preferredBook.odds.spread?.points !== rawGame.odds?.spread?.points
+        ? { ...rawGame, odds: preferredBook.odds }
+        : rawGame;
+
     const key = getGameLineKey(game);
     const locked = store[key] || (game.id ? store[`id:${game.id}`] : undefined);
     const incomingComplete = hasCompleteMoneyline(game.odds);
-    const incomingBooks = game.allOdds?.length || 0;
-    const lockedBooks = locked?.allOdds?.length || 0;
+    const isStartedOrFinal =
+      game.statusState === 'in' || game.statusState === 'post' || Boolean(game.completed);
 
-    // Prefer incoming server odds whenever it upgrades completeness, sportsbook count, or oddsApiId
-    const incomingIsBetter =
-      incomingComplete &&
-      (!locked ||
-        !hasCompleteMoneyline(locked.odds) ||
-        incomingBooks > lockedBooks ||
-        (Boolean(game.oddsApiId) && !locked.oddsApiId));
-
-    if (locked && hasCompleteMoneyline(locked.odds) && !incomingIsBetter) {
+    // Always keep the closing/cached line for live/final games or when server odds are incomplete
+    if (locked && hasCompleteMoneyline(locked.odds) && (!incomingComplete || isStartedOrFinal)) {
       return {
         ...game,
         odds: locked.odds || game.odds,
@@ -236,7 +253,7 @@ function mergeAndLockGameLines(incoming: Game[]): Game[] {
       };
     }
 
-    // Only lock complete lines (with non-zero moneyline) so broken fallback stubs never stick
+    // For pre-game games with complete server odds, prefer the fresh line and update the cache
     if (incomingComplete) {
       const entry: StoredLockedLine = {
         odds: game.odds,
@@ -460,6 +477,8 @@ export default function DashboardPage() {
     () => clientDashboardCache?.serverCachedAt
   );
   const [liveModelPreds, setLiveModelPreds] = useState<Record<string, LiveModelPrediction>>({});
+  const [lockedModelPreds, setLockedModelPreds] = useState<Record<string, any>>({});
+  const [lockedPredsLoaded, setLockedPredsLoaded] = useState<boolean>(false);
 
   const [favoriteTeams, setFavoriteTeams] = useState<string[]>(() => clientUserMetaCache?.favoriteTeams || []);
   const [profileFavoriteLeagues, setProfileFavoriteLeagues] = useState<string[] | null>(
@@ -584,6 +603,43 @@ export default function DashboardPage() {
       cancelled = true;
     };
   }, [isPro, user]);
+
+  // Sync saved/frozen model predictions from /api/model-data so Games tab matches Model Rankings 1:1
+  useEffect(() => {
+    if (isUserLoading || isProLoading) return;
+    if (!isPro || !user) {
+      setLockedModelPreds({});
+      setLockedPredsLoaded(true);
+      return;
+    }
+    let cancelled = false;
+    setLockedPredsLoaded(false);
+    user
+      .getIdToken()
+      .then(token =>
+        fetch('/api/model-data', {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        })
+      )
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (cancelled) return;
+        const rawPreds: any[] = dedupePredictions(Array.isArray(d?.predictions) ? d.predictions : []);
+        const map: Record<string, any> = {};
+        for (const p of rawPreds) {
+          const gid = String(p.gameId || p.id || '').replace(/^[A-Z]+_/, '').trim();
+          if (gid) map[gid] = p;
+        }
+        setLockedModelPreds(map);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLockedPredsLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isPro, isProLoading, isUserLoading, user]);
 
   const hasLiveWindow = useMemo(() => {
     const now = Date.now();
@@ -889,18 +945,66 @@ export default function DashboardPage() {
       .map(game => {
         const homeLogo = getTeamLogo(game.homeTeam.name, game.sport, game.homeTeam.logo);
         const awayLogo = getTeamLogo(game.awayTeam.name, game.sport, game.awayTeam.logo);
+        const cachedLockedPred = isPro
+          ? lockedModelPreds[game.id] ||
+            (game.oddsApiId ? lockedModelPreds[game.oddsApiId] : undefined)
+          : undefined;
+        const gameTimeMs = new Date(game.startTime).getTime();
+        const isLockedWindow =
+          Number.isFinite(gameTimeMs) &&
+          (gameTimeMs - Date.now() <= 15 * 60 * 1000 ||
+            game.statusState === 'in' ||
+            game.statusState === 'post');
+        const isCachedLocked = Boolean(
+          cachedLockedPred &&
+            (cachedLockedPred.isFrozen === true ||
+              cachedLockedPred.status === 'graded' ||
+              isLockedWindow)
+        );
+        const spreadKey = getPredictionCacheKey(game);
         const livePred =
-          isPro && game.statusState === 'pre'
-            ? (liveModelPreds[game.id] || getCachedLiveModelPrediction(game))
+          isPro && lockedPredsLoaded && game.statusState === 'pre' && !isCachedLocked
+            ? liveModelPreds[spreadKey] || getCachedLiveModelPrediction(game)
             : null;
-        const nextModelPrediction = livePred
-          ? {
+
+        let nextModelPrediction = game.modelPrediction;
+        if (isCachedLocked && cachedLockedPred) {
+          nextModelPrediction = {
+            recommendedSide: cachedLockedPred.recommendedSide ?? undefined,
+            projectedSpread: cachedLockedPred.projectedSpread,
+            betSignal: cachedLockedPred.betSignal,
+            zScore: cachedLockedPred.zScore,
+          };
+        } else if (livePred) {
+          if (cachedLockedPred && cachedLockedPred.recommendedSide && livePred.raw?.prediction) {
+            const liveInjSnap = buildInjurySnapshot(
+              livePred.raw.injuries,
+              game.homeTeam.name,
+              game.awayTeam.name
+            );
+            const liveInjFp = buildInjuryFingerprint(liveInjSnap);
+            const { record: merged } = mergePredictionWithLock(cachedLockedPred, {
+              ...livePred.raw.prediction,
+              homeTeam: game.homeTeam.name,
+              awayTeam: game.awayTeam.name,
+              injurySnapshot: liveInjSnap,
+              injuryFingerprint: liveInjFp,
+            });
+            nextModelPrediction = {
+              recommendedSide: merged.recommendedSide ?? undefined,
+              projectedSpread: merged.projectedSpread,
+              betSignal: merged.betSignal,
+              zScore: merged.zScore,
+            };
+          } else {
+            nextModelPrediction = {
               recommendedSide: livePred.recommendedSide ?? undefined,
               projectedSpread: livePred.projectedSpread,
               betSignal: livePred.betSignal,
               zScore: livePred.zScore,
-            }
-          : game.modelPrediction;
+            };
+          }
+        }
 
         if (
           homeLogo === game.homeTeam.logo &&
@@ -929,6 +1033,8 @@ export default function DashboardPage() {
     getTeamLogo,
     isPro,
     liveModelPreds,
+    lockedModelPreds,
+    lockedPredsLoaded,
   ]);
 
   // Keep Games tab 100% synced with Model Rankings by fetching live model predictions for visible pre-game rows
@@ -936,19 +1042,27 @@ export default function DashboardPage() {
     () =>
       filteredAndSortedGames
         .filter(g => g.statusState === 'pre' && Boolean(getModelEndpoint(g.sport)))
-        .map(g => `${g.id}:${g.odds?.spread?.points ?? ''}`)
+        .map(g => `${g.id}:${getGameMarketSpread(g)}`)
         .join('|'),
     [filteredAndSortedGames]
   );
 
   useEffect(() => {
-    if (!isPro || !user) return;
-    const targets = filteredAndSortedGames.filter(
-      g =>
-        g.statusState === 'pre' &&
-        Boolean(getModelEndpoint(g.sport)) &&
-        !getCachedLiveModelPrediction(g)
-    );
+    if (!isPro || !user || !lockedPredsLoaded) return;
+    const targets = filteredAndSortedGames.filter(g => {
+      if (g.statusState !== 'pre' || !getModelEndpoint(g.sport)) return false;
+      const cachedLocked =
+        lockedModelPreds[g.id] || (g.oddsApiId ? lockedModelPreds[g.oddsApiId] : undefined);
+      const startMs = new Date(g.startTime).getTime();
+      const isLockedWindow = Number.isFinite(startMs) && startMs - Date.now() <= 15 * 60 * 1000;
+      if (
+        cachedLocked &&
+        (cachedLocked.isFrozen === true || cachedLocked.status === 'graded' || isLockedWindow)
+      ) {
+        return false;
+      }
+      return !getCachedLiveModelPrediction(g);
+    });
     if (targets.length === 0) return;
 
     let cancelled = false;
@@ -963,7 +1077,7 @@ export default function DashboardPage() {
           const results = await Promise.all(
             batch.map(async game => {
               const pred = await fetchLiveModelPrediction({ game, idToken: token });
-              return pred ? ([game.id, pred] as const) : null;
+              return pred ? ([getPredictionCacheKey(game), pred] as const) : null;
             })
           );
           if (cancelled) break;
@@ -982,7 +1096,7 @@ export default function DashboardPage() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPro, user, visiblePreGameKey]);
+  }, [isPro, user, lockedPredsLoaded, visiblePreGameKey]);
 
   const groupedGames = useMemo(() => {
     const groups: Record<string, Game[]> = {};

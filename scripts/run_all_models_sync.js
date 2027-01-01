@@ -162,19 +162,30 @@ async function run() {
       });
 
       if (dg?.bookmakerOdds) {
+        const bookPriority = ['draftkings', 'fanduel', 'betmgm', 'espnbet', 'espn bet', 'caesars', 'betrivers', 'pinnacle'];
+        const rankBook = (name) => {
+          const n = String(name || '').toLowerCase();
+          const idx = bookPriority.findIndex(b => n.includes(b));
+          return idx === -1 ? 100 : idx;
+        };
+        const candidates = [];
         for (const bkStr of dg.bookmakerOdds) {
           try {
             const bookmaker = typeof bkStr === 'string' ? JSON.parse(bkStr) : bkStr;
             const sm = bookmaker.markets?.find(m => m.key === 'spreads');
             if (sm) {
               const outcome = sm.outcomes?.find(o => normalize(o.name).includes(hNorm) || hNorm.includes(normalize(o.name)));
-              if (outcome && outcome.point !== undefined) {
-                spreadPoints = outcome.point;
-                spreadSource = bookmaker.title || 'The Odds API';
-                break;
+              if (outcome && typeof outcome.point === 'number') {
+                const source = bookmaker.title || bookmaker.key || 'The Odds API';
+                candidates.push({ points: outcome.point, source, rank: rankBook(source) });
               }
             }
           } catch (e) { }
+        }
+        if (candidates.length > 0) {
+          candidates.sort((a, b) => (a.points === 0 ? 1 : 0) - (b.points === 0 ? 1 : 0) || a.rank - b.rank);
+          spreadPoints = candidates[0].points;
+          spreadSource = candidates[0].source;
         }
       }
 

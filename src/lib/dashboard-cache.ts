@@ -8,6 +8,7 @@ import { getConference } from '@/lib/ncaa-conferences';
 import { power4TeamNames } from '@/lib/power-4-teams';
 import { normalizeTeamName } from '@/lib/team-names';
 import { isLiveStateRegression } from '@/lib/live-score-guard';
+import { selectPreferredSportsbookOdds } from '@/lib/preferred-odds';
 
 export const DASHBOARD_CACHE_TAG = 'dashboard-slate-v2';
 export const DASHBOARD_TTL_SECONDS = 900; // 15 minutes (saves ~80% of Firestore reads vs 3m)
@@ -887,7 +888,15 @@ async function computeDashboardPayload(options?: { forceRebuildFromCollections?:
     try {
       const snap = await readSnapshot<DashboardPayload>('dashboard');
       if (snap?.data && Array.isArray(snap.data.games) && snap.data.games.length > 0) {
-        const dedupedGames = dedupeDashboardGames(snap.data.games);
+        const dedupedGames = dedupeDashboardGames(snap.data.games).map(g => {
+          if (Array.isArray(g.allOdds) && g.allOdds.length > 1) {
+            const preferred = selectPreferredSportsbookOdds(g.allOdds);
+            if (preferred?.odds && preferred.odds.spread?.points !== g.odds?.spread?.points) {
+              return { ...g, odds: preferred.odds };
+            }
+          }
+          return g;
+        });
         // Seed lockedGameLines only from games with real sportsbook lines (never incomplete ESPN fallbacks)
         for (const g of dedupedGames) {
           if (!g.odds && (!g.allOdds || g.allOdds.length === 0)) continue;
@@ -948,7 +957,7 @@ async function computeDashboardPayload(options?: { forceRebuildFromCollections?:
       : allowReads
         ? db
             .collection('model_predictions')
-            .select('gameId', 'sport', 'homeTeam', 'awayTeam', 'recommendedSide', 'projectedSpread', 'betSignal', 'zScore')
+            .select('gameId', 'sport', 'homeTeam', 'awayTeam', 'startTime', 'recommendedSide', 'projectedSpread', 'betSignal', 'zScore', 'isFrozen', 'status')
             .get()
         : Promise.reject(new Error('Firestore daily read budget reached')),
   ]);
@@ -1036,8 +1045,9 @@ async function computeDashboardPayload(options?: { forceRebuildFromCollections?:
       predictionsMap.set(doc.id, p);
       const hName = normalizeTeamName(p.homeTeam || '');
       const aName = normalizeTeamName(p.awayTeam || '');
-      if (hName && aName && p.sport) {
-        predictionsMap.set(`${p.sport}-${hName}-${aName}`, p);
+      const pDateKey = p.startTime ? getEtDateKeyFromIso(String(p.startTime)) : '';
+      if (hName && aName && p.sport && pDateKey) {
+        predictionsMap.set(`${p.sport}-${hName}-${aName}-${pDateKey}`, p);
       }
     });
     cachedPredictions = { expiresAt: now + STATIC_META_TTL_MS, count: predictionsCount, map: predictionsMap };
@@ -1066,11 +1076,7 @@ async function computeDashboardPayload(options?: { forceRebuildFromCollections?:
       }
 
       const allOdds = parseDailyGameOdds(dg);
-      const bestOdds =
-        allOdds.find(o => o.odds.spread?.points !== 0 && o.odds.total?.points !== 0) ||
-        allOdds.find(o => o.odds.total?.points !== 0) ||
-        allOdds.find(o => o.odds.spread?.points !== 0) ||
-        allOdds[0];
+      const bestOdds = selectPreferredSportsbookOdds(allOdds);
 
       // Don't downgrade an already-locked complete line with an empty doc
       if (existingLocked && allOdds.length === 0 && hasCompleteMoneyline(existingLocked.odds)) {
@@ -1117,7 +1123,7 @@ async function computeDashboardPayload(options?: { forceRebuildFromCollections?:
     const awayRank = rankingsMap.get(espnGame.awayTeam.name);
     const pred =
       predictionsMap.get(espnGame.id) ||
-      predictionsMap.get(`${espnGame.sport}-${homeName}-${awayName}`);
+      predictionsMap.get(`${espnGame.sport}-${homeName}-${awayName}-${dateKey}`);
 
     finalGames.set(key, {
       ...espnGame,
@@ -1169,7 +1175,7 @@ async function computeDashboardPayload(options?: { forceRebuildFromCollections?:
 
     const pred =
       predictionsMap.get(locked.id) ||
-      predictionsMap.get(`${sportName}-${homeName}-${awayName}`);
+      predictionsMap.get(`${sportName}-${homeName}-${awayName}-${getEtDateKeyFromIso(locked.commenceTime)}`);
 
     if (existing) {
       const existingHasCompleteMl = hasCompleteMoneyline(existing.odds);

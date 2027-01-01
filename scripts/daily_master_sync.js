@@ -612,19 +612,30 @@ async function phase3RunModels(token) {
         })[0];
 
       if (matchedGame?.bookmakerOdds) {
+        const bookPriority = ['draftkings', 'fanduel', 'betmgm', 'espnbet', 'espn bet', 'caesars', 'betrivers', 'pinnacle'];
+        const rankBook = (name) => {
+          const n = String(name || '').toLowerCase();
+          const idx = bookPriority.findIndex(b => n.includes(b));
+          return idx === -1 ? 100 : idx;
+        };
+        const candidates = [];
         for (const bkStr of matchedGame.bookmakerOdds) {
           try {
             const bk = typeof bkStr === 'string' ? JSON.parse(bkStr) : bkStr;
             const sm = bk.markets?.find(m => m.key === 'spreads');
             if (sm) {
               const outcome = sm.outcomes?.find(o => normalize(o.name).includes(hNorm) || hNorm.includes(normalize(o.name)));
-              if (outcome && outcome.point !== undefined) {
-                spreadPoints = outcome.point;
-                spreadSource = bk.title || 'Consensus';
-                break;
+              if (outcome && typeof outcome.point === 'number') {
+                const source = bk.title || bk.key || 'Consensus';
+                candidates.push({ points: outcome.point, source, rank: rankBook(source) });
               }
             }
           } catch (e) { }
+        }
+        if (candidates.length > 0) {
+          candidates.sort((a, b) => (a.points === 0 ? 1 : 0) - (b.points === 0 ? 1 : 0) || a.rank - b.rank);
+          spreadPoints = candidates[0].points;
+          spreadSource = candidates[0].source;
         }
       }
 
@@ -967,6 +978,16 @@ async function runDailyMasterSync() {
     }
 
     try {
+      const prodUrl = process.env.PROD_URL ? process.env.PROD_URL.replace(/\/$/, '') : '';
+      const cronSecret = process.env.CRON_SECRET || '';
+      if (prodUrl && cronSecret) {
+        console.log('\n📊 Refreshing power ratings before running models...');
+        const prRes = await fetch(`${prodUrl}/api/calculate-power-ratings`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${cronSecret}` },
+        }).catch(() => null);
+        console.log(prRes?.ok ? '  ✅ Power ratings updated.' : `  ⚠️ Power ratings refresh skipped (${prRes?.status || 'network'}).`);
+      }
       modelsRes = await phase3RunModels(token);
     } catch (e) {
       phaseErrors.push(`Phase 3 (run models): ${e.message}`);

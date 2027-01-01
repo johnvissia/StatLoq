@@ -18,7 +18,15 @@ import { Input } from '@/components/ui/input';
 import { fetchAllTeamLogos } from '@/lib/espn';
 import { findTeamLogo, normalizeLogoKey } from '@/lib/prop-shared';
 import { useRetroLogos } from '@/context/RetroLogosContext';
+import { useProAccess } from '@/hooks/use-pro-access';
 import { nbaTeamNameToAbbreviation } from '@/lib/nba-data';
+import {
+    dedupePredictions,
+    extractTeamNameFromPick,
+    filterValidModelPredictions,
+    formatPickDisplayTeam,
+    TRACK_RECORD_START_ISO,
+} from '@/lib/prediction-lock';
 import type { DateRange } from 'react-day-picker';
 
 interface GradedPrediction {
@@ -32,6 +40,10 @@ interface GradedPrediction {
     spreadSource?: string;
     projectedSpread: number;
     recommendedSide: string;
+    previousPick?: string;
+    pickChangedReason?: string;
+    pickChangeNote?: string;
+    injuryChangedAt?: string;
     betSignal: string;
     actualScore: { home: number; away: number };
     actualSpread: number;
@@ -43,7 +55,25 @@ interface GradedPrediction {
     updatedAt?: string;
 }
 
-const SPORTS_ORDER = ['ALL', 'NFL', 'NBA', 'MLB', 'UCL', 'EPL', 'NCAAM'] as const;
+function resolvePickTeam(p: GradedPrediction): { team: string; isHome: boolean; line: number } {
+    const cleaned = extractTeamNameFromPick(p.recommendedSide, p.homeTeam, p.awayTeam);
+    let team = cleaned;
+    if (!team) {
+        // Recover team side for legacy spread-only strings (e.g. "+0.5") from model vs market line
+        const mkt = Number(p.marketSpread);
+        const proj = Number(p.projectedSpread);
+        if (Number.isFinite(mkt) && Number.isFinite(proj) && mkt !== proj) {
+            team = proj < mkt ? p.homeTeam : p.awayTeam;
+        }
+    }
+    const isHome = Boolean(
+        team && p.homeTeam && team.toLowerCase() === p.homeTeam.toLowerCase()
+    );
+    const line = isHome ? p.marketSpread : -p.marketSpread;
+    return { team, isHome, line };
+}
+
+const SPORTS_ORDER = ['ALL', 'NFL', 'NBA', 'MLB', 'UCL', 'EPL'] as const;
 
 const NFL_TEAM_ABBR: Record<string, string> = {
     'arizona cardinals': 'ARI', 'atlanta falcons': 'ATL', 'baltimore ravens': 'BAL',
@@ -105,6 +135,7 @@ function isNoPlayPrediction(p: GradedPrediction): boolean {
 
 export default function AccuracyPage() {
     const { getTeamLogo } = useRetroLogos();
+    const { user, isLoading: isAuthLoading } = useProAccess();
     const [logoIndex, setLogoIndex] = useState<Map<string, string>>(new Map());
     const [predictions, setPredictions] = useState<GradedPrediction[]>([]);
     const [loading, setLoading] = useState(true);
@@ -130,42 +161,54 @@ export default function AccuracyPage() {
     }, []);
 
     useEffect(() => {
+        if (isAuthLoading) return;
         let cancelled = false;
         setLoading(true);
-        fetch('/api/accuracy-data?limit=500')
-            .then(res => {
+        (async () => {
+            try {
+                const token = user ? await user.getIdToken().catch(() => null) : null;
+                const headers: Record<string, string> = token
+                    ? { Authorization: `Bearer ${token}` }
+                    : {};
+                const res = await fetch('/api/accuracy-data?limit=1000', { headers });
                 if (!res.ok) throw new Error('Failed to fetch predictions');
-                return res.json();
-            })
-            .then(({ predictions: data }) => {
-                if (!cancelled) setPredictions((data || []) as GradedPrediction[]);
-            })
-            .catch(e => {
+                const { predictions: data } = await res.json();
+                if (!cancelled) {
+                    setPredictions(
+                        filterValidModelPredictions(
+                            dedupePredictions((data || []) as GradedPrediction[])
+                        )
+                    );
+                }
+            } catch (e) {
                 console.error('[AccuracyPage] fetch error:', e);
-            })
-            .finally(() => {
+            } finally {
                 if (!cancelled) setLoading(false);
-            });
+            }
+        })();
         return () => {
             cancelled = true;
         };
-    }, []);
+    }, [user, isAuthLoading]);
 
     const dateFilteredPredictions = useMemo(() => {
         const now = Date.now();
+        const epochStartMs = new Date(TRACK_RECORD_START_ISO).getTime();
         const fiveDaysAgo = now - 5 * 24 * 60 * 60 * 1000;
 
         return predictions.filter(p => {
+            const timeVal = p.startTime || p.snapshotTime || p.updatedAt;
+            if (!timeVal) return false;
+            const pTime = new Date(timeVal).getTime();
+            // Fresh Track Record policy: only include games from today (Dec 31, 2026 EST) onward
+            if (pTime < epochStartMs) return false;
+
             if (p.status === 'pending' && p.startTime) {
                 const timeUntil = new Date(p.startTime).getTime() - now;
                 if (timeUntil > 36 * 3600 * 1000) return false;
             }
 
-            const timeVal = p.startTime || p.snapshotTime || p.updatedAt;
-            if (!timeVal) return true;
-            const pTime = new Date(timeVal).getTime();
-
-            if (selectedDateFilter === 'LAST_5_DAYS') return pTime >= fiveDaysAgo;
+            if (selectedDateFilter === 'LAST_5_DAYS') return pTime >= Math.max(fiveDaysAgo, epochStartMs);
             if (selectedDateFilter === 'TODAY') return new Date(timeVal).toLocaleDateString('en-CA') === getTodayDateStr();
             if (selectedDateFilter === 'YESTERDAY') return new Date(timeVal).toLocaleDateString('en-CA') === getYesterdayDateStr();
             if (selectedDateFilter === 'RANGE' && dateRange?.from) {
@@ -192,7 +235,7 @@ export default function AccuracyPage() {
         return sportFilteredPredictions.filter(p => {
             const matchesSignal =
                 activeTab === 'ALL'
-                    ? true
+                    ? !isNoPlayPrediction(p)
                     : activeTab === 'NO PLAY'
                       ? isNoPlayPrediction(p)
                       : !isNoPlayPrediction(p) &&
@@ -242,22 +285,7 @@ export default function AccuracyPage() {
         };
     }, [filteredPredictions]);
 
-    const getMascot = (fullName: string) => {
-        if (!fullName) return '';
-        if (fullName.includes('Red Sox')) return 'Red Sox';
-        if (fullName.includes('White Sox')) return 'White Sox';
-        if (fullName.includes('Blue Jays')) return 'Blue Jays';
-        if (fullName.includes('Trail Blazers')) return 'Trail Blazers';
-        if (fullName.includes('Golden Knights')) return 'Golden Knights';
-        if (fullName.includes('Diamondbacks')) return 'D-Backs';
-        if (fullName.includes('Real Madrid')) return 'Real Madrid';
-        if (fullName.includes('Manchester City')) return 'Man City';
-        if (fullName.includes('Paris Saint-Germain')) return 'PSG';
-        if (fullName.includes('Borussia Dortmund')) return 'Dortmund';
-        if (fullName.includes('Aston Villa')) return 'Aston Villa';
-        const parts = fullName.trim().split(' ');
-        return parts[parts.length - 1];
-    };
+    const getMascot = (fullName: string, sport?: string) => formatPickDisplayTeam(fullName, sport);
 
     const getEdgeInfo = (p: GradedPrediction) => {
         const isMlb = p.sport?.toUpperCase() === 'MLB';
@@ -378,18 +406,13 @@ export default function AccuracyPage() {
 
                 <div className="grid grid-cols-3 gap-2 sm:gap-3 w-full lg:w-auto lg:min-w-[540px]">
                     {/* Card 1: Settled Games */}
-                    <div className="rounded-xl border border-slate-800/80 bg-[#0f161f] px-2.5 py-2.5 sm:px-4 sm:py-4 flex flex-col justify-between min-w-0 sm:min-h-[112px]">
+                    <div className="rounded-xl border border-slate-800/80 bg-[#0f161f] px-2.5 py-2.5 sm:px-4 sm:py-4 flex flex-col justify-center gap-1.5 min-w-0 sm:min-h-[112px]">
                         <div className="text-[9px] sm:text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate">
                             Settled
                             <span className="hidden sm:inline"> Games</span>
                         </div>
-                        <div className="mt-1 min-w-0">
-                            <div className="text-lg sm:text-3xl font-bold text-white tabular-nums leading-tight">
-                                {stats.total}
-                            </div>
-                            <div className="text-[10px] sm:text-[11px] text-slate-400 tabular-nums mt-1 truncate">
-                                {stats.breakdown || 'No picks'}
-                            </div>
+                        <div className="text-lg sm:text-3xl font-bold text-white tabular-nums leading-tight">
+                            {stats.total}
                         </div>
                     </div>
 
@@ -649,11 +672,10 @@ export default function AccuracyPage() {
                         {/* Mobile (< md): Clean stacked cards with zero horizontal overflow */}
                         <div className="md:hidden divide-y divide-slate-800/60">
                             {filteredPredictions.map(p => {
-                                const homeMascot = getMascot(p.homeTeam || '');
-                                const awayMascot = getMascot(p.awayTeam || '');
-                                const recMascot = getMascot(p.recommendedSide || '');
-                                const isHomePick = p.recommendedSide === p.homeTeam;
-                                const pickLine = isHomePick ? p.marketSpread : -p.marketSpread;
+                                const homeMascot = getMascot(p.homeTeam || '', p.sport);
+                                const awayMascot = getMascot(p.awayTeam || '', p.sport);
+                                const { team: recTeam, line: pickLine } = resolvePickTeam(p);
+                                const recMascot = getMascot(recTeam, p.sport);
                                 const edgeInfo = getEdgeInfo(p);
                                 const timeUntilStart = p.startTime ? new Date(p.startTime).getTime() - Date.now() : Infinity;
                                 const isLocked = timeUntilStart <= 15 * 60 * 1000;
@@ -661,6 +683,7 @@ export default function AccuracyPage() {
                                 const finalScore = formatFinalScore(p);
                                 const awayLogo = resolveLogo(p.awayTeam, p.sport);
                                 const homeLogo = resolveLogo(p.homeTeam, p.sport);
+                                const isInjuryUpdated = p.pickChangedReason === 'injury_update';
 
                                 return (
                                     <div key={p.id} className="px-3.5 py-3 space-y-2">
@@ -694,10 +717,18 @@ export default function AccuracyPage() {
                                             <div className="flex items-center gap-2 min-w-0 flex-wrap">
                                                 {!isNoPlay ? (
                                                     <span className="text-sm font-semibold text-white tabular-nums whitespace-nowrap">
-                                                        {recMascot || p.recommendedSide} {formatSpreadNum(pickLine)}
+                                                        {recMascot || recTeam} {formatSpreadNum(pickLine)}
                                                     </span>
                                                 ) : null}
                                                 {renderSignalPill(isNoPlay ? 'NO PLAY' : p.betSignal)}
+                                                {isInjuryUpdated && (
+                                                    <span
+                                                        title={p.pickChangeNote || 'Updated due to injury change'}
+                                                        className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-semibold uppercase tracking-wide bg-amber-500/15 border border-amber-400/40 text-amber-300"
+                                                    >
+                                                        Injury Update
+                                                    </span>
+                                                )}
                                             </div>
                                             {edgeInfo.diff > 0 && (
                                                 <span className="text-xs font-medium text-emerald-400 tabular-nums shrink-0">
@@ -705,6 +736,11 @@ export default function AccuracyPage() {
                                                 </span>
                                             )}
                                         </div>
+                                        {isInjuryUpdated && p.pickChangeNote && (
+                                            <p className="text-[10px] text-amber-300/90 leading-snug">
+                                                {p.pickChangeNote}
+                                            </p>
+                                        )}
 
                                         <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 tabular-nums">
                                             <span className="truncate">
@@ -724,25 +760,25 @@ export default function AccuracyPage() {
                         {/* Desktop (md+): Table or Cards */}
                         <div className="hidden md:block">
                             {viewMode === 'table' ? (
-                                <div className="overflow-x-auto">
-                                    <table className="w-full text-left border-collapse">
+                                <div className="overflow-x-hidden">
+                                    <table className="w-full text-left border-collapse table-auto">
                                         <thead>
                                             <tr className="border-b border-slate-800/80 bg-[#101823]/70 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
-                                                <th className="py-2.5 pl-5 pr-4">Matchup</th>
-                                                <th className="py-2.5 px-4">Pick &amp; Value</th>
-                                                <th className="py-2.5 px-4">Closing Line</th>
-                                                <th className="py-2.5 px-4">Model Proj</th>
-                                                <th className="py-2.5 px-4 text-right">Edge</th>
-                                                <th className="py-2.5 px-4 text-right">Final Score</th>
-                                                <th className="py-2.5 pl-4 pr-5 text-right">Result</th>
+                                                <th className="py-2.5 pl-4 pr-2">Matchup</th>
+                                                <th className="py-2.5 px-2">Pick &amp; Value</th>
+                                                <th className="py-2.5 px-2">Closing</th>
+                                                <th className="py-2.5 px-2">Model</th>
+                                                <th className="py-2.5 px-2 text-right">Edge</th>
+                                                <th className="py-2.5 px-2 text-right">Final</th>
+                                                <th className="py-2.5 pl-2 pr-4 text-right">Result</th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-slate-800/60">
                                             {filteredPredictions.map(p => {
-                                                const homeMascot = getMascot(p.homeTeam || '');
-                                                const recMascot = getMascot(p.recommendedSide || '');
-                                                const isHomePick = p.recommendedSide === p.homeTeam;
-                                                const pickLine = isHomePick ? p.marketSpread : -p.marketSpread;
+                                                const homeMascot = getMascot(p.homeTeam || '', p.sport);
+                                                const awayMascot = getMascot(p.awayTeam || '', p.sport);
+                                                const { team: recTeam, line: pickLine } = resolvePickTeam(p);
+                                                const recMascot = getMascot(recTeam, p.sport);
                                                 const edgeInfo = getEdgeInfo(p);
                                                 const timeUntilStart = p.startTime ? new Date(p.startTime).getTime() - Date.now() : Infinity;
                                                 const isLocked = timeUntilStart <= 15 * 60 * 1000;
@@ -750,39 +786,57 @@ export default function AccuracyPage() {
                                                 const finalScore = formatFinalScore(p);
                                                 const awayLogo = resolveLogo(p.awayTeam, p.sport);
                                                 const homeLogo = resolveLogo(p.homeTeam, p.sport);
+                                                const isInjuryUpdated = p.pickChangedReason === 'injury_update';
 
                                                 return (
                                                     <tr key={p.id} className="hover:bg-white/[0.02] transition-colors">
                                                         {/* Matchup */}
-                                                        <td className="py-3.5 pl-5 pr-4 align-middle whitespace-nowrap">
+                                                        <td className="py-3 pl-4 pr-2 align-middle min-w-0">
                                                             <div className="text-[11px] text-slate-500">
                                                                 <span className="font-medium uppercase">{p.sport || 'NFL'}</span>
                                                                 <span className="mx-1.5">·</span>
                                                                 <span>{formatGameDate(p.startTime)}</span>
                                                             </div>
-                                                            <div className="mt-0.5 flex items-center gap-1.5 text-sm text-slate-100">
+                                                            <div className="mt-0.5 flex items-center gap-1.5 text-[13px] text-slate-100 min-w-0">
                                                                 {awayLogo && (
                                                                     // eslint-disable-next-line @next/next/no-img-element
                                                                     <img src={awayLogo} alt="" className="w-4 h-4 object-contain shrink-0" />
                                                                 )}
-                                                                <span>{p.awayTeam}</span>
-                                                                <span className="text-slate-600 text-xs mx-0.5">@</span>
+                                                                <span className="xl:hidden truncate">{awayMascot || p.awayTeam}</span>
+                                                                <span className="hidden xl:inline truncate">{p.awayTeam}</span>
+                                                                <span className="text-slate-600 text-xs shrink-0">@</span>
                                                                 {homeLogo && (
                                                                     // eslint-disable-next-line @next/next/no-img-element
                                                                     <img src={homeLogo} alt="" className="w-4 h-4 object-contain shrink-0" />
                                                                 )}
-                                                                <span>{p.homeTeam}</span>
+                                                                <span className="xl:hidden truncate">{homeMascot || p.homeTeam}</span>
+                                                                <span className="hidden xl:inline truncate">{p.homeTeam}</span>
                                                             </div>
                                                         </td>
 
                                                         {/* Pick & Value */}
-                                                        <td className="py-3.5 px-4 align-middle whitespace-nowrap">
+                                                        <td className="py-3 px-2 align-middle whitespace-nowrap">
                                                             {!isNoPlay ? (
                                                                 <div className="space-y-1">
-                                                                    <div className="text-sm font-semibold text-white tabular-nums">
-                                                                        {recMascot || p.recommendedSide} {formatSpreadNum(pickLine)}
+                                                                    <div className="text-[13px] font-semibold text-white tabular-nums">
+                                                                        {recMascot || recTeam} {formatSpreadNum(pickLine)}
                                                                     </div>
-                                                                    <div>{renderSignalPill(p.betSignal)}</div>
+                                                                    <div className="flex items-center gap-1 flex-wrap">
+                                                                        {renderSignalPill(p.betSignal)}
+                                                                        {isInjuryUpdated && (
+                                                                            <span
+                                                                                title={p.pickChangeNote || 'Updated due to injury change'}
+                                                                                className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-semibold uppercase tracking-wide bg-amber-500/15 border border-amber-400/40 text-amber-300"
+                                                                            >
+                                                                                Injury Update
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                    {isInjuryUpdated && p.pickChangeNote && (
+                                                                        <div className="text-[10px] text-amber-300/85 max-w-[190px] truncate" title={p.pickChangeNote}>
+                                                                            {p.pickChangeNote}
+                                                                        </div>
+                                                                    )}
                                                                 </div>
                                                             ) : (
                                                                 renderSignalPill('NO PLAY')
@@ -790,17 +844,17 @@ export default function AccuracyPage() {
                                                         </td>
 
                                                         {/* Closing Line */}
-                                                        <td className="py-3.5 px-4 align-middle whitespace-nowrap text-xs text-slate-300 tabular-nums">
+                                                        <td className="py-3 px-2 align-middle whitespace-nowrap text-xs text-slate-300 tabular-nums">
                                                             {homeMascot} {formatSpreadNum(p.marketSpread)}
                                                         </td>
 
                                                         {/* Model Proj */}
-                                                        <td className="py-3.5 px-4 align-middle whitespace-nowrap text-xs text-slate-300 tabular-nums">
+                                                        <td className="py-3 px-2 align-middle whitespace-nowrap text-xs text-slate-300 tabular-nums">
                                                             {homeMascot} {formatSpreadNum(p.projectedSpread)}
                                                         </td>
 
                                                         {/* Edge */}
-                                                        <td className="py-3.5 px-4 align-middle whitespace-nowrap text-right text-xs font-medium tabular-nums">
+                                                        <td className="py-3 px-2 align-middle whitespace-nowrap text-right text-xs font-medium tabular-nums">
                                                             {edgeInfo.diff > 0 ? (
                                                                 <span className="text-emerald-400">
                                                                     +{edgeInfo.diff.toFixed(1)} {edgeInfo.unit}
@@ -811,12 +865,12 @@ export default function AccuracyPage() {
                                                         </td>
 
                                                         {/* Final Score */}
-                                                        <td className="py-3.5 px-4 align-middle whitespace-nowrap text-right text-xs text-slate-200 tabular-nums">
+                                                        <td className="py-3 px-2 align-middle whitespace-nowrap text-right text-xs text-slate-200 tabular-nums">
                                                             {finalScore || <span className="text-slate-600">—</span>}
                                                         </td>
 
                                                         {/* Result */}
-                                                        <td className="py-3.5 pl-4 pr-5 align-middle whitespace-nowrap text-right">
+                                                        <td className="py-3 pl-2 pr-4 align-middle whitespace-nowrap text-right">
                                                             {renderResultPill(p, isNoPlay, isLocked)}
                                                         </td>
                                                     </tr>
@@ -828,10 +882,9 @@ export default function AccuracyPage() {
                             ) : (
                                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 p-4">
                                     {filteredPredictions.map(p => {
-                                        const homeMascot = getMascot(p.homeTeam || '');
-                                        const recMascot = getMascot(p.recommendedSide || '');
-                                        const isHomePick = p.recommendedSide === p.homeTeam;
-                                        const pickLine = isHomePick ? p.marketSpread : -p.marketSpread;
+                                        const homeMascot = getMascot(p.homeTeam || '', p.sport);
+                                        const { team: recTeam, line: pickLine } = resolvePickTeam(p);
+                                        const recMascot = getMascot(recTeam, p.sport);
                                         const edgeInfo = getEdgeInfo(p);
                                         const timeUntilStart = p.startTime ? new Date(p.startTime).getTime() - Date.now() : Infinity;
                                         const isLocked = timeUntilStart <= 15 * 60 * 1000;
@@ -839,6 +892,7 @@ export default function AccuracyPage() {
                                         const finalScore = formatFinalScore(p);
                                         const awayLogo = resolveLogo(p.awayTeam, p.sport);
                                         const homeLogo = resolveLogo(p.homeTeam, p.sport);
+                                        const isInjuryUpdated = p.pickChangedReason === 'injury_update';
 
                                         return (
                                             <div
@@ -868,14 +922,29 @@ export default function AccuracyPage() {
                                                     <span className="truncate">{p.homeTeam}</span>
                                                 </div>
 
-                                                <div className="flex items-center justify-between gap-2">
+                                                <div className="flex items-center justify-between gap-2 flex-wrap">
                                                     <div className="text-sm font-semibold text-white tabular-nums">
                                                         {!isNoPlay
-                                                            ? `${recMascot || p.recommendedSide} ${formatSpreadNum(pickLine)}`
+                                                            ? `${recMascot || recTeam} ${formatSpreadNum(pickLine)}`
                                                             : 'No Pick'}
                                                     </div>
-                                                    {renderSignalPill(p.betSignal)}
+                                                    <div className="flex items-center gap-1.5">
+                                                        {renderSignalPill(p.betSignal)}
+                                                        {isInjuryUpdated && (
+                                                            <span
+                                                                title={p.pickChangeNote || 'Updated due to injury change'}
+                                                                className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-semibold uppercase tracking-wide bg-amber-500/15 border border-amber-400/40 text-amber-300"
+                                                            >
+                                                                Injury Update
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                 </div>
+                                                {isInjuryUpdated && p.pickChangeNote && (
+                                                    <div className="text-[10px] text-amber-300/85">
+                                                        {p.pickChangeNote}
+                                                    </div>
+                                                )}
 
                                                 <div className="pt-2 border-t border-slate-800/70 flex items-center justify-between gap-2 text-[11px] tabular-nums">
                                                     <span className="text-slate-400">

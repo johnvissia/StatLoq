@@ -5,7 +5,7 @@ import { ShieldCheck, AlertCircle } from 'lucide-react';
 
 export function FooterDisclaimer() {
   return (
-    <footer className="mt-16 border-t border-slate-800/80 bg-slate-950/80 backdrop-blur-xl text-slate-400 text-xs pt-8 pb-24 md:py-8 px-4 md:px-6">
+    <footer className="hidden md:block mt-16 border-t border-slate-800/80 bg-slate-950/80 backdrop-blur-xl text-slate-400 text-xs pt-8 pb-24 md:py-8 px-4 md:px-6">
       <div className="max-w-[1400px] mx-auto space-y-5">
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-b border-slate-800/60 pb-5">
           <div className="flex flex-wrap items-center gap-2">

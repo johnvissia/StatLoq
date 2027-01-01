@@ -10,7 +10,13 @@ import { DailyGame } from '@/lib/types';
 export const dynamic = 'force-dynamic';
 
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
-let cachedModelData: { expiresAt: number; dailyGames: any[]; predictions: any[]; cachedAt: string; source: string } | null = null;
+const GLOBAL_MODEL_DATA_CACHE_KEY = '__statloqModelDataCache__';
+function getCachedModelData(): { expiresAt: number; dailyGames: any[]; predictions: any[]; cachedAt: string; source: string } | null {
+    return (globalThis as any)[GLOBAL_MODEL_DATA_CACHE_KEY] || null;
+}
+function setCachedModelData(val: { expiresAt: number; dailyGames: any[]; predictions: any[]; cachedAt: string; source: string } | null) {
+    (globalThis as any)[GLOBAL_MODEL_DATA_CACHE_KEY] = val;
+}
 let inFlight: Promise<{ dailyGames: any[]; predictions: any[]; cachedAt: string; source: string }> | null = null;
 
 async function loadModelData() {
@@ -104,6 +110,7 @@ export async function GET(request: NextRequest) {
         }
 
         const now = Date.now();
+        const cachedModelData = getCachedModelData();
         if (cachedModelData && cachedModelData.expiresAt > now) {
             return NextResponse.json(
                 {
@@ -133,7 +140,7 @@ export async function GET(request: NextRequest) {
         if (!inFlight) {
             inFlight = loadModelData()
                 .then(data => {
-                    cachedModelData = { ...data, expiresAt: Date.now() + CACHE_TTL_MS };
+                    setCachedModelData({ ...data, expiresAt: Date.now() + CACHE_TTL_MS });
                     return data;
                 })
                 .finally(() => {

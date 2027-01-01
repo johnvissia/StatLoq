@@ -1,14 +1,21 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
-import { Crown, X, CreditCard, Gift, Loader2 } from 'lucide-react';
+import { Crown, X, CreditCard, Gift, Loader2, ExternalLink } from 'lucide-react';
 import { useUser } from '@/firebase';
 import { useToast } from '@/hooks/use-toast';
 
 interface ProUpgradeModalProps {
   isOpen: boolean;
   onClose: () => void;
+}
+
+function createIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID().replace(/-/g, '');
+  }
+  return `${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
 }
 
 export function ProUpgradeModal({ isOpen, onClose }: ProUpgradeModalProps) {
@@ -18,16 +25,56 @@ export function ProUpgradeModal({ isOpen, onClose }: ProUpgradeModalProps) {
   const [paymentMethod, setPaymentMethod] = useState<'card' | 'code'>('card');
   const [promoCode, setPromoCode] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
+  const checkoutKeyRef = useRef<string | null>(null);
 
   if (!isOpen) return null;
 
-  const handleUpgrade = async () => {
+  const handleStripeCheckout = async () => {
+    if (!user) {
+      toast({ title: 'Sign In Required', description: 'Please sign in before upgrading.', variant: 'destructive' });
+      return;
+    }
+
+    setIsProcessing(true);
+    if (!checkoutKeyRef.current) {
+      checkoutKeyRef.current = createIdempotencyKey();
+    }
+
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch('/api/stripe/checkout', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`,
+        },
+        body: JSON.stringify({ idempotencyKey: checkoutKeyRef.current }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.url) {
+        throw new Error(data.error || 'Could not start Stripe Checkout.');
+      }
+
+      window.location.assign(data.url);
+    } catch (error: any) {
+      console.error('Stripe checkout error:', error);
+      toast({
+        title: 'Checkout Unavailable',
+        description: error.message || 'Unable to start checkout. Please try again.',
+        variant: 'destructive',
+      });
+      setIsProcessing(false);
+    }
+  };
+
+  const handlePromoUpgrade = async () => {
     if (!user) {
       toast({ title: 'Error', description: 'You must be logged in to upgrade.', variant: 'destructive' });
       return;
     }
 
-    if (paymentMethod === 'code' && !promoCode.trim()) {
+    if (!promoCode.trim()) {
       toast({ title: 'Missing Code', description: 'Please enter a promo code.', variant: 'destructive' });
       return;
     }
@@ -40,13 +87,13 @@ export function ProUpgradeModal({ isOpen, onClose }: ProUpgradeModalProps) {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
+          'Authorization': `Bearer ${token}`,
         },
         body: JSON.stringify({
           action: 'upgrade',
-          paymentMethod,
-          promoCode: promoCode.trim()
-        })
+          paymentMethod: 'code',
+          promoCode: promoCode.trim(),
+        }),
       });
 
       const data = await res.json();
@@ -54,17 +101,29 @@ export function ProUpgradeModal({ isOpen, onClose }: ProUpgradeModalProps) {
         throw new Error(data.error || 'Upgrade failed.');
       }
 
-      toast({ 
-        title: 'Upgrade Successful!', 
-        description: data.message || 'Welcome to Stat Elite. All pro features are now unlocked.' 
+      toast({
+        title: 'Upgrade Successful!',
+        description: data.message || 'Welcome to Stat Elite. All pro features are now unlocked.',
       });
       onClose();
       window.location.reload();
     } catch (error: any) {
       console.error('Upgrade error:', error);
-      toast({ title: 'Upgrade Failed', description: error.message || 'An error occurred during upgrade.', variant: 'destructive' });
+      toast({
+        title: 'Upgrade Failed',
+        description: error.message || 'An error occurred during upgrade.',
+        variant: 'destructive',
+      });
     } finally {
       setIsProcessing(false);
+    }
+  };
+
+  const handleUpgrade = () => {
+    if (paymentMethod === 'card') {
+      void handleStripeCheckout();
+    } else {
+      void handlePromoUpgrade();
     }
   };
 
@@ -72,7 +131,7 @@ export function ProUpgradeModal({ isOpen, onClose }: ProUpgradeModalProps) {
     <DialogPrimitive.Root
       open={isOpen}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !isProcessing) onClose();
       }}
     >
       <DialogPrimitive.Portal>
@@ -82,7 +141,8 @@ export function ProUpgradeModal({ isOpen, onClose }: ProUpgradeModalProps) {
         >
           <DialogPrimitive.Close
             aria-label="Close"
-            className="absolute top-4 right-4 z-10 flex h-8 w-8 items-center justify-center rounded-full text-slate-400 hover:bg-white/10 hover:text-white transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
+            disabled={isProcessing}
+            className="absolute top-4 right-4 z-10 flex h-8 w-8 items-center justify-center rounded-full text-slate-400 hover:bg-white/10 hover:text-white transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500/50 disabled:opacity-50"
           >
             <X className="w-5 h-5" />
           </DialogPrimitive.Close>
@@ -100,85 +160,77 @@ export function ProUpgradeModal({ isOpen, onClose }: ProUpgradeModalProps) {
             </DialogPrimitive.Description>
           </div>
 
-        {/* Content */}
-        <div className="p-6 space-y-6">
-          <div className="flex bg-slate-900 rounded-lg p-1 border border-slate-800">
-            <button 
-              onClick={() => setPaymentMethod('card')}
-              className={`flex-1 flex items-center justify-center gap-2 py-2 text-sm font-bold rounded-md transition-all ${paymentMethod === 'card' ? 'bg-emerald-600 text-white shadow-lg' : 'text-slate-400 hover:text-white'}`}
-            >
-              <CreditCard className="w-4 h-4" /> Credit Card
-            </button>
-            <button 
-              onClick={() => setPaymentMethod('code')}
-              className={`flex-1 flex items-center justify-center gap-2 py-2 text-sm font-bold rounded-md transition-all ${paymentMethod === 'code' ? 'bg-emerald-600 text-white shadow-lg' : 'text-slate-400 hover:text-white'}`}
-            >
-              <Gift className="w-4 h-4" /> Promo Code
-            </button>
-          </div>
+          {/* Content */}
+          <div className="p-6 space-y-6">
+            <div className="flex bg-slate-900 rounded-lg p-1 border border-slate-800">
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('card')}
+                className={`flex-1 flex items-center justify-center gap-2 py-2 text-sm font-bold rounded-md transition-all ${paymentMethod === 'card' ? 'bg-emerald-600 text-white shadow-lg' : 'text-slate-400 hover:text-white'}`}
+              >
+                <CreditCard className="w-4 h-4" /> Card / Stripe
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('code')}
+                className={`flex-1 flex items-center justify-center gap-2 py-2 text-sm font-bold rounded-md transition-all ${paymentMethod === 'code' ? 'bg-emerald-600 text-white shadow-lg' : 'text-slate-400 hover:text-white'}`}
+              >
+                <Gift className="w-4 h-4" /> Promo Code
+              </button>
+            </div>
 
-          {paymentMethod === 'card' ? (
-            <div className="space-y-4">
-              <div className="flex justify-between items-center bg-slate-900/50 p-3 rounded-lg border border-slate-800">
-                <span className="text-slate-300 font-semibold">One-time payment</span>
-                <span className="text-xl font-black text-white">$11.99</span>
+            {paymentMethod === 'card' ? (
+              <div className="space-y-4">
+                <div className="flex justify-between items-center bg-slate-900/50 p-4 rounded-xl border border-slate-800">
+                  <div>
+                    <span className="text-white font-bold block">Monthly Membership</span>
+                    <span className="text-xs text-slate-400">Billed monthly · Cancel anytime</span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-xl font-black text-white">$11.99</span>
+                    <span className="text-xs text-slate-400">/mo</span>
+                  </div>
+                </div>
+                <p className="text-xs text-slate-400 text-center leading-relaxed">
+                  You&apos;ll be redirected to Stripe&apos;s secure checkout to enter your payment details and any Stripe promo code. Manage or cancel anytime from Settings.
+                </p>
               </div>
-              <div className="space-y-3 opacity-60">
-                <input
-                  type="text"
-                  disabled
-                  readOnly
-                  placeholder="Card Number"
-                  className="w-full bg-slate-900 border border-slate-800 rounded-lg px-4 py-3 text-slate-400 cursor-not-allowed"
-                />
-                <div className="flex gap-3">
+            ) : (
+              <div className="space-y-4">
+                <div className="bg-slate-900/50 p-4 rounded-lg border border-slate-800 text-center">
+                  <p className="text-slate-400 text-sm mb-3">Enter your Stat Elite activation code below.</p>
                   <input
                     type="text"
-                    disabled
-                    readOnly
-                    placeholder="MM/YY"
-                    className="w-1/2 bg-slate-900 border border-slate-800 rounded-lg px-4 py-3 text-slate-400 cursor-not-allowed"
-                  />
-                  <input
-                    type="text"
-                    disabled
-                    readOnly
-                    placeholder="CVC"
-                    className="w-1/2 bg-slate-900 border border-slate-800 rounded-lg px-4 py-3 text-slate-400 cursor-not-allowed"
+                    value={promoCode}
+                    onChange={(e) => setPromoCode(e.target.value)}
+                    placeholder="ENTER PROMO CODE"
+                    className="w-full bg-slate-900 border border-slate-800 rounded-lg px-4 py-3 text-white font-mono text-center uppercase focus:outline-none focus:border-emerald-500 transition-colors"
                   />
                 </div>
               </div>
-              <p className="text-xs text-slate-400 text-center">
-                Card payments are coming soon. Please use a promo code to activate Stat Elite.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              <div className="bg-slate-900/50 p-4 rounded-lg border border-slate-800 text-center">
-                <p className="text-slate-400 text-sm mb-3">Enter your Stat Elite activation code below.</p>
-                <input 
-                  type="text" 
-                  value={promoCode}
-                  onChange={(e) => setPromoCode(e.target.value)}
-                  placeholder="ENTER PROMO CODE" 
-                  className="w-full bg-slate-900 border border-slate-800 rounded-lg px-4 py-3 text-white font-mono text-center uppercase focus:outline-none focus:border-emerald-500 transition-colors"
-                />
-              </div>
-            </div>
-          )}
-
-          <button 
-            onClick={handleUpgrade}
-            disabled={isProcessing || paymentMethod === 'card'}
-            className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black py-4 px-4 rounded-xl transition-all shadow-[0_0_20px_rgba(16,185,129,0.3)] flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-emerald-500"
-          >
-            {isProcessing ? (
-              <><Loader2 className="w-5 h-5 animate-spin" /> Processing...</>
-            ) : (
-              paymentMethod === 'card' ? 'Pay $11.99 & Upgrade (Coming Soon)' : 'Apply Code & Upgrade'
             )}
-          </button>
-        </div>
+
+            <button
+              type="button"
+              onClick={handleUpgrade}
+              disabled={isProcessing}
+              className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black py-4 px-4 rounded-xl transition-all shadow-[0_0_20px_rgba(16,185,129,0.3)] flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isProcessing ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  {paymentMethod === 'card' ? 'Redirecting to Stripe...' : 'Processing...'}
+                </>
+              ) : paymentMethod === 'card' ? (
+                <>
+                  Subscribe · $11.99/mo
+                  <ExternalLink className="w-4 h-4" />
+                </>
+              ) : (
+                'Apply Code & Upgrade'
+              )}
+            </button>
+          </div>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

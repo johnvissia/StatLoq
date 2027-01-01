@@ -7,6 +7,7 @@ import { fetchEspnSchedule } from '@/lib/espn';
 import { SoccerInsightsModal } from '@/components/dashboard/SoccerInsightsModal';
 import { ProLockGate } from '@/components/shared/ProLockGate';
 import { useProAccess } from '@/hooks/use-pro-access';
+import { selectPreferredSpreadFromBookmakers } from '@/lib/preferred-odds';
 
 interface SoccerPrediction {
   homeTeam: string;
@@ -322,16 +323,12 @@ export default function ChampionsLeaguePage() {
               });
 
               let spreadParam = '';
-              if (dg?.bookmakerOdds?.[0]) {
-                try {
-                  const bookmaker = JSON.parse(dg.bookmakerOdds[0]);
-                  const sm = bookmaker.markets?.find((m: any) => m.key === 'spreads');
-                  const pt = sm?.outcomes?.find((o: any) => {
-                    const on = (o.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-                    return on.includes(hNorm) || hNorm.includes(on);
-                  })?.point;
-                  if (typeof pt === 'number') spreadParam = `&marketSpread=${pt}`;
-                } catch { }
+              const preferredSpread = selectPreferredSpreadFromBookmakers(
+                dg?.bookmakerOdds,
+                game.homeTeam.name
+              );
+              if (preferredSpread) {
+                spreadParam = `&marketSpread=${preferredSpread.points}`;
               }
 
               const res = await fetch(

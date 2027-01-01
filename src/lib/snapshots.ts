@@ -1,4 +1,5 @@
 import { db } from '@/lib/firebase';
+import { dedupePredictions } from '@/lib/prediction-lock';
 import {
   assertFirestoreBudget,
   canSpendFirestore,
@@ -262,7 +263,7 @@ export async function publishModelPredictionsSnapshot() {
   const snap = await db.collection('model_predictions').orderBy('startTime', 'desc').limit(1000).get();
   recordFirestoreUsage({ reads: Math.max(1, snap.size), source: 'snapshot:publish:model_predictions' });
 
-  let predictions = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  let predictions = dedupePredictions(snap.docs.map(d => ({ id: d.id, ...d.data() })));
 
   // Keep under Firestore's 1 MB document limit even as history grows
   while (predictions.length > 50) {

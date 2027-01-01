@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { updateRestDoc, resilientGetCollection } from '@/lib/firestore-rest';
 import { verifyApiAuth } from '@/lib/api-auth';
+import { mergePredictionWithLock } from '@/lib/prediction-lock';
+import { selectPreferredSpreadFromBookmakers } from '@/lib/preferred-odds';
 
 export const dynamic = 'force-dynamic';
 
@@ -82,7 +84,19 @@ export async function POST(request: NextRequest) {
 
         const events = Array.from(eventsMap.values());
         const calculatedFixtures: any[] = [];
-        const dailyGames = await resilientGetCollection<any>('daily_games', 3000).catch(() => []);
+        const [dailyGames, existingPredictions] = await Promise.all([
+            resilientGetCollection<any>('daily_games', 3000).catch(() => []),
+            resilientGetCollection<any>('model_predictions', 3000).catch(() => []),
+        ]);
+        const existingByGameId = new Map<string, any>();
+        for (const p of existingPredictions) {
+            const gid = String(p.gameId || p.id || '').replace(/^[A-Z]+_/, '').trim();
+            if (!gid) continue;
+            const prev = existingByGameId.get(gid);
+            if (!prev || (!/^[A-Z]+_/.test(String(p.id)) && /^[A-Z]+_/.test(String(prev.id)))) {
+                existingByGameId.set(gid, p);
+            }
+        }
 
         for (const event of events) {
             const eventTime = new Date(event.date).getTime();
@@ -149,24 +163,10 @@ export async function POST(request: NextRequest) {
             let marketSpread: number | null = null;
             let spreadSource = 'Consensus Handicap';
 
-            if (dg?.bookmakerOdds) {
-                for (const bkStr of dg.bookmakerOdds) {
-                    try {
-                        const bm = typeof bkStr === 'string' ? JSON.parse(bkStr) : bkStr;
-                        const sm = bm.markets?.find((m: any) => m.key === 'spreads');
-                        if (sm?.outcomes) {
-                            const outcome = sm.outcomes.find((o: any) => {
-                                const on = (o.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-                                return on.includes(hNorm) || hNorm.includes(on);
-                            });
-                            if (outcome && typeof outcome.point === 'number') {
-                                marketSpread = outcome.point;
-                                spreadSource = bm.title || 'Market';
-                                break;
-                            }
-                        }
-                    } catch { }
-                }
+            const preferredSpread = selectPreferredSpreadFromBookmakers(dg?.bookmakerOdds, homeTeam);
+            if (preferredSpread) {
+                marketSpread = preferredSpread.points;
+                spreadSource = preferredSpread.source;
             }
 
             if (marketSpread === null) {
@@ -209,9 +209,11 @@ export async function POST(request: NextRequest) {
             else if (absEdge >= 0.70 && coverProb >= 55) signal = 'STRONG VALUE';
             else if (absEdge >= 0.35 && coverProb >= 52.5) signal = 'PLAYABLE';
 
-            const predRecord = {
-                id: `EPL_${event.id}`,
-                gameId: event.id,
+            const existing = existingByGameId.get(String(event.id));
+            const canonicalDocId = existing?.id || String(event.id);
+            const rawPredRecord = {
+                id: canonicalDocId,
+                gameId: String(event.id),
                 sport: 'EPL',
                 homeTeam,
                 awayTeam,
@@ -232,11 +234,18 @@ export async function POST(request: NextRequest) {
                 updatedAt: new Date().toISOString()
             };
 
+            const { record: predRecord } = mergePredictionWithLock(
+                existing,
+                rawPredRecord,
+                new Date().toISOString()
+            );
+
             calculatedFixtures.push(predRecord);
 
-            // Persist to model_predictions for tracking
+            // Persist to canonical model_predictions document without duplicating or overwriting locked picks
             try {
-                await updateRestDoc('model_predictions', `EPL_${event.id}`, predRecord);
+                await updateRestDoc('model_predictions', canonicalDocId, predRecord);
+                existingByGameId.set(String(event.id), predRecord);
             } catch (err) {
                 console.warn(`[run-epl-engine] Firestore write warning for ${event.id}:`, err);
             }

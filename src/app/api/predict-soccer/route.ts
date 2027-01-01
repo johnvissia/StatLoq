@@ -4,6 +4,7 @@ import { getRestCollectionDocs } from '@/lib/firestore-rest';
 import { readSnapshot } from '@/lib/snapshots';
 import type { DashboardPayload } from '@/lib/dashboard-cache';
 import { checkProOrInternal, proRequiredResponse } from '@/lib/server-pro';
+import { selectPreferredSpreadFromBookmakers } from '@/lib/preferred-odds';
 
 export const dynamic = 'force-dynamic';
 
@@ -451,18 +452,8 @@ async function findMarketSpreadFromDailyGames(home: string, away: string): Promi
       const match = (dHome.includes(homeNorm) || homeNorm.includes(dHome)) &&
                     (dAway.includes(awayNorm) || awayNorm.includes(dAway));
       if (match && d.bookmakerOdds && d.bookmakerOdds.length > 0) {
-        for (const bo of d.bookmakerOdds) {
-          try {
-            const bm = typeof bo === 'string' ? JSON.parse(bo) : bo;
-            const sm = bm.markets?.find((m: any) => m.key === 'spreads');
-            if (sm && sm.outcomes) {
-              const homeOutcome = sm.outcomes.find((o: any) => norm(o.name).includes(homeNorm) || homeNorm.includes(norm(o.name)));
-              if (homeOutcome && typeof homeOutcome.point === 'number') {
-                return homeOutcome.point;
-              }
-            }
-          } catch { }
-        }
+        const preferred = selectPreferredSpreadFromBookmakers(d.bookmakerOdds, d.homeTeam || home);
+        if (preferred) return preferred.points;
       }
     }
   } catch { }

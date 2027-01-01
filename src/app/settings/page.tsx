@@ -143,6 +143,68 @@ export default function SettingsPage() {
     }
   }, [user, userProfile]);
 
+  useEffect(() => {
+    if (!user || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const billing = params.get('billing');
+    const sessionId = params.get('session_id');
+    if (!billing) return;
+
+    const cleanUrl = () => {
+      window.history.replaceState({}, '', window.location.pathname);
+    };
+
+    if (billing === 'canceled') {
+      toast({
+        title: 'Checkout Canceled',
+        description: 'No payment was charged. You can upgrade anytime.',
+      });
+      cleanUrl();
+      return;
+    }
+
+    if (billing === 'success' && sessionId) {
+      let cancelled = false;
+      (async () => {
+        try {
+          const token = await user.getIdToken();
+          const res = await fetch(
+            `/api/stripe/session?session_id=${encodeURIComponent(sessionId)}`,
+            { headers: { Authorization: `Bearer ${token}` } }
+          );
+          const data = await res.json().catch(() => ({}));
+          if (cancelled) return;
+          if (!res.ok) {
+            throw new Error(data.error || 'Could not confirm checkout status.');
+          }
+          if (data.isActive) {
+            toast({
+              title: 'Welcome to Stat Elite!',
+              description: 'Your Stripe subscription is active. All Pro models are now unlocked.',
+            });
+          } else {
+            toast({
+              title: 'Payment Processing',
+              description: `Subscription status: ${data.subscriptionStatus || data.paymentStatus || 'pending'}. Access activates automatically once Stripe confirms payment.`,
+            });
+          }
+        } catch (err: any) {
+          if (cancelled) return;
+          toast({
+            variant: 'destructive',
+            title: 'Verification Pending',
+            description: err?.message || 'Stripe is still confirming your payment.',
+          });
+        } finally {
+          if (!cancelled) cleanUrl();
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [user, toast]);
+
   const handleToggleRealMoneyMode = () => {
     const nextMode = !isRealMoneyMode;
     toggleAppRealMoneyMode();
@@ -812,6 +874,7 @@ export default function SettingsPage() {
         onClose={() => setIsUpgradeModalOpen(false)}
         isPro={isPro}
         membershipTier={membershipTier}
+        userProfile={userProfile}
       />
     </div>
   );

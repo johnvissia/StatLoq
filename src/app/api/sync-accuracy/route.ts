@@ -8,6 +8,13 @@ import {
     resilientUpdateDoc,
     resilientSetDoc
 } from '@/lib/firestore-rest';
+import {
+    buildInjuryFingerprint,
+    buildInjurySnapshot,
+    extractTeamNameFromPick,
+    mergePredictionWithLock,
+} from '@/lib/prediction-lock';
+import { selectPreferredSpreadFromBookmakers } from '@/lib/preferred-odds';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -122,7 +129,16 @@ export async function GET(request: NextRequest) {
         }
 
         const pendingPredictions = allPredictions.filter(p => p.status === 'pending');
-        const knownGameIds = new Set(allPredictions.map(p => p.gameId || p.id));
+        const existingByGameId = new Map<string, any>();
+        for (const p of allPredictions) {
+            const gid = String(p.gameId || p.id || '').replace(/^[A-Z]+_/, '').trim();
+            if (!gid) continue;
+            const prev = existingByGameId.get(gid);
+            if (!prev || (!/^[A-Z]+_/.test(String(p.id)) && /^[A-Z]+_/.test(String(prev.id)))) {
+                existingByGameId.set(gid, p);
+            }
+        }
+        const knownGameIds = new Set(existingByGameId.keys());
 
         // 3. Snapshot Upcoming Games (within 15m window before start)
         for (const game of allGames) {
@@ -131,12 +147,14 @@ export async function GET(request: NextRequest) {
             const hName = normalizeTeamName(game.homeTeam.name);
             const aName = normalizeTeamName(game.awayTeam.name);
 
-            // Accuracy predictions are locked at 15 minutes before game start.
-            const isRelevantForSnapshot = timeUntilStart <= 15 * 60 * 1000 && timeUntilStart >= 0 && game.statusState !== 'in' && game.statusState !== 'post';
+            // Put picks into Track Record immediately once a real line exists within 36 hours;
+            // freeze the closing line & pick at 15 minutes before game start.
+            const shouldFreezeNow = timeUntilStart <= 15 * 60 * 1000;
+            const isRelevantForSnapshot = timeUntilStart <= 36 * 60 * 1000 && timeUntilStart >= 0 && game.statusState !== 'in' && game.statusState !== 'post';
 
             // If prediction already exists in Firestore but is not frozen yet, freeze it as soon as we enter the window or start
             if ((timeUntilStart <= 15 * 60 * 1000 || game.statusState === 'in') && game.statusState !== 'post') {
-                const existingPred = allPredictions.find(p => (p.gameId || p.id) === game.id);
+                const existingPred = existingByGameId.get(String(game.id));
                 if (existingPred && !existingPred.isFrozen && existingPred.status === 'pending') {
                     console.log(`[sync-accuracy] Freezing existing prediction for ${game.sport}: ${aName} @ ${hName}`);
                     await resilientUpdateDoc('model_predictions', existingPred.id || game.id, {
@@ -148,7 +166,7 @@ export async function GET(request: NextRequest) {
                 }
             }
 
-            if (isRelevantForSnapshot && !knownGameIds.has(game.id)) {
+            if (isRelevantForSnapshot && !knownGameIds.has(String(game.id))) {
                 const dg = dailyGames.find(d =>
                     normalizeTeamName(d.homeTeam) === hName &&
                     normalizeTeamName(d.awayTeam) === aName
@@ -157,23 +175,10 @@ export async function GET(request: NextRequest) {
                 let spreadPoints = 0;
                 let spreadSource = 'none';
 
-                if (dg?.bookmakerOdds) {
-                    for (const bkStr of dg.bookmakerOdds) {
-                        try {
-                            const bookmaker = JSON.parse(bkStr);
-                            const sm = bookmaker.markets?.find((m: any) => m.key === 'spreads');
-                            if (sm) {
-                                const outcome = sm.outcomes?.find((o: any) => normalizeTeamName(o.name) === hName);
-                                if (outcome && outcome.point !== undefined) {
-                                    if (outcome.point !== 0 || spreadPoints === 0) {
-                                        spreadPoints = outcome.point;
-                                        spreadSource = bookmaker.title || 'Odds API';
-                                        if (spreadPoints !== 0) break;
-                                    }
-                                }
-                            }
-                        } catch (e) { }
-                    }
+                const preferredSpread = selectPreferredSpreadFromBookmakers(dg?.bookmakerOdds, game.homeTeam.name);
+                if (preferredSpread) {
+                    spreadPoints = preferredSpread.points;
+                    spreadSource = preferredSpread.source;
                 }
 
                 if (spreadSource === 'none' && spreadPoints === 0) {
@@ -204,38 +209,68 @@ export async function GET(request: NextRequest) {
                     const predRes = await fetch(`${baseUrl}${endpoint}`, { headers: internalHeaders });
                     const predJson = await predRes.json();
 
-                    const prediction = predJson.prediction || (predJson.modelPick ? {
-                        projectedSpread: -(predJson.predictedMargin ?? 0),
-                        zScore: predJson.zScore ?? 0,
-                        betSignal: predJson.betSignal ?? 'No Play',
-                        recommendedSide: predJson.modelPick
-                    } : null);
+                    const rawRecSide =
+                        predJson.prediction?.recommendedSide ??
+                        predJson.recommendedSide ??
+                        predJson.modelPick ??
+                        null;
+                    const cleanRecSide = extractTeamNameFromPick(
+                        rawRecSide,
+                        game.homeTeam.name,
+                        game.awayTeam.name
+                    );
+                    const prediction = predJson.prediction
+                        ? {
+                              ...predJson.prediction,
+                              recommendedSide: cleanRecSide || null,
+                          }
+                        : (rawRecSide !== null || predJson.modelPick ? {
+                              projectedSpread: predJson.projectedSpread ?? -(predJson.predictedMargin ?? 0),
+                              zScore: predJson.zScore ?? 0,
+                              betSignal: predJson.betSignal ?? 'No Play',
+                              recommendedSide: cleanRecSide || null,
+                          } : null);
 
                     if (predRes.ok && prediction) {
-                        const predData = {
-                            gameId: game.id,
-                            sport: game.sport,
-                            homeTeam: game.homeTeam.name,
-                            awayTeam: game.awayTeam.name,
-                            startTime: game.startTime,
-                            snapshotTime: now.toISOString(),
-                            marketSpread: spreadPoints,
-                            spreadSource: spreadSource,
-                            projectedSpread: prediction.projectedSpread,
-                            zScore: prediction.zScore,
-                            betSignal: prediction.betSignal,
-                            recommendedSide: prediction.recommendedSide,
-                            status: 'pending',
-                            isFrozen: true,
-                            frozenAt: now.toISOString(),
-                            actualScore: null,
-                            correct: null
-                        };
+                        const injurySnapshot = buildInjurySnapshot(
+                            predJson.injuries,
+                            game.homeTeam.name,
+                            game.awayTeam.name
+                        );
+                        const injuryFingerprint = buildInjuryFingerprint(injurySnapshot);
+                        const { record: predData } = mergePredictionWithLock(
+                            existingByGameId.get(String(game.id)),
+                            {
+                                id: game.id,
+                                gameId: game.id,
+                                sport: game.sport,
+                                homeTeam: game.homeTeam.name,
+                                awayTeam: game.awayTeam.name,
+                                startTime: game.startTime,
+                                snapshotTime: now.toISOString(),
+                                marketSpread: spreadPoints,
+                                spreadSource: spreadSource,
+                                projectedSpread: prediction.projectedSpread,
+                                zScore: prediction.zScore,
+                                betSignal: prediction.betSignal,
+                                recommendedSide: prediction.recommendedSide,
+                                injurySnapshot,
+                                injuryFingerprint,
+                                status: 'pending',
+                                isFrozen: shouldFreezeNow,
+                                frozenAt: shouldFreezeNow ? now.toISOString() : null,
+                                actualScore: null,
+                                correct: null
+                            },
+                            now.toISOString()
+                        );
 
-                        await resilientSetDoc('model_predictions', game.id, predData);
+                        const targetDocId = predData.id || game.id;
+                        await resilientSetDoc('model_predictions', targetDocId, predData);
                         results.snapshots.push(`${game.sport}: ${aName} @ ${hName} (Line: ${spreadPoints})`);
-                        knownGameIds.add(game.id);
-                        pendingPredictions.push({ ...predData, id: game.id });
+                        knownGameIds.add(String(game.id));
+                        existingByGameId.set(String(game.id), predData);
+                        pendingPredictions.push({ ...predData, id: targetDocId });
                     }
                 } catch (e: any) {
                     results.errors.push(`Prediction failed for ${game.id}: ${e.message}`);

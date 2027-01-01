@@ -1,5 +1,6 @@
 import type { Game } from '@/lib/types';
 import { normalizeTeamName } from '@/lib/team-names';
+import { selectPreferredSportsbookOdds } from '@/lib/preferred-odds';
 
 export interface LiveModelPrediction {
   recommendedSide: string | null;
@@ -31,6 +32,14 @@ export function getModelEndpoint(sport: string): string | null {
 }
 
 export function getGameMarketSpread(game: Game): number {
+  const preferredBook =
+    Array.isArray(game.allOdds) && game.allOdds.length > 0
+      ? selectPreferredSportsbookOdds(game.allOdds)
+      : undefined;
+  const preferredPts = preferredBook?.odds?.spread?.points;
+  if (typeof preferredPts === 'number' && Number.isFinite(preferredPts) && Math.abs(preferredPts) <= 50) {
+    return preferredPts;
+  }
   const pts = game.odds?.spread?.points;
   return typeof pts === 'number' && Number.isFinite(pts) && Math.abs(pts) <= 50 ? pts : 0;
 }
@@ -77,8 +86,9 @@ function normalizeEndpointResponse(
   const zScore = Number(inner.zScore ?? json?.zScore ?? 0);
   const betSignal = String(inner.betSignal ?? json?.betSignal ?? 'No Play');
   const rawRec = inner.recommendedSide ?? json?.recommendedSide ?? json?.modelPick ?? null;
+  const sigUpper = betSignal.trim().toUpperCase();
   const recommendedSide =
-    typeof rawRec === 'string' && rawRec.trim() && betSignal.trim().toUpperCase() !== 'NO PLAY'
+    typeof rawRec === 'string' && rawRec.trim() && sigUpper !== 'NO PLAY' && sigUpper !== 'PASS' && sigUpper !== 'NONE'
       ? rawRec.trim()
       : null;
 

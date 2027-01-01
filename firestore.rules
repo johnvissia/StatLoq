@@ -101,6 +101,15 @@ service cloud.firestore {
     match /promoCodes/{codeId} {
       allow get, list, write: if isAdmin();
     }
+
+    // Stripe webhook idempotency & operation records: server/Admin SDK only
+    match /stripe_events/{eventId} {
+      allow get, list, write: if isAdmin();
+    }
+
+    match /stripe_operations/{opId} {
+      allow get, list, write: if isAdmin();
+    }
     
     // ------------------------------------------------------------------------
     // User-Specific Collections
@@ -109,7 +118,7 @@ service cloud.firestore {
     /**
      * @description Controls access to user profile documents.
      * Users can create and read their own profile, and update general preferences.
-     * Client cannot spoof `isPro`, `membershipTier`, `lastCoinCollection`, or inflate `balance`.
+     * Client cannot spoof `isPro`, `membershipTier`, `lastCoinCollection`, Stripe billing fields, or inflate `balance`.
      * @path /users/{userId}
      */
     match /users/{userId} {
@@ -118,10 +127,11 @@ service cloud.firestore {
         && request.resource.data.uid == userId
         && (!('isPro' in request.resource.data) || request.resource.data.isPro == false)
         && (!('membershipTier' in request.resource.data) || request.resource.data.membershipTier == 'Free Tier')
+        && !request.resource.data.keys().hasAny(['proSource', 'stripeCustomerId', 'stripeSubscriptionId', 'stripePriceId', 'subscriptionStatus', 'currentPeriodEnd', 'cancelAtPeriodEnd', 'lastInvoiceStatus'])
         && (!('balance' in request.resource.data) || (request.resource.data.balance is number && request.resource.data.balance >= 0 && request.resource.data.balance <= 100))
       ) || isAdmin();
       allow update: if (isOwner(userId)
-        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'isPro', 'membershipTier', 'lastCoinCollection']))
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'isPro', 'membershipTier', 'lastCoinCollection', 'proSource', 'stripeCustomerId', 'stripeSubscriptionId', 'stripePriceId', 'subscriptionStatus', 'currentPeriodEnd', 'cancelAtPeriodEnd', 'lastInvoiceStatus']))
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['balance']) || (request.resource.data.balance is number && request.resource.data.balance >= 0 && request.resource.data.balance <= resource.data.balance))
       ) || isAdmin();
       allow list, delete: if isAdmin();

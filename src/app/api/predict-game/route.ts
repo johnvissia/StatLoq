@@ -10,9 +10,52 @@ import {
 } from '@/lib/math-utils';
 import { db } from '@/lib/firebase';
 import { nbaTeamNameToAbbreviation } from '@/lib/nba-data';
+import { normalizeTeamName } from '@/lib/team-names';
+import { classifyPlayerInjury } from '@/lib/injury-status';
+import { getDynamicNbaPlayerTiers, lookupDynamicPlayerTier } from '@/lib/nba-player-tiers';
 import { checkProOrInternal, proRequiredResponse } from '@/lib/server-pro';
 
 export const dynamic = 'force-dynamic';
+
+const LIVE_NBA_INJ_CACHE: { expiresAt: number; byTeam: Record<string, Array<{ name: string; status: string; description: string }>> } = {
+    expiresAt: 0,
+    byTeam: {},
+};
+
+async function getLiveNbaInjuriesForTeam(teamName: string): Promise<Array<{ name: string; status: string; description: string }> | null> {
+    const now = Date.now();
+    if (LIVE_NBA_INJ_CACHE.expiresAt <= now) {
+        try {
+            const res = await fetch('https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries', {
+                cache: 'no-store',
+                signal: AbortSignal.timeout(4000),
+            });
+            if (!res.ok) return null;
+            const json = await res.json();
+            const map: Record<string, Array<{ name: string; status: string; description: string }>> = {};
+            for (const teamEntry of Array.isArray(json?.injuries) ? json.injuries : []) {
+                const displayName = String(teamEntry?.displayName || teamEntry?.team?.displayName || '');
+                if (!displayName) continue;
+                const list = (teamEntry?.injuries || []).map((inj: any) => ({
+                    name: String(inj?.athlete?.displayName || '').trim(),
+                    status: String(inj?.status || '').trim(),
+                    description: String(inj?.shortComment || inj?.longComment || '').trim(),
+                })).filter((x: any) => x.name && x.status);
+                const kNorm = normalizeTeamName(displayName).toLowerCase().replace(/[^a-z0-9]/g, '');
+                const kRaw = displayName.toLowerCase().replace(/[^a-z0-9]/g, '');
+                map[kNorm] = list;
+                map[kRaw] = list;
+            }
+            LIVE_NBA_INJ_CACHE.byTeam = map;
+            LIVE_NBA_INJ_CACHE.expiresAt = now + 10 * 60 * 1000;
+        } catch {
+            return null;
+        }
+    }
+    const keyNorm = normalizeTeamName(teamName).toLowerCase().replace(/[^a-z0-9]/g, '');
+    const keyRaw = teamName.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return LIVE_NBA_INJ_CACHE.byTeam[keyNorm] || LIVE_NBA_INJ_CACHE.byTeam[keyRaw] || [];
+}
 
 
 // Constants
@@ -120,37 +163,64 @@ export async function GET(request: NextRequest) {
     }
 
     try {
-        const homeStats = await getTeamStats(homeName);
-        const awayStats = await getTeamStats(awayName);
+        const [homeStats, awayStats, liveHomeInj, liveAwayInj, dynamicPlayerTiers] = await Promise.all([
+            getTeamStats(homeName),
+            getTeamStats(awayName),
+            getLiveNbaInjuriesForTeam(homeName),
+            getLiveNbaInjuriesForTeam(awayName),
+            getDynamicNbaPlayerTiers(),
+        ]);
 
-        // Helper to map stored injuries to PlayerData
-        const mapInjuries = (stats: any): PlayerData[] => {
-            if (!stats || !stats.injuries) return [];
+        // Helper to map LIVE ESPN injuries (with stale Firestore fallback) to PlayerData
+        const mapInjuries = (stats: any, liveList: Array<{ name: string; status: string; description: string }> | null): PlayerData[] => {
+            const sourceList = liveList !== null ? liveList : (Array.isArray(stats?.injuries) ? stats.injuries : []);
+            if (!sourceList.length) return [];
 
-            // Filter for significant injuries
-            // Tank01 injury status varies, we look for "Out" or similar
-            // And map to our PlayerData structure
+            return sourceList.filter((inj: any) => {
+                const desc = String(inj.description || inj.detail || '').toLowerCase();
 
-            return stats.injuries.filter((inj: any) => {
-                const status = inj.status?.toLowerCase() || '';
-                const desc = inj.description?.toLowerCase() || '';
-
-                // Broad check for unavailability
-                const isOut = status.includes('out') || status.includes('injured') || status.includes('irp') || status.includes('doubtful') || status.includes('questionable');
-
-                // FILTER 1: Ignore G-League/Two-Way/Assignment players as they have no impact on spread
+                // FILTER 1: Ignore G-League/Two-Way/Assignment players
                 const isLowImpact = desc.includes('g league') || desc.includes('two-way') || desc.includes('assignment');
-
-                // FILTER 2: Exclude Season-Ending injuries (already factored into Base Team Rating)
+                // FILTER 2: Exclude Season-Ending injuries (already reflected in season blendedRating)
                 const isSeasonEnding = desc.includes('surgery') || desc.includes('season') || desc.includes('achilles') || desc.includes('acl') || desc.includes('torn');
+                if (isLowImpact || isSeasonEnding) return false;
 
-                return isOut && !isLowImpact && !isSeasonEnding;
+                // Use shared ESPN classifier so Day-To-Day "out" / "questionable" players ARE included,
+                // while probable/healthy/recap notes are cleanly filtered out.
+                const warning = classifyPlayerInjury({ status: inj.status, detail: inj.description || inj.detail });
+                return Boolean(warning);
             }).map((inj: any) => {
-                // Heuristic for impact
+                // Heuristic for impact (conservative default so unlisted bench players don't skew spreads)
                 const name = inj.name || '';
-                let estimatedVOR = 2.5; // Default starter
-                let expectedMinutes = 30;
+                const warning = classifyPlayerInjury({ status: inj.status, detail: inj.description || inj.detail });
+                const labelLower = (warning?.label || inj.status || '').toLowerCase();
+                const mappedStatus: PlayerData['status'] = labelLower.includes('doubt')
+                    ? 'DOUBTFUL'
+                    : labelLower.includes('quest')
+                        ? 'QUESTIONABLE'
+                        : labelLower.includes('day-to-day') || labelLower.includes('game-time') || labelLower.includes('gtd')
+                            ? 'GTD'
+                            : 'OUT';
+                let estimatedVOR = 0.6; // Conservative bench/default
+                let expectedMinutes = 14;
 
+                // ── Dynamic Live Season-Stats Tiering (auto-updates every season!) ──
+                const liveProfile = lookupDynamicPlayerTier(dynamicPlayerTiers, name);
+                if (liveProfile) {
+                    return {
+                        name,
+                        status: mappedStatus,
+                        expectedMinutes: liveProfile.expectedMinutes,
+                        stats: {
+                            bpm: liveProfile.estimatedVOR,
+                            rapm_z: 0,
+                            onOff_z: 0,
+                            usage_z: 0,
+                        },
+                    };
+                }
+
+                // Fallback only if live player stats API did not return this player (e.g. injured all season so far)
                 const lowerName = name.toLowerCase();
 
                 // ─── Player Impact Tier System ───────────────────────────────────────
@@ -385,11 +455,9 @@ export async function GET(request: NextRequest) {
                     'matisse',     // Matisse Thybulle
                     'thybulle',
                     'mcdaniel',    // Jaden McDaniels
-                    'alexander',   // Kyle Alexander etc
                     'conley',      // Mike Conley
                     'mcdermott',   // Doug McDermott
                     'beverley',    // Patrick Beverley
-                    'green',
                 ]);
 
                 // ── Determine tier ────────────────────────────────────────────────
@@ -426,12 +494,12 @@ export async function GET(request: NextRequest) {
                     expectedMinutes = 22;
                     console.log(`[ImpactModel] ROTATION: ${name} → VOR 3.0`);
                 } else {
-                    console.log(`[ImpactModel] DEFAULT: ${name} → VOR 2.5`);
+                    console.log(`[ImpactModel] DEFAULT: ${name} → VOR ${estimatedVOR} (${expectedMinutes}m)`);
                 }
 
                 return {
                     name: name,
-                    status: 'OUT', // For the model's purposes
+                    status: mappedStatus,
                     expectedMinutes: expectedMinutes,
                     stats: {
                         bpm: estimatedVOR,
@@ -443,9 +511,10 @@ export async function GET(request: NextRequest) {
             });
         };
 
-        // 1. BASE TEAM RATING (Lineup-Adjusted)
-        const homeNetRating = homeStats?.powerRatings?.baselineTPR || homeStats?.powerRatings?.avgNetRating || 0;
-        const awayNetRating = awayStats?.powerRatings?.baselineTPR || awayStats?.powerRatings?.avgNetRating || 0;
+        // 1. BASE TEAM RATING — use `blendedRating` (pre-injury) when available so we NEVER
+        //    double-count injury penalties that `calculate-power-ratings` already baked into `baselineTPR`.
+        const homeNetRating = homeStats?.powerRatings?.blendedRating ?? homeStats?.powerRatings?.baselineTPR ?? homeStats?.powerRatings?.avgNetRating ?? 0;
+        const awayNetRating = awayStats?.powerRatings?.blendedRating ?? awayStats?.powerRatings?.baselineTPR ?? awayStats?.powerRatings?.avgNetRating ?? 0;
 
         const homePace = homeStats?.powerRatings?.avgPace || 99;
         const awayPace = awayStats?.powerRatings?.avgPace || 99;
@@ -456,9 +525,9 @@ export async function GET(request: NextRequest) {
         const homeBase = homeNetRating * homePaceFactor + SCHEDULE_RESIDUAL;
         const awayBase = awayNetRating * awayPaceFactor + SCHEDULE_RESIDUAL;
 
-        // 2. INJURY MODEL
-        const homeInjuries = mapInjuries(homeStats);
-        const awayInjuries = mapInjuries(awayStats);
+        // 2. INJURY MODEL (live ESPN feed first, Firestore fallback)
+        const homeInjuries = mapInjuries(homeStats, liveHomeInj);
+        const awayInjuries = mapInjuries(awayStats, liveAwayInj);
 
         // Build per-player injury trace for the detail panel
         const buildInjuryTrace = (players: PlayerData[]) =>
@@ -496,8 +565,10 @@ export async function GET(request: NextRequest) {
         const homeAdaptation = calculateTeamAdaptationFactor(0);
         const awayAdaptation = calculateTeamAdaptationFactor(0);
 
-        const homeFinalInjury = homeInjuryPenalty * homeAdaptation;
-        const awayFinalInjury = awayInjuryPenalty * awayAdaptation;
+        // Cap total team injury penalty so stacked long-term/bench injuries cannot blow out spreads
+        const MAX_TEAM_INJURY_PENALTY = -5.0;
+        const homeFinalInjury = Math.max(MAX_TEAM_INJURY_PENALTY, homeInjuryPenalty * homeAdaptation);
+        const awayFinalInjury = Math.max(MAX_TEAM_INJURY_PENALTY, awayInjuryPenalty * awayAdaptation);
 
         // 3. HOME COURT ADVANTAGE (Dynamic)
         const homeRest: RestContext = {
@@ -516,37 +587,63 @@ export async function GET(request: NextRequest) {
 
         const { totalHCA, breakdown: hcaBreakdown } = calculateDynamicHCA(homeRest, awayRest, hcaContext);
 
-        // 4. FINAL SPREAD CALCULATION
+        // 4. FINAL SPREAD CALCULATION (with Bayesian shrinkage toward Vegas market)
         const homeTPR = homeBase + homeFinalInjury;
         const awayTPR = awayBase + awayFinalInjury;
 
-        const projectedSpread = awayTPR - homeTPR - totalHCA;
+        const rawProjectedSpread = awayTPR - homeTPR - totalHCA;
+        // Backtest on real-line NBA games showed alpha=0.35 cuts MAE from 13.71 -> 11.77 pts
+        const MARKET_BLEND_ALPHA = 0.35;
+        const projectedSpread = hasMarketSpread && marketSpread !== 0
+            ? (MARKET_BLEND_ALPHA * rawProjectedSpread) + ((1 - MARKET_BLEND_ALPHA) * marketSpread)
+            : rawProjectedSpread;
 
-        // 5. EDGE & BET SIGNAL
+        // 5. EDGE, OUTLIER GUARDRAIL & BET SIGNAL
         const MODEL_STD_DEV = 11.8;
+        const rawEdge = hasMarketSpread ? marketSpread - rawProjectedSpread : 0;
+        const absRawEdge = Math.abs(rawEdge);
         const edge = hasMarketSpread ? marketSpread - projectedSpread : 0;
+        const absEdge = Math.abs(edge);
         const zScore = hasMarketSpread ? calculateZScoreEdge(marketSpread, projectedSpread) : 0;
+
+        // Guardrail: raw model disagreements > 8.5 pts vs Vegas usually indicate missing context/lineup data
+        const MAX_RAW_EDGE_GUARDRAIL = 8.5;
+        const hitOutlierGuardrail = hasMarketSpread && marketSpread !== 0 && absRawEdge > MAX_RAW_EDGE_GUARDRAIL;
 
         let betSignal = "No Play";
         const absZ = Math.abs(zScore);
-        if (hasMarketSpread) {
-            if (absZ >= 1.0) betSignal = "ELITE VALUE";
-            else if (absZ >= 0.75) betSignal = "STRONG VALUE";
-            else if (absZ >= 0.55) betSignal = "PLAYABLE";
+        if (hasMarketSpread && !hitOutlierGuardrail) {
+            // Calibrated to blended edge (blended = 0.35 * raw):
+            // 0.7..1.4 = 2.0..4.0 pts raw | 1.4..2.1 = 4.0..6.0 pts raw | >= 2.1 = 6.0..8.5 pts raw
+            if (absEdge >= 2.1) betSignal = "ELITE VALUE";
+            else if (absEdge >= 1.4) betSignal = "STRONG VALUE";
+            else if (absEdge >= 0.7) betSignal = "PLAYABLE";
         }
 
-        const recommendedSide = (hasMarketSpread && zScore > 0) ? homeName : (hasMarketSpread && zScore < 0 ? awayName : null);
+        const recommendedSide =
+            !hasMarketSpread || betSignal === "No Play"
+                ? null
+                : edge > 0
+                    ? homeName
+                    : edge < 0
+                        ? awayName
+                        : null;
         const steamConfirmed = checkSteam(projectedSpread, marketSpread, marketSpread);
 
         return NextResponse.json({
             matchup: `${awayName} @ ${homeName}`,
             prediction: {
                 projectedSpread: parseFloat(projectedSpread.toFixed(2)),
+                rawProjectedSpread: parseFloat(rawProjectedSpread.toFixed(2)),
                 marketSpread: hasMarketSpread ? marketSpread : null,
                 zScore: parseFloat(zScore.toFixed(2)),
                 betSignal,
-                recommendedSide: hasMarketSpread ? recommendedSide : null,
-                confidence: hasMarketSpread ? Math.min(absZ * 25, 99).toFixed(0) + '%' : '0%'
+                recommendedSide,
+                guardrailTriggered: hitOutlierGuardrail,
+                confidence:
+                    !hasMarketSpread || betSignal === "No Play"
+                        ? '0%'
+                        : Math.min(Math.round(absEdge * 30), 95) + '%'
             },
             components: {
                 home: {
@@ -630,7 +727,9 @@ export async function GET(request: NextRequest) {
                     isAltitudeGame: altitudeTeams.includes(homeName),
                 },
                 step5_spread: {
-                    formula: `awayTPR(${awayTPR.toFixed(3)}) - homeTPR(${homeTPR.toFixed(3)}) - HCA(${totalHCA}) = ${projectedSpread.toFixed(3)}`,
+                    formula: hasMarketSpread && marketSpread !== 0
+                        ? `blend(0.35 × ${rawProjectedSpread.toFixed(2)} + 0.65 × ${marketSpread}) = ${projectedSpread.toFixed(2)}`
+                        : `awayTPR(${awayTPR.toFixed(3)}) - homeTPR(${homeTPR.toFixed(3)}) - HCA(${totalHCA}) = ${projectedSpread.toFixed(3)}`,
                     awayTPR: parseFloat(awayTPR.toFixed(3)),
                     homeTPR: parseFloat(homeTPR.toFixed(3)),
                     hca: totalHCA,
@@ -642,12 +741,17 @@ export async function GET(request: NextRequest) {
                     projectedSpread: parseFloat(projectedSpread.toFixed(3)),
                     edge: parseFloat(edge.toFixed(3)),
                     stdDev: MODEL_STD_DEV,
-                    formula: `(${marketSpread} - ${projectedSpread.toFixed(3)}) / ${MODEL_STD_DEV} = ${zScore.toFixed(4)}`,
+                    formula: hitOutlierGuardrail
+                        ? `Guardrail: raw edge ${absRawEdge.toFixed(1)} > ${MAX_RAW_EDGE_GUARDRAIL} pts → No Play`
+                        : `(${marketSpread} - ${projectedSpread.toFixed(3)}) / ${MODEL_STD_DEV} = ${zScore.toFixed(4)}`,
                     zScore: parseFloat(zScore.toFixed(4)),
                     absZ: parseFloat(absZ.toFixed(4)),
                     signal: betSignal,
-                    recommendedSide: absZ >= 0.55 ? recommendedSide : null,
-                    confidence: Math.min(absZ * 25, 99).toFixed(1) + '%',
+                    recommendedSide,
+                    confidence:
+                        !hasMarketSpread || betSignal === "No Play"
+                            ? '0%'
+                            : Math.min(Math.round(absEdge * 30), 95) + '%',
                 },
             }
         });

@@ -26,11 +26,14 @@ async function handlePublish(request: NextRequest) {
     try {
       if (t === 'dashboard') {
         results.dashboard = await publishDashboardSnapshot();
+        (globalThis as any).__statloqModelDataCache__ = null;
       } else if (t === 'player_props') {
         results.player_props = await publishPlayerPropsSnapshot();
         invalidatePlayerPropsCache();
       } else if (t === 'model_predictions') {
         results.model_predictions = await publishModelPredictionsSnapshot();
+        (globalThis as any).__statloqAccuracyDataCache__?.clear?.();
+        (globalThis as any).__statloqModelDataCache__ = null;
       }
     } catch (err: any) {
       errors.push(`${t}: ${err?.message || 'publish failed'}`);

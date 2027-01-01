@@ -133,6 +133,14 @@ export interface UserProfile {
   preferences?: BettingPreferences;
   isPro?: boolean;
   membershipTier?: string;
+  proSource?: 'stripe' | 'promo';
+  stripeCustomerId?: string;
+  stripeSubscriptionId?: string;
+  stripePriceId?: string;
+  subscriptionStatus?: string;
+  currentPeriodEnd?: string | null;
+  cancelAtPeriodEnd?: boolean;
+  lastInvoiceStatus?: string | null;
 }
 
 export interface UserBet {

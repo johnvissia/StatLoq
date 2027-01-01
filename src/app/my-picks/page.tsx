@@ -17,11 +17,14 @@ import {
   isGamePickLiveLost,
   type TicketLiveProgress,
   type TicketLiveGameScore,
+  type TicketGameLogoInfo,
 } from '@/components/bets/bet-ticket';
 import type { Game, ParlayLeg } from '@/lib/types';
 import type { PlayerMeta } from '@/lib/prop-shared';
+import { normalizeLogoKey } from '@/lib/prop-shared';
 import { normalizePlayerName } from '@/lib/prop-utils';
 import { normalizeTeamName } from '@/lib/team-names';
+import { fetchAllTeamLogos } from '@/lib/espn';
 import { useToast } from '@/hooks/use-toast';
 
 import { cn } from '@/lib/utils';
@@ -32,6 +35,34 @@ function normMatchKey(name?: string): string {
   return normalizeTeamName(name || '')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
+}
+
+function findMatchingDashboardGame(
+  games: Game[],
+  item: { gameId?: string; espnEventId?: string; sport?: string; matchup?: string }
+): Game | undefined {
+  let match = games.find(
+    g =>
+      (item.espnEventId && g.id === item.espnEventId) ||
+      (item.gameId && (g.id === item.gameId || g.oddsApiId === item.gameId))
+  );
+  if (!match && item.matchup) {
+    const parts = item.matchup.split(/\s+(?:@|vs\.?|v\.?)\s+/i);
+    if (parts.length === 2) {
+      const aKey = normMatchKey(parts[0]);
+      const hKey = normMatchKey(parts[1]);
+      match = games.find(g => {
+        if (item.sport && g.sport.toUpperCase() !== item.sport.toUpperCase()) return false;
+        const ga = normMatchKey(g.awayTeam?.name);
+        const gh = normMatchKey(g.homeTeam?.name);
+        return (
+          (ga === aKey && gh === hKey) ||
+          ((ga.includes(aKey) || aKey.includes(ga)) && (gh.includes(hKey) || hKey.includes(gh)))
+        );
+      });
+    }
+  }
+  return match;
 }
 
 function getShortScoreTeamLabel(fullName: string): string {
@@ -59,6 +90,8 @@ export default function MyPicksPage() {
   const [isCheckingResults, setIsCheckingResults] = useState(false);
   const [liveProgress, setLiveProgress] = useState<Record<string, TicketLiveProgress>>({});
   const [liveScores, setLiveScores] = useState<Record<string, TicketLiveGameScore>>({});
+  const [gameLogos, setGameLogos] = useState<Record<string, TicketGameLogoInfo>>({});
+  const [teamLogoIndex, setTeamLogoIndex] = useState<Map<string, string>>(() => new Map());
   const [playerJerseys, setPlayerJerseys] = useState<Record<string, PlayerMeta>>({});
   const [activeTab, setActiveTab] = useState<'active' | 'closed'>('active');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -337,6 +370,101 @@ export default function MyPicksPage() {
     [liveGameItems]
   );
 
+  // All non-prop legs on the visible day (for team logo lookup across pending, live, and settled bets)
+  const nonPropGameItems = useMemo(() => {
+    if (modeBets.length === 0) return [];
+    const items: Array<{
+      key: string;
+      gameId?: string;
+      espnEventId?: string;
+      sport?: string;
+      matchup?: string;
+    }> = [];
+
+    for (const bet of modeBets) {
+      if (bet.betType === 'parlay' && Array.isArray(bet.legs)) {
+        bet.legs.forEach((leg, idx) => {
+          if (leg.betType === 'player_prop') return;
+          items.push({
+            key: `${bet.id}:${idx}`,
+            gameId: leg.gameId,
+            espnEventId: leg.espnEventId,
+            sport: leg.sport || bet.sport,
+            matchup: leg.matchup,
+          });
+        });
+      } else if (bet.betType !== 'player_prop') {
+        items.push({
+          key: `${bet.id}:0`,
+          gameId: bet.gameId,
+          espnEventId: bet.espnEventId,
+          sport: bet.sport,
+          matchup: bet.matchup,
+        });
+      }
+    }
+
+    return items;
+  }, [modeBets]);
+
+  const nonPropGameKeysSig = useMemo(
+    () => nonPropGameItems.map(i => i.key).sort().join('|'),
+    [nonPropGameItems]
+  );
+
+  // Load league-wide team logo index once when any non-prop bet is visible (cached 24h in espn.ts)
+  useEffect(() => {
+    if (!nonPropGameKeysSig) return;
+    let active = true;
+    fetchAllTeamLogos()
+      .then(logosMap => {
+        if (!active || !logosMap) return;
+        const idx = new Map<string, string>();
+        for (const [name, url] of Object.entries(logosMap)) {
+          if (url) idx.set(normalizeLogoKey(name), url);
+        }
+        setTeamLogoIndex(idx);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [nonPropGameKeysSig]);
+
+  // Fetch /api/dashboard once when non-prop bets exist to get exact ESPN game logos (0 Firestore reads)
+  useEffect(() => {
+    if (!nonPropGameKeysSig || nonPropGameItems.length === 0) {
+      setGameLogos({});
+      return;
+    }
+    let active = true;
+    fetch('/api/dashboard')
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (!active || !Array.isArray(d?.games)) return;
+        const games: Game[] = d.games;
+        const next: Record<string, TicketGameLogoInfo> = {};
+
+        for (const item of nonPropGameItems) {
+          const match = findMatchingDashboardGame(games, item);
+          if (!match) continue;
+          next[item.key] = {
+            awayName: match.awayTeam?.name,
+            homeName: match.homeTeam?.name,
+            awayLogo: match.awayTeam?.logo || undefined,
+            homeLogo: match.homeTeam?.logo || undefined,
+          };
+        }
+
+        setGameLogos(next);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nonPropGameKeysSig]);
+
   // Poll /api/dashboard every 30s for live scores on started pending game picks (0 Firestore reads)
   useEffect(() => {
     if (!liveGameKeysSig || liveGameItems.length === 0) {
@@ -355,28 +483,7 @@ export default function MyPicksPage() {
           const next: Record<string, TicketLiveGameScore> = {};
 
           for (const item of liveGameItems) {
-            let match = games.find(
-              g =>
-                (item.espnEventId && g.id === item.espnEventId) ||
-                (item.gameId && (g.id === item.gameId || g.oddsApiId === item.gameId))
-            );
-            if (!match && item.matchup) {
-              const parts = item.matchup.split(/\s+@\s+|\s+vs\.?\s+/i);
-              if (parts.length === 2) {
-                const aKey = normMatchKey(parts[0]);
-                const hKey = normMatchKey(parts[1]);
-                match = games.find(g => {
-                  if (item.sport && g.sport.toUpperCase() !== item.sport.toUpperCase()) return false;
-                  const ga = normMatchKey(g.awayTeam?.name);
-                  const gh = normMatchKey(g.homeTeam?.name);
-                  return (
-                    (ga === aKey && gh === hKey) ||
-                    ((ga.includes(aKey) || aKey.includes(ga)) && (gh.includes(hKey) || hKey.includes(gh)))
-                  );
-                });
-              }
-            }
-
+            const match = findMatchingDashboardGame(games, item);
             if (!match || !match.liveScore) continue;
             const isLive = match.statusState === 'in';
             const isFinal = match.statusState === 'post' || Boolean(match.completed);
@@ -385,6 +492,8 @@ export default function MyPicksPage() {
             next[item.key] = {
               awayName: match.awayTeam.name,
               homeName: match.homeTeam.name,
+              awayLogo: match.awayTeam.logo || undefined,
+              homeLogo: match.homeTeam.logo || undefined,
               awayLabel: getShortScoreTeamLabel(match.awayTeam.name),
               homeLabel: getShortScoreTeamLabel(match.homeTeam.name),
               awayScore: match.liveScore.away,
@@ -879,6 +988,8 @@ export default function MyPicksPage() {
                   liveProgress={liveProgress}
                   liveScores={liveScores}
                   playerJerseys={playerJerseys}
+                  teamLogoIndex={teamLogoIndex}
+                  gameLogos={gameLogos}
                   onDelete={handleDeleteBet}
                 />
             ))

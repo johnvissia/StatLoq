@@ -16,13 +16,20 @@ import { normalizeTeamName } from '@/lib/team-names';
 import { nbaTeamNameToAbbreviation } from '@/lib/nba-data';
 import { nflTeamNameToAbbreviation } from '@/lib/nfl-data';
 import { fetchLiveModelPrediction } from '@/lib/model-predictions-client';
+import {
+  buildInjuryFingerprint,
+  buildInjurySnapshot,
+  dedupePredictions,
+  mergePredictionWithLock,
+} from '@/lib/prediction-lock';
+import { selectPreferredSportsbookOdds, selectPreferredSpreadFromBookmakers } from '@/lib/preferred-odds';
 import { GameDetailSheet } from '@/components/dashboard/GameDetailSheet';
 import { ProLockGate } from '@/components/shared/ProLockGate';
 import { useProAccess } from '@/hooks/use-pro-access';
 import { useBetSlip } from '@/context/BetSlipContext';
 import { useToast } from '@/hooks/use-toast';
 
-type SupportedSport = 'NFL' | 'NBA' | 'MLB' | 'NCAAM' | 'UCL' | 'EPL' | 'NHL';
+type SupportedSport = 'ALL' | 'NFL' | 'NBA' | 'MLB' | 'UCL' | 'EPL';
 
 interface InjuryItem {
   name: string;
@@ -36,12 +43,38 @@ interface PredictionResult {
   prediction: any;
 }
 
-const sportsList: SupportedSport[] = ['NFL', 'NBA', 'MLB', 'NCAAM', 'UCL', 'EPL', 'NHL'];
+const sportsList: SupportedSport[] = ['ALL', 'NFL', 'NBA', 'MLB', 'UCL', 'EPL'];
+const ALL_ACTIVE_SPORTS = ['NFL', 'NBA', 'MLB', 'UCL', 'EPL'] as const;
+
+function getPointsEdge(item: PredictionResult): number | null {
+  const pred = item.prediction?.prediction || {};
+  const marketSpread = pred.marketSpread;
+  const projectedSpread = pred.projectedSpread;
+  if (
+    marketSpread === null ||
+    marketSpread === undefined ||
+    !Number.isFinite(Number(marketSpread)) ||
+    projectedSpread === null ||
+    projectedSpread === undefined ||
+    !Number.isFinite(Number(projectedSpread))
+  ) {
+    return null;
+  }
+  return Math.abs(Number(marketSpread) - Number(projectedSpread));
+}
 
 function normTeamKey(name: string): string {
   return normalizeTeamName(name || '')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
+}
+
+function matchesTeamName(rec?: string | null, team?: string | null): boolean {
+  if (!rec || !team) return false;
+  const r = normTeamKey(rec);
+  const t = normTeamKey(team);
+  if (!r || !t) return false;
+  return r === t || r.includes(t) || t.includes(r);
 }
 
 function getTeamAbbrShort(name: string): string {
@@ -142,7 +175,7 @@ function ModelPageContent() {
   const searchParams = useSearchParams();
   const sportQuery = searchParams?.get('sport')?.toUpperCase() as SupportedSport | undefined;
   const initialSport: SupportedSport =
-    sportQuery && sportsList.includes(sportQuery) ? sportQuery : 'NFL';
+    sportQuery && sportsList.includes(sportQuery) ? sportQuery : 'ALL';
 
   const { addPick, picks } = useBetSlip();
   const { toast } = useToast();
@@ -185,35 +218,49 @@ function ModelPageContent() {
       setExpandedGameId(null);
       setExpandedInjuriesIds(new Set());
 
-      if (selectedSport === 'NHL') {
-        setLoading(false);
-        return;
-      }
-
       try {
         const token = user ? await user.getIdToken().catch(() => null) : null;
         const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
-        const [dashRes, modelDataRes, injuriesRes] = await Promise.all([
+        const injurySportsToFetch =
+          selectedSport === 'ALL'
+            ? ['NFL', 'NBA', 'MLB']
+            : ['NBA', 'NFL', 'MLB', 'NHL'].includes(selectedSport)
+              ? [selectedSport]
+              : [];
+
+        const [dashRes, modelDataRes, ...injuryResponses] = await Promise.all([
           fetch('/api/dashboard', { headers: authHeaders }).catch(() => null),
           fetch('/api/model-data', { headers: authHeaders }).catch(() => null),
-          ['NBA', 'NFL', 'MLB', 'NHL'].includes(selectedSport)
-            ? fetch(`/api/live-injuries?sport=${selectedSport}`).catch(() => null)
-            : Promise.resolve(null),
+          ...injurySportsToFetch.map(s => fetch(`/api/live-injuries?sport=${s}`).catch(() => null)),
         ]);
 
         const dashJson = dashRes && dashRes.ok ? await dashRes.json().catch(() => ({})) : {};
         const modelJson = modelDataRes && modelDataRes.ok ? await modelDataRes.json().catch(() => ({})) : {};
-        const injuriesJson = injuriesRes && injuriesRes.ok ? await injuriesRes.json().catch(() => ({})) : {};
+        const mergedInjuries: Record<string, InjuryItem[]> = {};
+        for (const injRes of injuryResponses) {
+          if (injRes && injRes.ok) {
+            const injJson = await injRes.json().catch(() => ({}));
+            if (injJson?.injuriesByTeam && typeof injJson.injuriesByTeam === 'object') {
+              Object.assign(mergedInjuries, injJson.injuriesByTeam);
+            }
+          }
+        }
 
         if (!cancelled) {
-          setLiveInjuriesMap(injuriesJson.injuriesByTeam || {});
+          setLiveInjuriesMap(mergedInjuries);
         }
 
         const allGames: Game[] = Array.isArray(dashJson.games) ? dashJson.games : [];
         const dailyGames: any[] = Array.isArray(modelJson.dailyGames) ? modelJson.dailyGames : [];
-        const predictions: any[] = Array.isArray(modelJson.predictions) ? modelJson.predictions : [];
+        const predictions: any[] = dedupePredictions(
+          Array.isArray(modelJson.predictions) ? modelJson.predictions : []
+        );
 
-        const lockedPredictionsMap = new Map(predictions.map((p: any) => [p.gameId || p.id, p]));
+        const lockedPredictionsMap = new Map<string, any>();
+        for (const p of predictions) {
+          const gid = String(p.gameId || p.id || '').replace(/^[A-Z]+_/, '').trim();
+          if (gid) lockedPredictionsMap.set(gid, p);
+        }
 
         const now = new Date();
         const formatNyDate = (date: Date) => {
@@ -227,25 +274,30 @@ function ModelPageContent() {
         };
         const todayNy = formatNyDate(now);
 
-        const sportGames = allGames.filter(g => g.sport === selectedSport);
-        const todayGames = sportGames.filter(g => {
-          const gameNy = formatNyDate(new Date(g.startTime));
-          const gameTime = new Date(g.startTime).getTime();
-          const staleCutoff = now.getTime() - 4 * 60 * 60 * 1000;
-          if (g.statusState === 'post' && gameTime < staleCutoff) return false;
-          return gameNy === todayNy || g.statusState === 'in';
-        });
+        const filterGamesForSport = (sport: string) => {
+          const sportGames = allGames.filter(g => g.sport === sport);
+          const todayGames = sportGames.filter(g => {
+            const gameNy = formatNyDate(new Date(g.startTime));
+            const gameTime = new Date(g.startTime).getTime();
+            const staleCutoff = now.getTime() - 4 * 60 * 60 * 1000;
+            if (g.statusState === 'post' && gameTime < staleCutoff) return false;
+            return gameNy === todayNy || g.statusState === 'in';
+          });
+
+          if (todayGames.length > 0) return todayGames;
+          return sportGames.filter(g => {
+            const gameTime = new Date(g.startTime).getTime();
+            const timeUntilStart = gameTime - now.getTime();
+            if (timeUntilStart > 24 * 60 * 60 * 1000 && g.statusState !== 'in') return false;
+            if (gameTime < now.getTime() - 4 * 60 * 60 * 1000) return false;
+            return true;
+          });
+        };
 
         const filteredGames =
-          todayGames.length > 0
-            ? todayGames
-            : sportGames.filter(g => {
-                const gameTime = new Date(g.startTime).getTime();
-                const timeUntilStart = gameTime - now.getTime();
-                if (timeUntilStart > 24 * 60 * 60 * 1000 && g.statusState !== 'in') return false;
-                if (gameTime < now.getTime() - 4 * 60 * 60 * 1000) return false;
-                return true;
-              });
+          selectedSport === 'ALL'
+            ? ALL_ACTIVE_SPORTS.flatMap(s => filterGamesForSport(s))
+            : filterGamesForSport(selectedSport);
 
         const predictPromises = filteredGames.map(async game => {
           const gameTime = new Date(game.startTime).getTime();
@@ -254,7 +306,9 @@ function ModelPageContent() {
             game.statusState === 'in' ||
             game.statusState === 'post';
 
-          const cachedPred = lockedPredictionsMap.get(game.id);
+          const cachedPred =
+            lockedPredictionsMap.get(game.id) ||
+            (game.oddsApiId ? lockedPredictionsMap.get(game.oddsApiId) : undefined);
           const isCachedLocked = Boolean(
             cachedPred && (cachedPred.isFrozen === true || cachedPred.status === 'graded' || isLocked)
           );
@@ -271,25 +325,29 @@ function ModelPageContent() {
           const hName = normalizeTeamName(game.homeTeam.name);
           const aName = normalizeTeamName(game.awayTeam.name);
 
+          const preferredBook =
+            Array.isArray(game.allOdds) && game.allOdds.length > 0
+              ? selectPreferredSportsbookOdds(game.allOdds)
+              : undefined;
+          const preferredPts = preferredBook?.odds?.spread?.points;
           let spreadPoints =
-            typeof game.odds?.spread?.points === 'number' && Math.abs(game.odds.spread.points) <= 50
-              ? game.odds.spread.points
-              : 0;
+            typeof preferredPts === 'number' && Number.isFinite(preferredPts) && Math.abs(preferredPts) <= 50
+              ? preferredPts
+              : typeof game.odds?.spread?.points === 'number' && Math.abs(game.odds.spread.points) <= 50
+                ? game.odds.spread.points
+                : 0;
 
           if (spreadPoints === 0) {
             const dg = dailyGames.find(
               (d: any) =>
                 normalizeTeamName(d.homeTeam) === hName && normalizeTeamName(d.awayTeam) === aName
             );
-            if (dg?.bookmakerOdds?.[0]) {
-              try {
-                const bookmaker = JSON.parse(dg.bookmakerOdds[0]);
-                const sm = bookmaker.markets?.find((m: any) => m.key === 'spreads');
-                spreadPoints =
-                  sm?.outcomes?.find((o: any) => normalizeTeamName(o.name) === hName)?.point || 0;
-              } catch {
-                // Keep 0
-              }
+            const preferredSpread = selectPreferredSpreadFromBookmakers(
+              dg?.bookmakerOdds,
+              game.homeTeam.name
+            );
+            if (preferredSpread) {
+              spreadPoints = preferredSpread.points;
             }
           }
 
@@ -301,6 +359,39 @@ function ModelPageContent() {
               isLocked,
             });
             if (livePred?.raw) {
+              // Enforce sticky-pick rule: stick to the saved pick unless key injuries changed
+              if (cachedPred && cachedPred.recommendedSide) {
+                const liveInjSnap = buildInjurySnapshot(
+                  livePred.raw.injuries,
+                  game.homeTeam.name,
+                  game.awayTeam.name
+                );
+                const liveInjFp = buildInjuryFingerprint(liveInjSnap);
+                const { record: merged, keptLockedPick, changedDueToInjury } = mergePredictionWithLock(
+                  cachedPred,
+                  {
+                    ...livePred.raw.prediction,
+                    homeTeam: game.homeTeam.name,
+                    awayTeam: game.awayTeam.name,
+                    injurySnapshot: liveInjSnap,
+                    injuryFingerprint: liveInjFp,
+                  }
+                );
+                return {
+                  game,
+                  prediction: {
+                    ...livePred.raw,
+                    prediction: {
+                      ...livePred.raw.prediction,
+                      ...merged,
+                      // Always show the canonical Vegas line (DraftKings-first) for open games
+                      marketSpread: isLocked ? merged.marketSpread : spreadPoints,
+                    },
+                    keptLockedPick,
+                    changedDueToInjury,
+                  },
+                };
+              }
               return {
                 game,
                 prediction: livePred.raw,
@@ -315,24 +406,27 @@ function ModelPageContent() {
         const results = await Promise.all(predictPromises);
         if (cancelled) return;
 
-        // Sort unlocked actionable picks to the top (by edge/z-score desc); locked games fall to the bottom
+        // Sort unlocked actionable picks to the top by highest Model Edge (tie-break by |zScore| desc); locked games fall to the bottom
         const validResults = (results.filter(Boolean) as PredictionResult[]).sort((a, b) => {
           const aLocked = Boolean(a.prediction?.isLocked);
           const bLocked = Boolean(b.prediction?.isLocked);
           if (aLocked !== bLocked) return aLocked ? 1 : -1;
-          const zA = Math.abs(a.prediction?.prediction?.zScore || 0);
-          const zB = Math.abs(b.prediction?.prediction?.zScore || 0);
+          const edgeA = getPointsEdge(a) ?? -1;
+          const edgeB = getPointsEdge(b) ?? -1;
+          if (edgeA !== edgeB) return edgeB - edgeA;
+          const zA = Math.abs(Number(a.prediction?.prediction?.zScore) || 0);
+          const zB = Math.abs(Number(b.prediction?.prediction?.zScore) || 0);
           return zB - zA;
         });
 
         const seenTeams = new Set<string>();
         const uniquePredictions: PredictionResult[] = [];
         for (const r of validResults) {
-          const home = r.game.homeTeam.name;
-          const away = r.game.awayTeam.name;
-          if (!seenTeams.has(home) && !seenTeams.has(away)) {
-            seenTeams.add(home);
-            seenTeams.add(away);
+          const homeKey = `${r.game.sport}::${r.game.homeTeam.name}`;
+          const awayKey = `${r.game.sport}::${r.game.awayTeam.name}`;
+          if (!seenTeams.has(homeKey) && !seenTeams.has(awayKey)) {
+            seenTeams.add(homeKey);
+            seenTeams.add(awayKey);
             uniquePredictions.push(r);
           }
         }
@@ -412,11 +506,11 @@ function ModelPageContent() {
             <h1 className="text-[22px] md:text-xl font-bold tracking-tight text-white leading-tight">
               Model Rankings
             </h1>
-            <p className="md:hidden text-xs text-slate-400 mt-0.5">
-              Ranked by Model Edge · {selectedSport}
+            <p className="text-xs text-slate-400 mt-0.5">
+              Ranked by Model Edge · {selectedSport === 'ALL' ? 'All Sports' : selectedSport}
             </p>
           </div>
-          {selectedSport !== 'NHL' && lockedCount > 0 && (
+          {lockedCount > 0 && (
             <button
               type="button"
               onClick={() => setHideLocked(v => !v)}
@@ -437,8 +531,8 @@ function ModelPageContent() {
           )}
         </div>
 
-        <div className="flex items-center gap-3 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <div className="inline-flex items-center bg-[#0c131c] md:bg-[#0f121b] p-1 md:p-0.5 rounded-xl md:rounded-lg border border-white/[0.08] md:border-slate-800/90 shrink-0 gap-0.5">
+        <div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pb-0.5 md:pb-0">
+          <div className="inline-flex items-center gap-1.5 shrink-0">
             {sportsList.map(sport => {
               const active = selectedSport === sport;
               return (
@@ -457,32 +551,32 @@ function ModelPageContent() {
                     setSelectedSport(sport);
                     window.history.replaceState(null, '', `/model?sport=${sport}`);
                   }}
-                  className={`px-3.5 md:px-3 py-1.5 rounded-lg md:rounded-md text-xs font-semibold transition-all whitespace-nowrap ${
+                  className={`h-9 md:h-8 px-4 md:px-3.5 rounded-full border text-xs tracking-wide transition-all whitespace-nowrap shrink-0 active:scale-[0.97] ${
                     active
-                      ? 'bg-gradient-to-r from-[#01BDC6] to-[#0ea5b7] md:bg-none md:bg-indigo-600 text-slate-950 md:text-white font-bold md:font-semibold shadow-[0_0_12px_rgba(1,189,198,0.28)] md:shadow-none'
-                      : 'text-slate-300 md:text-slate-400 hover:text-white md:hover:text-slate-200'
+                      ? 'bg-[#01BDC6] md:bg-indigo-500/20 border-[#01BDC6] md:border-indigo-400/60 text-slate-950 md:text-indigo-200 font-bold shadow-[0_0_16px_rgba(1,189,198,0.28)] md:shadow-none'
+                      : 'bg-[#0c131c] md:bg-[#0f121b] border-white/[0.09] md:border-slate-800 text-slate-300 md:text-slate-400 font-semibold hover:text-white hover:border-white/20 md:hover:border-slate-700 hover:bg-white/[0.04]'
                   }`}
                 >
-                  {sport}
+                  {sport === 'ALL' ? 'All' : sport}
                 </button>
               );
             })}
           </div>
 
-          {selectedSport !== 'NHL' && lockedCount > 0 && (
+          {lockedCount > 0 && (
             <button
               type="button"
               onClick={() => setHideLocked(v => !v)}
               aria-pressed={hideLocked}
-              className={`hidden md:inline-flex h-[34px] px-3 rounded-lg border text-xs font-medium items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+              className={`hidden md:inline-flex h-8 px-3.5 rounded-full border text-xs font-medium items-center gap-2 whitespace-nowrap shrink-0 transition-all ${
                 hideLocked
-                  ? 'bg-indigo-600/15 border-indigo-500/60 text-indigo-200'
-                  : 'bg-[#0f121b] border-slate-800/90 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                  ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-200'
+                  : 'bg-[#0f121b] border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
               }`}
             >
               <span
-                className={`w-2 h-2 rounded-full transition-colors ${
-                  hideLocked ? 'bg-indigo-400' : 'bg-slate-600'
+                className={`w-1.5 h-1.5 rounded-full transition-colors ${
+                  hideLocked ? 'bg-emerald-400' : 'bg-slate-600'
                 }`}
               />
               <span>Hide Locked</span>
@@ -492,22 +586,23 @@ function ModelPageContent() {
       </header>
 
       {/* Content */}
-      {selectedSport === 'NHL' ? (
-        <div className="rounded-xl border border-slate-800/90 bg-[#0f121b] py-16 px-6 text-center space-y-2">
-          <h2 className="text-base font-semibold text-white">NHL Model Coming Soon</h2>
-          <p className="text-xs text-slate-500">Active models: NFL, NBA, MLB, NCAAM, EPL, UCL.</p>
-        </div>
-      ) : loading ? (
+      {loading ? (
         <div className="rounded-xl border border-slate-800/90 bg-[#0f121b] py-16 flex items-center justify-center gap-2 text-xs text-slate-400">
           <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
-          <span>Loading {selectedSport} games...</span>
+          <span>
+            {selectedSport === 'ALL'
+              ? 'Loading games across all sports...'
+              : `Loading ${selectedSport} games...`}
+          </span>
         </div>
       ) : visiblePredictions.length === 0 ? (
         <div className="rounded-xl border border-slate-800/90 bg-[#0f121b] py-14 px-6 text-center space-y-3">
           <p className="text-xs text-slate-400">
             {hideLocked && lockedCount > 0
-              ? `All ${lockedCount} ${selectedSport} game${lockedCount === 1 ? ' is' : 's are'} locked.`
-              : `No ${selectedSport} games found for analysis.`}
+              ? `All ${lockedCount} ${selectedSport === 'ALL' ? '' : `${selectedSport} `}game${lockedCount === 1 ? ' is' : 's are'} locked.`
+              : selectedSport === 'ALL'
+                ? 'No games found for analysis across active sports.'
+                : `No ${selectedSport} games found for analysis.`}
           </p>
           {hideLocked && lockedCount > 0 && (
             <button
@@ -521,319 +616,384 @@ function ModelPageContent() {
         </div>
       ) : (
         <>
-        {/* Mobile (< md): Ranked Model Cards matching compact 4-column layout */}
-        <div className="md:hidden rounded-2xl border border-white/[0.08] bg-[#0c131c]/95 overflow-hidden shadow-xl">
-          <div className="grid grid-cols-[minmax(0,1.35fr)_minmax(0,0.9fr)_auto_auto] items-center gap-2 px-3 py-2.5 bg-[#101822] border-b border-white/[0.07] text-[9px] font-bold uppercase tracking-wider text-slate-400">
-            <div>Rank / Matchup</div>
-            <div className="text-center leading-tight">Line (Vegas vs Model)</div>
-            <div className="text-center w-[76px]">Edge</div>
-            <div className="text-center w-[58px]">Action</div>
-          </div>
+        {/* Mobile (< md): Spacious Stacked Pick Cards */}
+        <div className="md:hidden space-y-3">
+          {visiblePredictions.map((item, idx) => {
+            const pred = item.prediction?.prediction || {};
+            const comps = item.prediction?.components;
+            const gameSport = (item.game.sport || 'NFL') as SupportedSport;
+            const isHomePick = matchesTeamName(pred.recommendedSide, item.game.homeTeam.name);
+            const isAwayPick = !isHomePick && matchesTeamName(pred.recommendedSide, item.game.awayTeam.name);
+            const hasPick = Boolean(pred.recommendedSide && (isHomePick || isAwayPick));
+            const isLocked = Boolean(item.prediction?.isLocked);
 
-          <div className="divide-y divide-white/[0.06]">
-            {visiblePredictions.map((item, idx) => {
-              const pred = item.prediction?.prediction || {};
-              const comps = item.prediction?.components;
-              const isHomePick = pred.recommendedSide === item.game.homeTeam.name;
-              const isAwayPick = pred.recommendedSide === item.game.awayTeam.name;
-              const hasPick = Boolean(pred.recommendedSide && (isHomePick || isAwayPick));
-              const isLocked = Boolean(item.prediction?.isLocked);
+            const marketSpread = pred.marketSpread;
+            const projectedSpread = pred.projectedSpread;
+            const hasMarketSpread =
+              marketSpread !== null &&
+              marketSpread !== undefined &&
+              Number.isFinite(Number(marketSpread));
 
-              const marketSpread = pred.marketSpread;
-              const projectedSpread = pred.projectedSpread;
-              const hasMarketSpread =
-                marketSpread !== null &&
-                marketSpread !== undefined &&
-                Number.isFinite(Number(marketSpread));
+            const vegasOnPick = hasMarketSpread
+              ? isAwayPick
+                ? -Number(marketSpread)
+                : Number(marketSpread)
+              : null;
+            const projOnPick = Number.isFinite(Number(projectedSpread))
+              ? isAwayPick
+                ? -Number(projectedSpread)
+                : Number(projectedSpread)
+              : null;
 
-              const vegasOnPick = hasMarketSpread
-                ? isAwayPick
-                  ? -Number(marketSpread)
-                  : Number(marketSpread)
-                : null;
-              const projOnPick = Number.isFinite(Number(projectedSpread))
-                ? isAwayPick
-                  ? -Number(projectedSpread)
-                  : Number(projectedSpread)
+            const pointsEdge =
+              hasMarketSpread && projOnPick !== null && vegasOnPick !== null
+                ? Math.abs(Number(marketSpread) - Number(projectedSpread))
                 : null;
 
-              const pointsEdge =
-                hasMarketSpread && projOnPick !== null && vegasOnPick !== null
-                  ? Math.abs(Number(marketSpread) - Number(projectedSpread))
-                  : null;
+            const zScoreNum = Number(pred.zScore);
+            const hasZ = Number.isFinite(zScoreNum);
+            const isPositivePlay = hasPick && pointsEdge !== null && pointsEdge > 0;
+            const isTopEdge = isPositivePlay && (idx < 2 || (pointsEdge !== null && pointsEdge >= 8));
 
-              const zScoreNum = Number(pred.zScore);
-              const hasZ = Number.isFinite(zScoreNum);
-              const isPositivePlay = hasPick && pointsEdge !== null && pointsEdge > 0;
-              const isTopEdge = isPositivePlay && (idx < 2 || (pointsEdge !== null && pointsEdge >= 8));
+            const isExpanded = expandedGameId === item.game.id;
+            const showAllInjuries = expandedInjuriesIds.has(item.game.id);
+            const { all: allInjuries } = extractInjuriesByTeam(item, liveInjuriesMap);
+            const displayedInjuries = showAllInjuries ? allInjuries : allInjuries.slice(0, 4);
 
-              const isExpanded = expandedGameId === item.game.id;
-              const showAllInjuries = expandedInjuriesIds.has(item.game.id);
-              const { all: allInjuries } = extractInjuriesByTeam(item, liveInjuriesMap);
-              const displayedInjuries = showAllInjuries ? allInjuries : allInjuries.slice(0, 4);
+            const awayCode = getLeagueTeamCode(item.game.awayTeam.name, gameSport);
+            const homeCode = getLeagueTeamCode(item.game.homeTeam.name, gameSport);
+            const pickLogo = isHomePick
+              ? item.game.homeTeam.logo
+              : isAwayPick
+                ? item.game.awayTeam.logo
+                : '';
+            const marketId = `${item.game.oddsApiId || item.game.id}_spread`;
+            const isInSlip = picks.some(p => p.marketId === marketId);
 
-              const awayCode = getLeagueTeamCode(item.game.awayTeam.name, selectedSport);
-              const homeCode = getLeagueTeamCode(item.game.homeTeam.name, selectedSport);
-              const marketId = `${item.game.oddsApiId || item.game.id}_spread`;
-              const isInSlip = picks.some(p => p.marketId === marketId);
+            const awayProjPts = Number(comps?.away?.finalTPR);
+            const homeProjPts = Number(comps?.home?.finalTPR);
+            const hasProjScore =
+              Number.isFinite(awayProjPts) &&
+              Number.isFinite(homeProjPts) &&
+              awayProjPts > 0 &&
+              homeProjPts > 0;
 
-              const awayProjPts = Number(comps?.away?.finalTPR);
-              const homeProjPts = Number(comps?.home?.finalTPR);
-              const hasProjScore =
-                Number.isFinite(awayProjPts) &&
-                Number.isFinite(homeProjPts) &&
-                awayProjPts > 0 &&
-                homeProjPts > 0;
+            const pickWinProb = isHomePick
+              ? Number(pred.homeWinProb)
+              : isAwayPick
+                ? Number(pred.awayWinProb)
+                : Number(pred.homeWinProb);
+            const hasWinProb = Number.isFinite(pickWinProb) && pickWinProb > 0 && pickWinProb < 100;
 
-              const pickWinProb = isHomePick
-                ? Number(pred.homeWinProb)
-                : isAwayPick
-                  ? Number(pred.awayWinProb)
-                  : Number(pred.homeWinProb);
-              const hasWinProb = Number.isFinite(pickWinProb) && pickWinProb > 0 && pickWinProb < 100;
-
-              return (
-                <div
-                  key={`m-${item.game.id}`}
-                  className={isLocked ? 'opacity-60' : undefined}
-                >
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    aria-expanded={isExpanded}
-                    onClick={() => setExpandedGameId(isExpanded ? null : item.game.id)}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setExpandedGameId(isExpanded ? null : item.game.id);
-                      }
-                    }}
-                    className={`grid grid-cols-[minmax(0,1.35fr)_minmax(0,0.9fr)_auto_auto] items-center gap-2 px-3 py-3 transition-colors cursor-pointer ${
-                      isExpanded ? 'bg-white/[0.04]' : 'active:bg-white/[0.03]'
-                    }`}
-                  >
-                    {/* Rank + Logos + Matchup */}
+            return (
+              <div
+                key={`m-${item.game.id}`}
+                className={`rounded-2xl border bg-[#0c131c] overflow-hidden shadow-lg transition-colors ${
+                  isTopEdge
+                    ? 'border-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.08)]'
+                    : 'border-white/[0.09]'
+                } ${isLocked ? 'opacity-65' : ''}`}
+              >
+                <div className="p-4 space-y-3.5">
+                  {/* Top Row: Rank + League Badge + Start Time + Edge Pill */}
+                  <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <span
-                        className={`h-6 min-w-[26px] px-1 rounded-md border text-[10px] font-bold tabular-nums inline-flex items-center justify-center shrink-0 ${
+                        className={`h-7 min-w-[32px] px-2 rounded-lg border text-xs font-extrabold tabular-nums inline-flex items-center justify-center shrink-0 ${
                           isPositivePlay
-                            ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                            : 'border-white/10 bg-white/[0.04] text-slate-400'
+                            ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
+                            : 'border-white/10 bg-white/[0.05] text-slate-300'
                         }`}
                       >
                         #{idx + 1}
                       </span>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 mb-0.5">
-                          {item.game.awayTeam.logo && (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={item.game.awayTeam.logo}
-                              alt=""
-                              className="w-5 h-5 object-contain shrink-0"
-                            />
-                          )}
-                          {item.game.homeTeam.logo && (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={item.game.homeTeam.logo}
-                              alt=""
-                              className="w-5 h-5 object-contain shrink-0"
-                            />
-                          )}
-                        </div>
-                        <div className="text-[12px] font-bold text-white leading-tight truncate">
-                          {awayCode} @ {homeCode}
-                        </div>
-                        <div className="text-[10px] text-slate-400 tabular-nums truncate mt-0.5">
-                          {isLocked ? (
-                            <span className="inline-flex items-center gap-1">
-                              <Lock className="w-2.5 h-2.5" />
-                              Locked
-                            </span>
-                          ) : (
-                            formatGameStart(item.game.startTime)
-                          )}
-                        </div>
-                      </div>
-                    </div>
 
-                    {/* Vegas vs Model */}
-                    <div className="text-[10px] tabular-nums leading-snug text-center">
-                      <div className="text-slate-400 whitespace-nowrap">
-                        Vegas{' '}
-                        <span className="font-mono font-semibold text-white ml-0.5">
-                          {vegasOnPick !== null ? formatLine(vegasOnPick) : '—'}
-                        </span>
-                      </div>
-                      <div className="text-slate-400 whitespace-nowrap mt-0.5">
-                        Model{' '}
-                        <span className="font-mono font-semibold text-slate-200 ml-0.5">
-                          {projOnPick !== null ? formatLine(projOnPick, true) : '—'}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Edge Pill */}
-                    <div className="w-[76px] flex justify-center">
-                      {pointsEdge !== null ? (
-                        <span
-                          className={`inline-flex items-center justify-center gap-0.5 rounded-full border px-2 py-1 text-[10px] font-bold tabular-nums whitespace-nowrap ${
-                            isTopEdge
-                              ? 'border-emerald-400/55 bg-emerald-500/15 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.22)]'
-                              : isPositivePlay
-                                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
-                                : 'border-white/10 bg-white/[0.04] text-slate-400'
-                          }`}
-                        >
-                          {isTopEdge && <TrendingUp className="w-2.5 h-2.5 shrink-0" />}
-                          <span>
-                            {isPositivePlay ? '+' : ''}
-                            {pointsEdge.toFixed(1)} pts
+                      <span className="text-xs text-slate-400 tabular-nums whitespace-nowrap">
+                        {isLocked ? (
+                          <span className="inline-flex items-center gap-1 text-slate-300 font-medium">
+                            <Lock className="w-3 h-3" />
+                            Locked
                           </span>
-                        </span>
-                      ) : (
-                        <span className="text-[10px] text-slate-600">—</span>
-                      )}
+                        ) : (
+                          formatGameStart(item.game.startTime)
+                        )}
+                      </span>
                     </div>
 
-                    {/* Action Button */}
-                    <div
-                      className="w-[58px] flex justify-end"
-                      onClick={e => e.stopPropagation()}
-                    >
-                      {hasPick && vegasOnPick !== null && !isLocked ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleAddToSlip(item, pred.recommendedSide, vegasOnPick, isHomePick)
-                          }
-                          className={`h-7 w-[58px] rounded-lg text-[10px] font-bold inline-flex items-center justify-center gap-0.5 transition-all whitespace-nowrap ${
-                            isInSlip
-                              ? 'bg-emerald-500/15 border border-emerald-400/45 text-emerald-300'
-                              : isTopEdge
-                                ? 'bg-gradient-to-r from-[#01BDC6] to-[#12d6c5] text-slate-950 shadow-[0_0_10px_rgba(1,189,198,0.28)]'
-                                : 'bg-white/[0.06] border border-white/15 text-slate-100 active:bg-white/[0.12]'
-                          }`}
-                        >
-                          {isInSlip ? (
-                            <>
-                              <Check className="w-3 h-3 shrink-0" />
-                              <span>Added</span>
-                            </>
-                          ) : (
-                            <>
-                              <Plus className="w-3 h-3 shrink-0" />
-                              <span>Slip</span>
-                            </>
-                          )}
-                        </button>
-                      ) : (
-                        <span className="text-[11px] text-slate-600 w-[58px] h-7 inline-flex items-center justify-center">
-                          —
+                    {pointsEdge !== null ? (
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-extrabold tabular-nums whitespace-nowrap shrink-0 ${
+                          isTopEdge
+                            ? 'border-emerald-400/60 bg-emerald-500/18 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.22)]'
+                            : isPositivePlay
+                              ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300'
+                              : 'border-white/10 bg-white/[0.05] text-slate-400'
+                        }`}
+                      >
+                        {isTopEdge && <TrendingUp className="w-3.5 h-3.5 shrink-0" />}
+                        <span>
+                          {isPositivePlay ? '+' : ''}
+                          {pointsEdge.toFixed(1)} pts
                         </span>
+                      </span>
+                    ) : (
+                      <span className="text-xs text-slate-500 shrink-0">—</span>
+                    )}
+                  </div>
+
+                  {/* Matchup Row */}
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex items-center -space-x-1 shrink-0">
+                      {item.game.awayTeam.logo && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={item.game.awayTeam.logo}
+                          alt=""
+                          className="w-7 h-7 object-contain drop-shadow"
+                        />
                       )}
+                      {item.game.homeTeam.logo && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={item.game.homeTeam.logo}
+                          alt=""
+                          className="w-7 h-7 object-contain drop-shadow"
+                        />
+                      )}
+                    </div>
+                    <div className="text-[15px] font-bold text-white leading-snug">
+                      <span>{awayCode}</span>
+                      <span className="text-slate-500 font-medium mx-1.5">@</span>
+                      <span>{homeCode}</span>
                     </div>
                   </div>
 
-                  {/* Mobile Expanded Details */}
-                  {isExpanded && (
-                    <div className="bg-[#080d14] border-t border-white/[0.06] px-3.5 py-3 space-y-3 text-xs">
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                            Model Pick
+                  {/* Prominent Recommended Pick Highlight */}
+                  <div
+                    className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 ${
+                      hasPick
+                        ? 'border-emerald-500/35 bg-emerald-500/[0.09]'
+                        : 'border-white/[0.07] bg-white/[0.03]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {hasPick && pickLogo && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={pickLogo}
+                          alt=""
+                          className="w-7 h-7 object-contain shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className={`text-[10px] font-bold uppercase tracking-wider ${
+                              hasPick ? 'text-emerald-400' : 'text-slate-500'
+                            }`}
+                          >
+                            Model Pick:
                           </span>
-                          <span className="font-semibold text-white">
-                            {hasPick
-                              ? `${pred.recommendedSide}${vegasOnPick !== null ? ` ${formatLine(vegasOnPick)}` : ''}`
-                              : 'No Play'}
+                          {pred.pickChangedReason === 'injury_update' && (
+                            <span
+                              title={pred.pickChangeNote || 'Updated due to injury change'}
+                              className="inline-flex items-center rounded-full border border-amber-400/45 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-300"
+                            >
+                              Injury Update
+                            </span>
+                          )}
+                          {pred.pickChangedReason !== 'injury_update' &&
+                            (item.prediction?.keptLockedPick || isLocked) &&
+                            hasPick && (
+                              <span className="inline-flex items-center gap-0.5 rounded-full border border-white/10 bg-white/[0.05] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-slate-300">
+                                <Lock className="w-2.5 h-2.5" />
+                                Locked
+                              </span>
+                            )}
+                        </div>
+                        <span
+                          className={`block text-[16px] font-extrabold leading-tight truncate ${
+                            hasPick ? 'text-white' : 'text-slate-400'
+                          }`}
+                        >
+                          {hasPick
+                            ? `${getLeagueTeamCode(pred.recommendedSide, gameSport)}${vegasOnPick !== null ? ` ${formatLine(vegasOnPick)}` : ''}`
+                            : 'No Play'}
+                        </span>
+                        {pred.pickChangedReason === 'injury_update' && pred.pickChangeNote && (
+                          <span className="block text-[10px] font-medium text-amber-300/90 mt-0.5 leading-snug">
+                            {pred.pickChangeNote}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    {hasPick && (
+                      <span className="text-xs font-medium text-emerald-200/80 text-right truncate max-w-[45%]">
+                        {pred.recommendedSide}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Vegas vs. Model Comparison */}
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="rounded-xl border border-white/[0.07] bg-[#101822] px-3 py-2">
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        Vegas Line
+                      </div>
+                      <div className="text-[15px] font-mono font-bold text-white tabular-nums mt-0.5">
+                        {vegasOnPick !== null ? formatLine(vegasOnPick) : '—'}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-white/[0.07] bg-[#101822] px-3 py-2">
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        Model Line
+                      </div>
+                      <div className="text-[15px] font-mono font-bold text-teal-300 tabular-nums mt-0.5">
+                        {projOnPick !== null ? formatLine(projOnPick, true) : '—'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Primary Action + Expand Details */}
+                  <div className="flex items-center gap-2">
+                    {hasPick && vegasOnPick !== null && !isLocked ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleAddToSlip(item, pred.recommendedSide, vegasOnPick, isHomePick)
+                        }
+                        className={`flex-1 h-11 rounded-xl text-sm font-extrabold inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.99] ${
+                          isInSlip
+                            ? 'bg-emerald-500/15 border border-emerald-400/50 text-emerald-300'
+                            : isTopEdge
+                              ? 'bg-gradient-to-r from-[#01BDC6] to-[#12d6c5] text-slate-950 shadow-[0_0_14px_rgba(1,189,198,0.28)]'
+                              : 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                        }`}
+                      >
+                        {isInSlip ? (
+                          <>
+                            <Check className="w-4 h-4 shrink-0" />
+                            <span>Added to Slip</span>
+                          </>
+                        ) : (
+                          <>
+                            <Plus className="w-4 h-4 shrink-0" />
+                            <span>
+                              Add {getLeagueTeamCode(pred.recommendedSide, gameSport)} {formatLine(vegasOnPick)} to Slip
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    ) : (
+                      <div className="flex-1 h-11 rounded-xl border border-white/[0.07] bg-white/[0.03] text-xs font-semibold text-slate-500 inline-flex items-center justify-center">
+                        {isLocked ? 'Game Locked' : 'No Actionable Pick'}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      aria-label={isExpanded ? 'Hide details' : 'Show details and injuries'}
+                      onClick={() => setExpandedGameId(isExpanded ? null : item.game.id)}
+                      className="h-11 px-3 rounded-xl border border-white/10 bg-white/[0.04] text-slate-300 hover:text-white inline-flex items-center justify-center gap-1 text-xs font-semibold shrink-0 active:bg-white/[0.08]"
+                    >
+                      <span>Info</span>
+                      <ChevronDown
+                        className={`w-4 h-4 transition-transform duration-150 ${
+                          isExpanded ? 'rotate-180 text-teal-300' : ''
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Mobile Expanded Details */}
+                {isExpanded && (
+                  <div className="bg-[#080d14] border-t border-white/[0.07] px-4 py-3.5 space-y-3 text-xs">
+                    <div className="space-y-2">
+                      {hasProjScore && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-400">Projected Score</span>
+                          <span className="font-mono font-semibold text-slate-100 tabular-nums">
+                            {awayCode} {awayProjPts.toFixed(1)} – {homeProjPts.toFixed(1)} {homeCode}
                           </span>
                         </div>
-                        {hasProjScore && (
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-slate-400">Projected Score</span>
-                            <span className="font-mono font-medium text-slate-100 tabular-nums">
-                              {awayCode} {awayProjPts.toFixed(1)} – {homeProjPts.toFixed(1)} {homeCode}
-                            </span>
-                          </div>
-                        )}
-                        {hasWinProb && (
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-slate-400">
-                              Win Prob ({hasPick ? getLeagueTeamCode(pred.recommendedSide, selectedSport) : homeCode})
-                            </span>
-                            <span className="font-mono font-medium text-slate-100 tabular-nums">
-                              {pickWinProb.toFixed(0)}%
-                            </span>
-                          </div>
-                        )}
+                      )}
+                      {hasWinProb && (
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-slate-400">Z-Score</span>
-                          <span className="font-mono font-medium text-slate-200 tabular-nums">
-                            {hasZ ? `${zScoreNum > 0 ? '+' : ''}${zScoreNum.toFixed(2)}` : '—'}
+                          <span className="text-slate-400">
+                            Win Prob ({hasPick ? getLeagueTeamCode(pred.recommendedSide, gameSport) : homeCode})
+                          </span>
+                          <span className="font-mono font-semibold text-slate-100 tabular-nums">
+                            {pickWinProb.toFixed(0)}%
                           </span>
                         </div>
-                        {item.prediction?.trace && (
+                      )}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-400">Z-Score</span>
+                        <span className="font-mono font-semibold text-slate-200 tabular-nums">
+                          {hasZ ? `${zScoreNum > 0 ? '+' : ''}${zScoreNum.toFixed(2)}` : '—'}
+                        </span>
+                      </div>
+                      {item.prediction?.trace && (
+                        <button
+                          type="button"
+                          onClick={e => {
+                            e.stopPropagation();
+                            setDetailItem(item);
+                          }}
+                          className="pt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-teal-300"
+                        >
+                          <Calculator className="w-3.5 h-3.5" />
+                          <span>View full breakdown</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="border-t border-white/[0.06] pt-3 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Key Injuries ({allInjuries.length})
+                        </span>
+                        {allInjuries.length > 4 && (
                           <button
                             type="button"
                             onClick={e => {
                               e.stopPropagation();
-                              setDetailItem(item);
+                              toggleShowAllInjuries(item.game.id);
                             }}
-                            className="pt-1 inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-300"
+                            className="text-xs font-medium text-teal-300"
                           >
-                            <Calculator className="w-3 h-3" />
-                            <span>View full breakdown</span>
+                            {showAllInjuries ? 'Show less' : 'View all'}
                           </button>
                         )}
                       </div>
-
-                      <div className="border-t border-white/[0.06] pt-2.5 space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                            Key Injuries ({allInjuries.length})
-                          </span>
-                          {allInjuries.length > 4 && (
-                            <button
-                              type="button"
-                              onClick={e => {
-                                e.stopPropagation();
-                                toggleShowAllInjuries(item.game.id);
-                              }}
-                              className="text-[11px] font-medium text-teal-300"
-                            >
-                              {showAllInjuries ? 'Show less' : `View all`}
-                            </button>
-                          )}
-                        </div>
-                        {displayedInjuries.length === 0 ? (
-                          <p className="text-[11px] text-slate-500">No key injuries reported.</p>
-                        ) : (
-                          displayedInjuries.map((inj, i) => (
-                            <div
-                              key={`m-inj-${inj.team}-${inj.name}-${i}`}
-                              className="flex items-center justify-between gap-2 text-[11px]"
-                            >
-                              <div className="min-w-0 truncate text-slate-200">
-                                <span className="font-mono text-[10px] text-slate-500 mr-1.5">
-                                  {getLeagueTeamCode(inj.team, selectedSport)}
-                                </span>
-                                <span>{inj.name}</span>
-                              </div>
-                              <span className="text-rose-400/90 shrink-0">
-                                {inj.status || inj.impact}
+                      {displayedInjuries.length === 0 ? (
+                        <p className="text-xs text-slate-500">No key injuries reported.</p>
+                      ) : (
+                        displayedInjuries.map((inj, i) => (
+                          <div
+                            key={`m-inj-${inj.team}-${inj.name}-${i}`}
+                            className="flex items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="min-w-0 truncate text-slate-200">
+                              <span className="font-mono text-[10px] text-slate-500 mr-1.5">
+                                {getLeagueTeamCode(inj.team, gameSport)}
                               </span>
+                              <span>{inj.name}</span>
                             </div>
-                          ))
-                        )}
-                      </div>
+                            <span className="text-rose-400/90 shrink-0">
+                              {inj.status || inj.impact}
+                            </span>
+                          </div>
+                        ))
+                      )}
                     </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
 
         {/* Desktop (md+): Tight 5-Column Plain-English Table */}
@@ -858,8 +1018,8 @@ function ModelPageContent() {
                 {visiblePredictions.map(item => {
                   const pred = item.prediction?.prediction || {};
                   const comps = item.prediction?.components;
-                  const isHomePick = pred.recommendedSide === item.game.homeTeam.name;
-                  const isAwayPick = pred.recommendedSide === item.game.awayTeam.name;
+                  const isHomePick = matchesTeamName(pred.recommendedSide, item.game.homeTeam.name);
+                  const isAwayPick = !isHomePick && matchesTeamName(pred.recommendedSide, item.game.awayTeam.name);
                   const hasPick = Boolean(pred.recommendedSide && (isHomePick || isAwayPick));
                   const isLocked = Boolean(item.prediction?.isLocked);
 
@@ -969,15 +1129,30 @@ function ModelPageContent() {
                         {/* Model Pick */}
                         <td className="py-3 px-3 align-middle whitespace-nowrap">
                           {hasPick ? (
-                            <div className="flex items-center gap-1.5 text-sm font-semibold text-white">
-                              {pickLogo && (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img src={pickLogo} alt="" className="w-4 h-4 object-contain shrink-0" />
+                            <div className="space-y-0.5">
+                              <div className="flex items-center gap-1.5 text-sm font-semibold text-white">
+                                {pickLogo && (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img src={pickLogo} alt="" className="w-4 h-4 object-contain shrink-0" />
+                                )}
+                                <span>
+                                  {pred.recommendedSide}
+                                  {vegasOnPick !== null ? ` ${formatLine(vegasOnPick)}` : ''}
+                                </span>
+                                {pred.pickChangedReason === 'injury_update' && (
+                                  <span
+                                    title={pred.pickChangeNote || 'Updated due to injury change'}
+                                    className="inline-flex items-center rounded-full border border-amber-400/45 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-amber-300"
+                                  >
+                                    Injury Update
+                                  </span>
+                                )}
+                              </div>
+                              {pred.pickChangedReason === 'injury_update' && pred.pickChangeNote && (
+                                <div className="text-[10px] text-amber-300/85 max-w-[230px] truncate" title={pred.pickChangeNote}>
+                                  {pred.pickChangeNote}
+                                </div>
                               )}
-                              <span>
-                                {pred.recommendedSide}
-                                {vegasOnPick !== null ? ` ${formatLine(vegasOnPick)}` : ''}
-                              </span>
                             </div>
                           ) : (
                             <span className="text-xs font-medium text-slate-500">No Play</span>

@@ -3,12 +3,15 @@ import { db } from '@/lib/firebase';
 import { assertFirestoreBudget, canSpendFirestore, recordFirestoreUsage } from '@/lib/firestore-quota';
 import { readSnapshot } from '@/lib/snapshots';
 import { checkRequestIsPro } from '@/lib/server-pro';
+import { dedupePredictions } from '@/lib/prediction-lock';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
-const cachedByLimit = new Map<number, { expiresAt: number; predictions: any[]; cachedAt: string }>();
+const GLOBAL_CACHE_KEY = '__statloqAccuracyDataCache__';
+const cachedByLimit: Map<number, { expiresAt: number; predictions: any[]; cachedAt: string }> =
+    ((globalThis as any)[GLOBAL_CACHE_KEY] ||= new Map());
 
 function parseFirestoreValue(val: any): any {
     if (!val) return null;
@@ -123,6 +126,9 @@ export async function GET(request: NextRequest) {
             }
             return true;
         });
+
+        // Deduplicate canonical game docs (e.g. legacy `EPL_<id>` alongside `<id>`)
+        predictions = dedupePredictions(predictions);
 
         return NextResponse.json(
             { predictions },
