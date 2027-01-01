@@ -207,10 +207,10 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
       {showNav && (
         <header
           className={cn(
-            "sticky top-0 z-30 w-full border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-xl transition-all duration-300",
+            "sticky top-0 z-30 w-full border-b border-slate-800/80 bg-[#070b0d] md:bg-slate-950/90 md:backdrop-blur-xl transition-all duration-300",
             isRealMoneyMode
               ? "pt-[calc(env(safe-area-inset-top)_+_1.5rem)] border-emerald-500/20 shadow-[0_4px_20px_-4px_rgba(16,185,129,0.1)]"
-              : "pt-[env(safe-area-inset-top)]"
+              : "pt-[calc(env(safe-area-inset-top)_+_0.25rem)] md:pt-0"
           )}
         >
           <div className="mx-auto flex h-12 max-w-[1400px] items-center gap-2 px-3 md:gap-7 md:px-6">
@@ -274,7 +274,7 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
             </nav>
 
               {/* ── User controls ── */}
-            <div className="flex-shrink-0 flex items-center gap-2 md:gap-3 ml-auto pl-1 md:pl-3 bg-slate-950 z-20">
+            <div className="flex-shrink-0 flex items-center gap-2 md:gap-3 ml-auto pl-1 md:pl-3 bg-[#070b0d] md:bg-slate-950 z-20">
               {/* ── Coin Balance / Subtle Store Link (Pill Styled) ── */}
               <div className="flex items-center gap-1.5 md:gap-2">
                 {!isRealMoneyMode && (
@@ -437,16 +437,16 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
         const mobileNavItems = [
           { href: '/dashboard', label: 'Games', icon: CalendarDays, active: !mobileMoreOpen && pathname === '/dashboard', duotone: false },
           { href: '/player-props', label: 'Props', icon: Flame, active: !mobileMoreOpen && pathname === '/player-props', duotone: true },
-          { href: '/parlay-builder', label: 'Parlays', icon: Ticket, active: !mobileMoreOpen && pathname === '/parlay-builder', duotone: false },
+          { href: '/my-picks', label: 'Picks', icon: Ticket, active: !mobileMoreOpen && pathname === '/my-picks', duotone: false },
+          { href: '/parlay-builder', label: 'Parlays', icon: Trophy, active: !mobileMoreOpen && pathname === '/parlay-builder', duotone: false },
           ...(isProUser
             ? [{ href: '/model', label: 'Models', icon: Cpu, active: !mobileMoreOpen && isModelRoute, duotone: false }]
             : []),
-          { href: '/my-picks', label: 'Picks', icon: Trophy, active: !mobileMoreOpen && pathname === '/my-picks', duotone: false },
         ];
         return (
           <nav
             aria-label="Mobile Navigation"
-            className="md:hidden fixed bottom-0 inset-x-0 z-[55] border-t border-slate-800/90 bg-slate-950/95 backdrop-blur-xl pb-[env(safe-area-inset-bottom)]"
+            className="md:hidden fixed bottom-0 inset-x-0 z-[45] border-t border-slate-800/90 bg-slate-950 pb-[env(safe-area-inset-bottom)]"
           >
             <div className={cn('grid h-16', isProUser ? 'grid-cols-6' : 'grid-cols-5')}>
               {mobileNavItems.map(item => {
@@ -525,7 +525,7 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
       {/* ── Mobile "More" Full-Screen Menu (Hidden on desktop md+) ── */}
       {showNav && mobileMoreOpen && (
         <div
-          className="md:hidden fixed inset-0 z-50 bg-[#080d12] flex flex-col pt-[env(safe-area-inset-top)] pb-[calc(4rem+env(safe-area-inset-bottom))]"
+          className="md:hidden fixed inset-0 z-40 bg-[#080d12] flex flex-col pt-[env(safe-area-inset-top)] pb-[calc(4rem+env(safe-area-inset-bottom))]"
           role="dialog"
           aria-modal="true"
           aria-label="More menu"

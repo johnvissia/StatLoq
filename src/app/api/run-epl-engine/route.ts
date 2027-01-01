@@ -101,13 +101,13 @@ export async function POST(request: NextRequest) {
         for (const event of events) {
             const eventTime = new Date(event.date).getTime();
             const timeUntilStart = eventTime - now.getTime();
-            // STRICT: Games can ONLY be predicted if starting within 24 hours
-            if (timeUntilStart > 24 * 3600 * 1000 || timeUntilStart < -4 * 3600 * 1000) {
-                continue;
-            }
-
             const comp = event.competitions?.[0];
             if (!comp) continue;
+            const statusState = event.status?.type?.state || comp.status?.type?.state;
+            // STRICT: Games can ONLY be predicted pre-game within the next 24 hours (never live/in-progress/post)
+            if (statusState === 'in' || statusState === 'post' || !Number.isFinite(timeUntilStart) || timeUntilStart <= 0 || timeUntilStart > 24 * 3600 * 1000) {
+                continue;
+            }
             const homeComp = comp.competitors?.find((c: any) => c.homeAway === 'home');
             const awayComp = comp.competitors?.find((c: any) => c.homeAway === 'away');
             if (!homeComp || !awayComp) continue;
@@ -209,6 +209,7 @@ export async function POST(request: NextRequest) {
             else if (absEdge >= 0.70 && coverProb >= 55) signal = 'STRONG VALUE';
             else if (absEdge >= 0.35 && coverProb >= 52.5) signal = 'PLAYABLE';
 
+            const isWithin15m = timeUntilStart <= 15 * 60 * 1000;
             const existing = existingByGameId.get(String(event.id));
             const canonicalDocId = existing?.id || String(event.id);
             const rawPredRecord = {
@@ -224,6 +225,8 @@ export async function POST(request: NextRequest) {
                 recommendedSide: recSide,
                 betSignal: signal,
                 status: 'pending',
+                isFrozen: isWithin15m,
+                frozenAt: isWithin15m ? now.toISOString() : null,
                 predictedHomeGoals: parseFloat(lamHome.toFixed(2)),
                 predictedAwayGoals: parseFloat(lamAway.toFixed(2)),
                 winProbHome: winHome,

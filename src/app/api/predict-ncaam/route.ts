@@ -37,7 +37,13 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const homeNameRaw = searchParams.get('home') || '';
     const awayNameRaw = searchParams.get('away') || '';
-    const marketSpread = parseFloat(searchParams.get('marketSpread') || '0');
+    const marketSpreadStr = searchParams.get('marketSpread');
+    const parsedMarketSpread =
+        marketSpreadStr !== null && marketSpreadStr !== 'null' && marketSpreadStr.trim() !== ''
+            ? Number(marketSpreadStr)
+            : NaN;
+    const hasMarketSpread = Number.isFinite(parsedMarketSpread) && Math.abs(parsedMarketSpread) <= 50;
+    const marketSpread = hasMarketSpread ? parsedMarketSpread : 0;
 
     const homeName = normalizeTeamName(homeNameRaw);
     const awayName = normalizeTeamName(awayNameRaw);
@@ -168,28 +174,30 @@ export async function GET(request: NextRequest) {
         const projectedSpread = -((gapNet / 100) * predictedPace);
 
         // 5. Z-Score & Signal
-        const edge = marketSpread - projectedSpread;
+        const edge = hasMarketSpread ? marketSpread - projectedSpread : 0;
         const absEdge = Math.abs(edge);
-        const zScore = edge / BASE_STD_DEV;
+        const zScore = hasMarketSpread ? edge / BASE_STD_DEV : 0;
         const absZ = Math.abs(zScore);
 
         let betSignal = "No Play";
-        if (absEdge >= 4.5 || absZ >= 0.40) betSignal = "ELITE VALUE";
-        else if (absEdge >= 2.5 || absZ >= 0.22) betSignal = "STRONG VALUE";
-        else if (absEdge >= 1.5 || absZ >= 0.13) betSignal = "PLAYABLE";
+        if (hasMarketSpread) {
+            if (absEdge >= 4.5 || absZ >= 0.40) betSignal = "ELITE VALUE";
+            else if (absEdge >= 2.5 || absZ >= 0.22) betSignal = "STRONG VALUE";
+            else if (absEdge >= 1.5 || absZ >= 0.13) betSignal = "PLAYABLE";
+        }
 
         const rawSide = zScore > 0 ? homeNameRaw : awayNameRaw;
-        const recommendedSide = absEdge >= 1.5 ? rawSide : null;
+        const recommendedSide = hasMarketSpread && absEdge >= 1.5 ? rawSide : null;
 
         return NextResponse.json({
             matchup: `${awayNameRaw} @ ${homeNameRaw}`,
             prediction: {
                 projectedSpread: parseFloat(projectedSpread.toFixed(1)),
-                marketSpread: marketSpread,
+                marketSpread: hasMarketSpread ? marketSpread : null,
                 zScore: parseFloat(zScore.toFixed(2)),
                 betSignal,
                 recommendedSide: recommendedSide,
-                confidence: Math.min(absZ * 25, 99).toFixed(0) + '%'
+                confidence: hasMarketSpread ? Math.min(absZ * 25, 99).toFixed(0) + '%' : '0%'
             },
             components: {
                 home: {

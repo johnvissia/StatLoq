@@ -15,8 +15,12 @@ export async function GET(request: NextRequest) {
     const homeParam = searchParams.get('home');
     const awayParam = searchParams.get('away');
     const marketSpreadStr = searchParams.get('marketSpread');
-    const hasMarketSpread = marketSpreadStr !== null && marketSpreadStr !== 'null';
-    const marketSpread = hasMarketSpread ? parseFloat(marketSpreadStr || '0') : 0;
+    const parsedMarketSpread =
+        marketSpreadStr !== null && marketSpreadStr !== 'null' && marketSpreadStr.trim() !== ''
+            ? Number(marketSpreadStr)
+            : NaN;
+    const hasMarketSpread = Number.isFinite(parsedMarketSpread) && Math.abs(parsedMarketSpread) <= 50;
+    const marketSpread = hasMarketSpread ? parsedMarketSpread : 0;
 
     if (!homeParam || !awayParam) {
         return NextResponse.json({ error: 'Missing home or away team' }, { status: 400 });
@@ -162,31 +166,39 @@ export async function GET(request: NextRequest) {
         const projectedSpread = -Math.round(projectedMargin * 2) / 2; // StatLoq convention (negative = home favored)
         const projectedTotal = Math.round((homeExpectedPts + awayExpectedPts) * 2) / 2;
 
-        const spreadEdge = marketSpread - projectedSpread;
-        const zScore = Math.abs(spreadEdge) / 13.8;
+        const spreadEdge = hasMarketSpread ? marketSpread - projectedSpread : 0;
+        const zScore = hasMarketSpread ? Math.abs(spreadEdge) / 13.8 : 0;
 
         let betSignal = 'No Play';
         let recommendedSide: string | null = null;
-        if (spreadEdge >= 3.0) {
-            betSignal = spreadEdge >= 5.5 ? 'ELITE VALUE' : 'STRONG VALUE';
-            recommendedSide = homeInfo.name;
-        } else if (spreadEdge <= -3.0) {
-            betSignal = spreadEdge <= -5.5 ? 'ELITE VALUE' : 'STRONG VALUE';
-            recommendedSide = awayInfo.name;
-        } else if (Math.abs(spreadEdge) >= 1.5) {
-            betSignal = 'PLAYABLE';
-            recommendedSide = spreadEdge > 0 ? homeInfo.name : awayInfo.name;
+        if (hasMarketSpread) {
+            if (spreadEdge >= 3.0) {
+                betSignal = spreadEdge >= 5.5 ? 'ELITE VALUE' : 'STRONG VALUE';
+                recommendedSide = homeInfo.name;
+            } else if (spreadEdge <= -3.0) {
+                betSignal = spreadEdge <= -5.5 ? 'ELITE VALUE' : 'STRONG VALUE';
+                recommendedSide = awayInfo.name;
+            } else if (Math.abs(spreadEdge) >= 1.5) {
+                betSignal = 'PLAYABLE';
+                recommendedSide = spreadEdge > 0 ? homeInfo.name : awayInfo.name;
+            }
         }
 
         return NextResponse.json({
             matchup: `${awayInfo.name} @ ${homeInfo.name}`,
             prediction: {
                 projectedSpread,
-                marketSpread,
+                marketSpread: hasMarketSpread ? marketSpread : null,
                 zScore: parseFloat(zScore.toFixed(2)),
                 betSignal,
                 recommendedSide,
-                confidence: betSignal === 'ELITE VALUE' || betSignal === 'STRONG VALUE' ? 'High' : (betSignal === 'PLAYABLE' ? 'Moderate' : 'Low'),
+                confidence: !hasMarketSpread
+                    ? '0%'
+                    : betSignal === 'ELITE VALUE' || betSignal === 'STRONG VALUE'
+                      ? 'High'
+                      : betSignal === 'PLAYABLE'
+                        ? 'Moderate'
+                        : 'Low',
                 projectedTotal,
                 marketTotal: 44.5,
                 homeWinProb: Math.round((0.50 + (projectedMargin * 0.032)) * 100),

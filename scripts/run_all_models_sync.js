@@ -47,6 +47,23 @@ function toFirestoreValue(val) {
   return { stringValue: String(val) };
 }
 
+async function fetchExistingPrediction(token, docId) {
+  const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/model_predictions/${encodeURIComponent(docId)}?key=${API_KEY}`;
+  try {
+    const res = await fetch(url, {
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'User-Agent': 'Mozilla/5.0'
+      }
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 async function savePredictionToFirestore(token, docId, data) {
   const fields = {};
   for (const [k, v] of Object.entries(data)) {
@@ -147,13 +164,30 @@ async function run() {
       const homeTeam = homeComp.team.displayName || homeComp.team.name;
       const awayTeam = awayComp.team.displayName || awayComp.team.name;
       const startTime = event.date;
+      const eventStartMs = new Date(startTime).getTime();
+      const timeUntilStart = eventStartMs - Date.now();
+      const statusState = event.status?.type?.state || comp.status?.type?.state || '';
+
+      // Never generate or overwrite predictions for live, started, or finished games
+      if (statusState === 'in' || statusState === 'post' || !Number.isFinite(eventStartMs) || timeUntilStart <= 0) {
+        console.log(`  ⏭️ [${item.sport}] Skipping started/live game: ${awayTeam} @ ${homeTeam}`);
+        continue;
+      }
+
+      const existingDoc = await fetchExistingPrediction(token, gameId);
+      if (existingDoc) {
+        console.log(`  🔒 [${item.sport}] Preserving existing prediction for ${awayTeam} @ ${homeTeam}`);
+        continue;
+      }
+
+      const shouldFreezeNow = timeUntilStart <= 15 * 60 * 1000;
 
       const hNorm = normalize(homeTeam);
       const aNorm = normalize(awayTeam);
 
       // Match with dailyGames for market spread
-      let spreadPoints = 0;
-      let spreadSource = 'Pick\'em / Model Fair Value';
+      let spreadPoints = null;
+      let spreadSource = 'none';
 
       const dg = dailyGames.find(d => {
         const dh = normalize(d.homeTeam || '');
@@ -189,9 +223,16 @@ async function run() {
         }
       }
 
+      // Skip spread-based sports when no real market spread is posted yet
+      const isSoccerSport = item.sport === 'EPL' || item.sport === 'UCL';
+      if (!isSoccerSport && spreadPoints === null) {
+        continue;
+      }
+
       // Query the prediction endpoint
       const paramChar = item.endpoint.includes('?') ? '&' : '?';
-      const predictUrl = `${BASE_URL}${item.endpoint}${paramChar}home=${encodeURIComponent(homeTeam)}&away=${encodeURIComponent(awayTeam)}&marketSpread=${spreadPoints}`;
+      const spreadParam = spreadPoints === null ? 'null' : spreadPoints;
+      const predictUrl = `${BASE_URL}${item.endpoint}${paramChar}home=${encodeURIComponent(homeTeam)}&away=${encodeURIComponent(awayTeam)}&marketSpread=${spreadParam}`;
 
       try {
         const predRes = await fetch(predictUrl);
@@ -230,7 +271,8 @@ async function run() {
           betSignal,
           recommendedSide,
           status: 'pending',
-          isFrozen: false,
+          isFrozen: shouldFreezeNow,
+          frozenAt: shouldFreezeNow ? new Date().toISOString() : null,
           actualScore: null,
           correct: null,
           confidence: pred.confidence || 'Medium',

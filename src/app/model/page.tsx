@@ -188,6 +188,13 @@ function ModelPageContent() {
   const [expandedGameId, setExpandedGameId] = useState<string | null>(null);
   const [expandedInjuriesIds, setExpandedInjuriesIds] = useState<Set<string>>(() => new Set());
   const [detailItem, setDetailItem] = useState<PredictionResult | null>(null);
+  const [cachedDetailItem, setCachedDetailItem] = useState<PredictionResult | null>(null);
+
+  useEffect(() => {
+    if (detailItem?.prediction?.trace) {
+      setCachedDetailItem(detailItem);
+    }
+  }, [detailItem]);
 
   useEffect(() => {
     if (sportQuery === 'UCL') {
@@ -330,14 +337,14 @@ function ModelPageContent() {
               ? selectPreferredSportsbookOdds(game.allOdds)
               : undefined;
           const preferredPts = preferredBook?.odds?.spread?.points;
-          let spreadPoints =
+          let spreadPoints: number | null =
             typeof preferredPts === 'number' && Number.isFinite(preferredPts) && Math.abs(preferredPts) <= 50
               ? preferredPts
-              : typeof game.odds?.spread?.points === 'number' && Math.abs(game.odds.spread.points) <= 50
+              : typeof game.odds?.spread?.points === 'number' && Number.isFinite(game.odds.spread.points) && Math.abs(game.odds.spread.points) <= 50
                 ? game.odds.spread.points
-                : 0;
+                : null;
 
-          if (spreadPoints === 0) {
+          if (spreadPoints === null) {
             const dg = dailyGames.find(
               (d: any) =>
                 normalizeTeamName(d.homeTeam) === hName && normalizeTeamName(d.awayTeam) === aName
@@ -624,7 +631,6 @@ function ModelPageContent() {
             const gameSport = (item.game.sport || 'NFL') as SupportedSport;
             const isHomePick = matchesTeamName(pred.recommendedSide, item.game.homeTeam.name);
             const isAwayPick = !isHomePick && matchesTeamName(pred.recommendedSide, item.game.awayTeam.name);
-            const hasPick = Boolean(pred.recommendedSide && (isHomePick || isAwayPick));
             const isLocked = Boolean(item.prediction?.isLocked);
 
             const marketSpread = pred.marketSpread;
@@ -633,6 +639,9 @@ function ModelPageContent() {
               marketSpread !== null &&
               marketSpread !== undefined &&
               Number.isFinite(Number(marketSpread));
+            const hasPick = Boolean(
+              hasMarketSpread && pred.recommendedSide && (isHomePick || isAwayPick)
+            );
 
             const vegasOnPick = hasMarketSpread
               ? isAwayPick
@@ -657,8 +666,12 @@ function ModelPageContent() {
 
             const isExpanded = expandedGameId === item.game.id;
             const showAllInjuries = expandedInjuriesIds.has(item.game.id);
-            const { all: allInjuries } = extractInjuriesByTeam(item, liveInjuriesMap);
-            const displayedInjuries = showAllInjuries ? allInjuries : allInjuries.slice(0, 4);
+            const {
+              away: awayInjuries,
+              home: homeInjuries,
+              all: allInjuries,
+            } = extractInjuriesByTeam(item, liveInjuriesMap);
+            const injuryLimit = showAllInjuries ? Infinity : 4;
 
             const awayCode = getLeagueTeamCode(item.game.awayTeam.name, gameSport);
             const homeCode = getLeagueTeamCode(item.game.homeTeam.name, gameSport);
@@ -742,29 +755,29 @@ function ModelPageContent() {
                   </div>
 
                   {/* Matchup Row */}
-                  <div className="flex items-center gap-2.5">
-                    <div className="flex items-center -space-x-1 shrink-0">
+                  <div className="flex items-center gap-2 text-[15px] font-bold text-white leading-snug">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       {item.game.awayTeam.logo && (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
                           src={item.game.awayTeam.logo}
                           alt=""
-                          className="w-7 h-7 object-contain drop-shadow"
+                          className="w-6 h-6 object-contain drop-shadow shrink-0"
                         />
                       )}
+                      <span className="truncate">{awayCode}</span>
+                    </div>
+                    <span className="text-slate-500 text-xs font-medium shrink-0">@</span>
+                    <div className="flex items-center gap-1.5 min-w-0">
                       {item.game.homeTeam.logo && (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
                           src={item.game.homeTeam.logo}
                           alt=""
-                          className="w-7 h-7 object-contain drop-shadow"
+                          className="w-6 h-6 object-contain drop-shadow shrink-0"
                         />
                       )}
-                    </div>
-                    <div className="text-[15px] font-bold text-white leading-snug">
-                      <span>{awayCode}</span>
-                      <span className="text-slate-500 font-medium mx-1.5">@</span>
-                      <span>{homeCode}</span>
+                      <span className="truncate">{homeCode}</span>
                     </div>
                   </div>
 
@@ -836,20 +849,40 @@ function ModelPageContent() {
 
                   {/* Vegas vs. Model Comparison */}
                   <div className="grid grid-cols-2 gap-2.5">
-                    <div className="rounded-xl border border-white/[0.07] bg-[#101822] px-3 py-2">
+                    <div className="rounded-xl border border-white/[0.07] bg-[#101822] px-3 py-2.5">
                       <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                         Vegas Line
                       </div>
-                      <div className="text-[15px] font-mono font-bold text-white tabular-nums mt-0.5">
-                        {vegasOnPick !== null ? formatLine(vegasOnPick) : '—'}
+                      <div className="flex items-center gap-2 mt-1">
+                        {(pickLogo || item.game.homeTeam.logo) && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={pickLogo || item.game.homeTeam.logo}
+                            alt=""
+                            className="w-5 h-5 object-contain shrink-0"
+                          />
+                        )}
+                        <span className="text-[15px] font-mono font-bold text-white tabular-nums">
+                          {vegasOnPick !== null ? formatLine(vegasOnPick) : '—'}
+                        </span>
                       </div>
                     </div>
-                    <div className="rounded-xl border border-white/[0.07] bg-[#101822] px-3 py-2">
+                    <div className="rounded-xl border border-white/[0.07] bg-[#101822] px-3 py-2.5">
                       <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                         Model Line
                       </div>
-                      <div className="text-[15px] font-mono font-bold text-teal-300 tabular-nums mt-0.5">
-                        {projOnPick !== null ? formatLine(projOnPick, true) : '—'}
+                      <div className="flex items-center gap-2 mt-1">
+                        {(pickLogo || item.game.homeTeam.logo) && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={pickLogo || item.game.homeTeam.logo}
+                            alt=""
+                            className="w-5 h-5 object-contain shrink-0"
+                          />
+                        )}
+                        <span className="text-[15px] font-mono font-bold text-teal-300 tabular-nums">
+                          {projOnPick !== null ? formatLine(projOnPick, true) : '—'}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -950,12 +983,12 @@ function ModelPageContent() {
                       )}
                     </div>
 
-                    <div className="border-t border-white/[0.06] pt-3 space-y-1.5">
+                    <div className="border-t border-white/[0.06] pt-3 space-y-2.5">
                       <div className="flex items-center justify-between">
                         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                           Key Injuries ({allInjuries.length})
                         </span>
-                        {allInjuries.length > 4 && (
+                        {(awayInjuries.length > 4 || homeInjuries.length > 4) && (
                           <button
                             type="button"
                             onClick={e => {
@@ -968,25 +1001,58 @@ function ModelPageContent() {
                           </button>
                         )}
                       </div>
-                      {displayedInjuries.length === 0 ? (
+                      {allInjuries.length === 0 ? (
                         <p className="text-xs text-slate-500">No key injuries reported.</p>
                       ) : (
-                        displayedInjuries.map((inj, i) => (
-                          <div
-                            key={`m-inj-${inj.team}-${inj.name}-${i}`}
-                            className="flex items-center justify-between gap-2 text-xs"
-                          >
-                            <div className="min-w-0 truncate text-slate-200">
-                              <span className="font-mono text-[10px] text-slate-500 mr-1.5">
-                                {getLeagueTeamCode(inj.team, gameSport)}
-                              </span>
-                              <span>{inj.name}</span>
+                        <div className="grid grid-cols-2 gap-3">
+                          {[
+                            { team: item.game.awayTeam, code: awayCode, injuries: awayInjuries },
+                            { team: item.game.homeTeam, code: homeCode, injuries: homeInjuries },
+                          ].map(({ team, code, injuries }, sideIdx) => (
+                            <div
+                              key={`m-inj-col-${team.name}`}
+                              className={`min-w-0 space-y-2 ${
+                                sideIdx === 1 ? 'border-l border-white/[0.08] pl-3' : ''
+                              }`}
+                            >
+                              <div className="flex flex-col items-center gap-1 pb-2 border-b border-white/[0.07]">
+                                {team.logo && (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img
+                                    src={team.logo}
+                                    alt={team.name}
+                                    className="w-7 h-7 object-contain"
+                                  />
+                                )}
+                                <div className="flex items-center gap-1 text-[11px] font-bold text-slate-100">
+                                  <span>{code}</span>
+                                  <span className="text-[10px] font-mono text-slate-500 tabular-nums">
+                                    ({injuries.length})
+                                  </span>
+                                </div>
+                              </div>
+                              {injuries.length === 0 ? (
+                                <p className="text-[11px] text-slate-500 text-center py-1">None</p>
+                              ) : (
+                                <div className="space-y-2">
+                                  {injuries.slice(0, injuryLimit).map((inj, i) => (
+                                    <div
+                                      key={`m-inj-${team.name}-${inj.name}-${i}`}
+                                      className="text-[11px] leading-snug"
+                                    >
+                                      <div className="text-slate-200 font-medium truncate">
+                                        {inj.name}
+                                      </div>
+                                      <div className="text-[10px] text-rose-400/90 font-medium">
+                                        {inj.status || inj.impact}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
                             </div>
-                            <span className="text-rose-400/90 shrink-0">
-                              {inj.status || inj.impact}
-                            </span>
-                          </div>
-                        ))
+                          ))}
+                        </div>
                       )}
                     </div>
                   </div>
@@ -1020,7 +1086,6 @@ function ModelPageContent() {
                   const comps = item.prediction?.components;
                   const isHomePick = matchesTeamName(pred.recommendedSide, item.game.homeTeam.name);
                   const isAwayPick = !isHomePick && matchesTeamName(pred.recommendedSide, item.game.awayTeam.name);
-                  const hasPick = Boolean(pred.recommendedSide && (isHomePick || isAwayPick));
                   const isLocked = Boolean(item.prediction?.isLocked);
 
                   const marketSpread = pred.marketSpread;
@@ -1029,6 +1094,9 @@ function ModelPageContent() {
                     marketSpread !== null &&
                     marketSpread !== undefined &&
                     Number.isFinite(Number(marketSpread));
+                  const hasPick = Boolean(
+                    hasMarketSpread && pred.recommendedSide && (isHomePick || isAwayPick)
+                  );
 
                   const vegasOnPick = hasMarketSpread
                     ? isAwayPick
@@ -1159,18 +1227,34 @@ function ModelPageContent() {
                           )}
                         </td>
 
-                        {/* Vegas vs. Model (clean stacked numbers, no arrows) */}
+                        {/* Vegas vs. Model (clean stacked numbers with pick logo) */}
                         <td className="py-3 px-3 align-middle whitespace-nowrap">
-                          <div className="text-xs tabular-nums leading-snug">
-                            <div className="text-slate-400">
-                              Vegas{' '}
-                              <span className="font-mono font-semibold text-slate-200 ml-1">
+                          <div className="text-xs tabular-nums leading-snug space-y-0.5">
+                            <div className="flex items-center gap-1.5 text-slate-400">
+                              <span className="w-9">Vegas</span>
+                              {(pickLogo || item.game.homeTeam.logo) && (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={pickLogo || item.game.homeTeam.logo}
+                                  alt=""
+                                  className="w-3.5 h-3.5 object-contain shrink-0"
+                                />
+                              )}
+                              <span className="font-mono font-semibold text-slate-200">
                                 {vegasOnPick !== null ? formatLine(vegasOnPick) : '—'}
                               </span>
                             </div>
-                            <div className="text-slate-500">
-                              Model{' '}
-                              <span className="font-mono font-semibold text-indigo-300 ml-0.5">
+                            <div className="flex items-center gap-1.5 text-slate-500">
+                              <span className="w-9">Model</span>
+                              {(pickLogo || item.game.homeTeam.logo) && (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={pickLogo || item.game.homeTeam.logo}
+                                  alt=""
+                                  className="w-3.5 h-3.5 object-contain shrink-0"
+                                />
+                              )}
+                              <span className="font-mono font-semibold text-indigo-300">
                                 {projOnPick !== null ? formatLine(projOnPick, true) : '—'}
                               </span>
                             </div>
@@ -1431,19 +1515,19 @@ function ModelPageContent() {
         </>
       )}
 
-      {detailItem?.prediction?.trace && (
+      {cachedDetailItem?.prediction?.trace && (
         <GameDetailSheet
-          open={!!detailItem}
+          open={Boolean(detailItem?.prediction?.trace)}
           onOpenChange={open => {
             if (!open) setDetailItem(null);
           }}
           matchup={
-            detailItem.prediction.matchup ||
-            `${detailItem.game.awayTeam.name} @ ${detailItem.game.homeTeam.name}`
+            cachedDetailItem.prediction.matchup ||
+            `${cachedDetailItem.game.awayTeam.name} @ ${cachedDetailItem.game.homeTeam.name}`
           }
-          trace={detailItem.prediction.trace}
-          homeLogo={detailItem.game.homeTeam.logo}
-          awayLogo={detailItem.game.awayTeam.logo}
+          trace={cachedDetailItem.prediction.trace}
+          homeLogo={cachedDetailItem.game.homeTeam.logo}
+          awayLogo={cachedDetailItem.game.awayTeam.logo}
         />
       )}
     </div>

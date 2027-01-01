@@ -351,10 +351,11 @@ function ModelProjectionStrip({
 
   const betSig = (pred.betSignal || '').trim().toUpperCase();
   const isExplicitNoPlay = betSig === 'NO PLAY' || betSig === 'PASS';
+  const isSoccerSport = (game.sport || '').toUpperCase() === 'EPL' || (game.sport || '').toUpperCase() === 'UCL';
 
   let pickLabel = '';
   let pickIsHome = false;
-  if (!isExplicitNoPlay && pred.recommendedSide) {
+  if (!isExplicitNoPlay && pred.recommendedSide && (isSoccerSport || marketSpread !== undefined)) {
     const recN = normTeam(pred.recommendedSide);
     const homeN = normTeam(game.homeTeam.name);
     const awayN = normTeam(game.awayTeam.name);
@@ -2893,7 +2894,7 @@ export function GameDetailModal({ game, isOpen, onClose, onLiveUpdate }: GameDet
       <DialogContent
         hideCloseButton
         onOpenAutoFocus={(e) => e.preventDefault()}
-        className="fixed inset-0 left-0 top-0 translate-x-0 translate-y-0 z-50 w-full max-w-none h-[100dvh] max-h-[100dvh] rounded-none border-0 bg-zinc-950 flex flex-col p-0 gap-0 overflow-hidden sm:inset-auto sm:left-[50%] sm:top-[50%] sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-[95vw] sm:max-w-5xl xl:max-w-6xl sm:h-auto sm:max-h-[85vh] sm:rounded-2xl sm:border sm:border-white/10 sm:bg-[#0d111a] text-slate-100"
+        className="fixed inset-0 left-0 top-0 translate-x-0 translate-y-0 z-50 w-full max-w-none h-full max-h-full rounded-none border-0 bg-zinc-950 flex flex-col p-0 gap-0 overflow-hidden data-[state=open]:slide-in-from-left-0 data-[state=open]:slide-in-from-top-0 data-[state=closed]:slide-out-to-left-0 data-[state=closed]:slide-out-to-top-0 sm:inset-auto sm:left-[50%] sm:top-[50%] sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-[95vw] sm:max-w-5xl xl:max-w-6xl sm:h-auto sm:max-h-[85vh] sm:rounded-2xl sm:border sm:border-white/10 sm:bg-[#0d111a] sm:data-[state=open]:slide-in-from-left-1/2 sm:data-[state=open]:slide-in-from-top-[48%] sm:data-[state=closed]:slide-out-to-left-1/2 sm:data-[state=closed]:slide-out-to-top-[48%] text-slate-100"
       >
         <DialogTitle className="sr-only">
           {game.awayTeam.name} @ {game.homeTeam.name}
@@ -2914,7 +2915,7 @@ export function GameDetailModal({ game, isOpen, onClose, onLiveUpdate }: GameDet
                 }
               : undefined
           }
-          className="sm:hidden shrink-0 bg-zinc-950/95 backdrop-blur border-b border-white/[0.08] px-3 pt-[calc(env(safe-area-inset-top)_+_0.75rem)] pb-0"
+          className="sm:hidden shrink-0 bg-zinc-950 border-b border-white/[0.08] px-3 pt-[calc(env(safe-area-inset-top)_+_1rem)] pb-0"
         >
           <div className={cn('flex items-center justify-between gap-2', hasMobileBoxTabs ? 'pb-2.5' : 'pb-3')}>
             {!isCleanFinalView ? (
@@ -3048,7 +3049,7 @@ export function GameDetailModal({ game, isOpen, onClose, onLiveUpdate }: GameDet
         {/* Scrollable Body */}
         <div
           className={cn(
-            'flex-1 overflow-y-auto overscroll-contain pb-[calc(env(safe-area-inset-bottom)_+_2rem)] sm:p-6 sm:pb-6 space-y-3',
+            'flex-1 min-h-0 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] pb-[calc(env(safe-area-inset-bottom)_+_5rem)] sm:p-6 sm:pb-6 space-y-3',
             hasMobileBoxTabs ? 'p-0' : 'p-4'
           )}
         >

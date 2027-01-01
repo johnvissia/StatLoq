@@ -122,15 +122,15 @@ export function ModelPredictionCard({
     }
 
     const { prediction, injuries = { home: [], away: [] } } = data;
-    const isHomePick = prediction.recommendedSide === game.homeTeam.name;
-    const isAwayPick = prediction.recommendedSide === game.awayTeam.name;
-    const hasPick = Boolean(prediction.recommendedSide && (isHomePick || isAwayPick));
-    const pickSide = prediction.recommendedSide || "No Play";
-    const pickLogo = isHomePick ? game.homeTeam.logo : (isAwayPick ? game.awayTeam.logo : null);
-
     const marketSpread = prediction.marketSpread;
     const projectedSpread = prediction.projectedSpread;
     const hasMarketSpread = marketSpread !== null && marketSpread !== undefined && !isNaN(marketSpread);
+
+    const isHomePick = prediction.recommendedSide === game.homeTeam.name;
+    const isAwayPick = prediction.recommendedSide === game.awayTeam.name;
+    const hasPick = Boolean(hasMarketSpread && prediction.recommendedSide && (isHomePick || isAwayPick));
+    const pickSide = hasPick ? prediction.recommendedSide : "No Play";
+    const pickLogo = isHomePick && hasPick ? game.homeTeam.logo : (isAwayPick && hasPick ? game.awayTeam.logo : null);
 
     // Pick spread display: format 'EVEN' instead of 'PK'
     let pickSpreadDisplay = 'No Line';

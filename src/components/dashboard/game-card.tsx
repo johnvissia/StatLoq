@@ -169,8 +169,13 @@ const getModelPick = (game: Game) => {
   const homeNorm = norm(game.homeTeam.name);
   const awayNorm = norm(game.awayTeam.name);
 
-  const homeSpread = typeof game.odds?.spread?.points === 'number' ? game.odds.spread.points : undefined;
+  const homeSpread =
+    typeof game.odds?.spread?.points === 'number' && Number.isFinite(game.odds.spread.points)
+      ? game.odds.spread.points
+      : undefined;
   const awaySpread = homeSpread !== undefined ? -homeSpread : undefined;
+  const sportUpper = (game.sport || '').toUpperCase();
+  const isSoccer = sportUpper === 'EPL' || sportUpper === 'UCL';
 
   const formatPts = (pts?: number) => {
     if (pts === undefined) return '';
@@ -179,6 +184,11 @@ const getModelPick = (game: Game) => {
   };
 
   if (game.modelPrediction) {
+    // Never show a spread-based model pick when no real Vegas spread is posted yet
+    if (!isSoccer && homeSpread === undefined) {
+      return null;
+    }
+
     const betSig = (game.modelPrediction.betSignal || '').trim().toUpperCase();
     const isExplicitNoPlay = betSig === 'NO PLAY' || betSig === 'PASS';
     const recSide = game.modelPrediction.recommendedSide ? norm(game.modelPrediction.recommendedSide) : '';

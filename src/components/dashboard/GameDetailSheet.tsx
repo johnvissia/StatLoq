@@ -11,11 +11,13 @@ import { Separator } from '@/components/ui/separator';
 import {
     Activity,
     AlertTriangle,
+    ArrowLeft,
     Calculator,
     ChevronRight,
     Home,
     Plane,
     TrendingUp,
+    X,
     Zap,
 } from 'lucide-react';
 
@@ -255,6 +257,7 @@ const signalColors: Record<string, string> = {
 };
 
 export function GameDetailSheet({ open, onOpenChange, matchup, trace, homeLogo, awayLogo }: GameDetailSheetProps) {
+    if (!trace) return null;
     const s6 = trace.step6_edge;
     const s5 = trace.step5_spread;
     const s4 = trace.step4_hca;
@@ -263,17 +266,51 @@ export function GameDetailSheet({ open, onOpenChange, matchup, trace, homeLogo, 
         <Sheet open={open} onOpenChange={onOpenChange}>
             <SheetContent
                 side="right"
-                className="w-full sm:max-w-xl overflow-y-auto bg-slate-950 border-slate-800 p-0"
+                hideCloseButton
+                className="w-full sm:max-w-xl h-full max-h-full flex flex-col bg-slate-950 border-slate-800 p-0 gap-0 overflow-hidden"
             >
-                <SheetHeader className="p-5 bg-slate-900 border-b border-slate-800 sticky top-0 z-10">
-                    <SheetTitle className="text-slate-100 text-base font-black flex items-center gap-2">
-                        <Calculator className="h-4 w-4 text-brand-400" />
-                        Computation Breakdown
-                    </SheetTitle>
-                    <div className="text-xs text-slate-400 font-semibold">{matchup}</div>
+                <SheetHeader className="shrink-0 px-4 pt-[calc(env(safe-area-inset-top)_+_0.75rem)] pb-3.5 sm:px-5 sm:pt-4 sm:pb-4 bg-slate-900 border-b border-slate-800 space-y-0">
+                    <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                            <button
+                                type="button"
+                                onClick={() => onOpenChange(false)}
+                                aria-label="Go back"
+                                className="h-9 w-9 rounded-full bg-white/[0.08] border border-white/15 text-slate-100 hover:bg-white/[0.15] active:scale-95 inline-flex items-center justify-center transition-all shrink-0"
+                            >
+                                <ArrowLeft className="h-[18px] w-[18px]" />
+                            </button>
+                            <div className="min-w-0">
+                                <SheetTitle className="text-slate-100 text-base font-black flex items-center gap-1.5 leading-tight">
+                                    <Calculator className="h-4 w-4 text-brand-400 shrink-0" />
+                                    <span className="truncate">Computation Breakdown</span>
+                                </SheetTitle>
+                                <div className="flex items-center gap-1.5 text-xs text-slate-400 font-semibold mt-0.5 min-w-0">
+                                    {awayLogo && (
+                                        // eslint-disable-next-line @next/next/no-img-element
+                                        <img src={awayLogo} alt="" className="w-3.5 h-3.5 object-contain shrink-0" />
+                                    )}
+                                    <span className="truncate">{matchup}</span>
+                                    {homeLogo && (
+                                        // eslint-disable-next-line @next/next/no-img-element
+                                        <img src={homeLogo} alt="" className="w-3.5 h-3.5 object-contain shrink-0" />
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+
+                        <button
+                            type="button"
+                            onClick={() => onOpenChange(false)}
+                            aria-label="Close breakdown"
+                            className="h-9 w-9 rounded-full bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.12] active:scale-95 inline-flex items-center justify-center transition-all shrink-0"
+                        >
+                            <X className="h-4 w-4" />
+                        </button>
+                    </div>
                 </SheetHeader>
 
-                <div className="p-5 space-y-6">
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] p-4 sm:p-5 pb-[calc(env(safe-area-inset-bottom)_+_2.5rem)] space-y-6">
 
                     {/* ── Constants Banner ── */}
                     <div className="rounded-lg bg-slate-900 border border-slate-800 p-3 grid grid-cols-2 gap-3 text-center">

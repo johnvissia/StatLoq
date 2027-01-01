@@ -152,8 +152,12 @@ export async function GET(request: NextRequest) {
     const homeName = searchParams.get('home');
     const awayName = searchParams.get('away');
     const marketSpreadStr = searchParams.get('marketSpread');
-    const hasMarketSpread = marketSpreadStr !== null && marketSpreadStr !== 'null';
-    const marketSpread = hasMarketSpread ? parseFloat(marketSpreadStr || '0') : 0;
+    const parsedMarketSpread =
+        marketSpreadStr !== null && marketSpreadStr !== 'null' && marketSpreadStr.trim() !== ''
+            ? Number(marketSpreadStr)
+            : NaN;
+    const hasMarketSpread = Number.isFinite(parsedMarketSpread) && Math.abs(parsedMarketSpread) <= 50;
+    const marketSpread = hasMarketSpread ? parsedMarketSpread : 0;
     // Optional params for full verification
     const homeRestDays = parseInt(searchParams.get('homeRest') || '1');
     const awayRestDays = parseInt(searchParams.get('awayRest') || '1');

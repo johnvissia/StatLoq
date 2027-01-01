@@ -172,7 +172,7 @@ export async function GET(request: NextRequest) {
                     normalizeTeamName(d.awayTeam) === aName
                 );
 
-                let spreadPoints = 0;
+                let spreadPoints: number | null = null;
                 let spreadSource = 'none';
 
                 const preferredSpread = selectPreferredSpreadFromBookmakers(dg?.bookmakerOdds, game.homeTeam.name);
@@ -181,10 +181,8 @@ export async function GET(request: NextRequest) {
                     spreadSource = preferredSpread.source;
                 }
 
-                if (spreadSource === 'none' && spreadPoints === 0) {
-                    if (game.sport === 'MLB') {
-                        spreadSource = 'Default Line';
-                    } else if (game.sport === 'UCL' || game.sport === 'EPL') {
+                if (spreadPoints === null) {
+                    if (game.sport === 'UCL' || game.sport === 'EPL') {
                         spreadSource = 'EVEN';
                     } else {
                         console.log(`[sync-accuracy] SKIP ${aName} @ ${hName} — no spread found in daily_games`);
@@ -192,12 +190,13 @@ export async function GET(request: NextRequest) {
                     }
                 }
 
-                console.log(`[sync-accuracy] Snapshotting ${game.sport} game: ${aName} @ ${hName} | Line: ${spreadPoints} (${spreadSource})`);
+                const spreadQuery = spreadPoints !== null ? String(spreadPoints) : 'null';
+                console.log(`[sync-accuracy] Snapshotting ${game.sport} game: ${aName} @ ${hName} | Line: ${spreadQuery} (${spreadSource})`);
 
-                let endpoint = `/api/predict-game?home=${encodeURIComponent(hName)}&away=${encodeURIComponent(aName)}&marketSpread=${spreadPoints}`;
-                if (game.sport === 'NCAAM') endpoint = `/api/predict-ncaam?home=${encodeURIComponent(hName)}&away=${encodeURIComponent(aName)}&marketSpread=${spreadPoints}`;
-                if (game.sport === 'MLB') endpoint = `/api/predict-mlb?home=${encodeURIComponent(hName)}&away=${encodeURIComponent(aName)}&marketSpread=${spreadPoints}`;
-                if (game.sport === 'NFL') endpoint = `/api/predict-nfl?home=${encodeURIComponent(hName)}&away=${encodeURIComponent(aName)}&marketSpread=${spreadPoints}`;
+                let endpoint = `/api/predict-game?home=${encodeURIComponent(hName)}&away=${encodeURIComponent(aName)}&marketSpread=${spreadQuery}`;
+                if (game.sport === 'NCAAM') endpoint = `/api/predict-ncaam?home=${encodeURIComponent(hName)}&away=${encodeURIComponent(aName)}&marketSpread=${spreadQuery}`;
+                if (game.sport === 'MLB') endpoint = `/api/predict-mlb?home=${encodeURIComponent(hName)}&away=${encodeURIComponent(aName)}&marketSpread=${spreadQuery}`;
+                if (game.sport === 'NFL') endpoint = `/api/predict-nfl?home=${encodeURIComponent(hName)}&away=${encodeURIComponent(aName)}&marketSpread=${spreadQuery}`;
                 if (game.sport === 'UCL' || game.sport === 'EPL') endpoint = `/api/predict-soccer?home=${encodeURIComponent(hName)}&away=${encodeURIComponent(aName)}&league=${game.sport}`;
 
                 try {

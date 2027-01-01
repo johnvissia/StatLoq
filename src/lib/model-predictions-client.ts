@@ -5,7 +5,7 @@ import { selectPreferredSportsbookOdds } from '@/lib/preferred-odds';
 export interface LiveModelPrediction {
   recommendedSide: string | null;
   projectedSpread: number;
-  marketSpread: number;
+  marketSpread: number | null;
   betSignal: string;
   zScore: number;
   confidence?: string;
@@ -31,7 +31,7 @@ export function getModelEndpoint(sport: string): string | null {
   }
 }
 
-export function getGameMarketSpread(game: Game): number {
+export function getGameMarketSpread(game: Game): number | null {
   const preferredBook =
     Array.isArray(game.allOdds) && game.allOdds.length > 0
       ? selectPreferredSportsbookOdds(game.allOdds)
@@ -41,14 +41,14 @@ export function getGameMarketSpread(game: Game): number {
     return preferredPts;
   }
   const pts = game.odds?.spread?.points;
-  return typeof pts === 'number' && Number.isFinite(pts) && Math.abs(pts) <= 50 ? pts : 0;
+  return typeof pts === 'number' && Number.isFinite(pts) && Math.abs(pts) <= 50 ? pts : null;
 }
 
-export function getPredictionCacheKey(game: Game, spreadOverride?: number): string {
+export function getPredictionCacheKey(game: Game, spreadOverride?: number | null): string {
   const hName = normalizeTeamName(game.homeTeam.name);
   const aName = normalizeTeamName(game.awayTeam.name);
   const spread = spreadOverride !== undefined ? spreadOverride : getGameMarketSpread(game);
-  return `${(game.sport || '').toUpperCase()}::${hName}::${aName}::${spread}`;
+  return `${(game.sport || '').toUpperCase()}::${hName}::${aName}::${spread === null ? 'null' : spread}`;
 }
 
 export function hasActionableModelPick(
@@ -63,7 +63,7 @@ export function hasActionableModelPick(
 
 export function getCachedLiveModelPrediction(
   game: Game,
-  spreadOverride?: number
+  spreadOverride?: number | null
 ): LiveModelPrediction | null {
   const key = getPredictionCacheKey(game, spreadOverride);
   const hit = PRED_CACHE.get(key);
@@ -73,7 +73,7 @@ export function getCachedLiveModelPrediction(
 
 function normalizeEndpointResponse(
   json: any,
-  spreadPoints: number,
+  spreadPoints: number | null,
   isLocked: boolean
 ): LiveModelPrediction {
   const inner = json?.prediction || {};
@@ -82,7 +82,11 @@ function normalizeEndpointResponse(
       json?.projectedSpread ??
       (json?.predictedMargin !== undefined ? -Number(json.predictedMargin) : 0)
   );
-  const marketSpread = Number(inner.marketSpread ?? json?.marketSpread ?? spreadPoints);
+  const rawMarket = inner.marketSpread ?? json?.marketSpread ?? spreadPoints;
+  const marketSpread =
+    rawMarket !== null && rawMarket !== undefined && Number.isFinite(Number(rawMarket))
+      ? Number(rawMarket)
+      : null;
   const zScore = Number(inner.zScore ?? json?.zScore ?? 0);
   const betSignal = String(inner.betSignal ?? json?.betSignal ?? 'No Play');
   const rawRec = inner.recommendedSide ?? json?.recommendedSide ?? json?.modelPick ?? null;
@@ -98,7 +102,7 @@ function normalizeEndpointResponse(
         prediction: {
           ...inner,
           projectedSpread: Number.isFinite(projectedSpread) ? projectedSpread : 0,
-          marketSpread: Number.isFinite(marketSpread) ? marketSpread : spreadPoints,
+          marketSpread,
           zScore: Number.isFinite(zScore) ? zScore : 0,
           betSignal,
           recommendedSide,
@@ -109,7 +113,7 @@ function normalizeEndpointResponse(
         prediction: {
           projectedSpread: Number.isFinite(projectedSpread) ? projectedSpread : 0,
           recommendedSide,
-          marketSpread: Number.isFinite(marketSpread) ? marketSpread : spreadPoints,
+          marketSpread,
           zScore: Number.isFinite(zScore) ? zScore : 0,
           betSignal,
           confidence: json?.confidence ?? 'Medium',
@@ -121,7 +125,7 @@ function normalizeEndpointResponse(
   return {
     recommendedSide,
     projectedSpread: Number.isFinite(projectedSpread) ? projectedSpread : 0,
-    marketSpread: Number.isFinite(marketSpread) ? marketSpread : spreadPoints,
+    marketSpread,
     betSignal,
     zScore: Number.isFinite(zScore) ? zScore : 0,
     confidence: inner.confidence ?? json?.confidence ?? 'Medium',
@@ -140,7 +144,7 @@ export async function fetchLiveModelPrediction({
 }: {
   game: Game;
   idToken?: string | null;
-  spreadOverride?: number;
+  spreadOverride?: number | null;
   isLocked?: boolean;
 }): Promise<LiveModelPrediction | null> {
   const endpoint = getModelEndpoint(game.sport);
@@ -160,7 +164,8 @@ export async function fetchLiveModelPrediction({
   const hName = normalizeTeamName(game.homeTeam.name);
   const aName = normalizeTeamName(game.awayTeam.name);
   const paramChar = endpoint.includes('?') ? '&' : '?';
-  const url = `${endpoint}${paramChar}home=${encodeURIComponent(hName)}&away=${encodeURIComponent(aName)}&marketSpread=${spreadPoints}`;
+  const spreadParam = spreadPoints === null ? 'null' : String(spreadPoints);
+  const url = `${endpoint}${paramChar}home=${encodeURIComponent(hName)}&away=${encodeURIComponent(aName)}&marketSpread=${spreadParam}`;
   const headers: Record<string, string> = idToken ? { Authorization: `Bearer ${idToken}` } : {};
 
   const promise = fetch(url, { headers })

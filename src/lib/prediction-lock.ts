@@ -264,14 +264,34 @@ export function mergePredictionWithLock(
     existing.awayTeam || incoming.awayTeam
   );
 
-  // If already frozen inside lock window, keep pick and closing line completely intact
-  if (existing.isFrozen === true && existingPick) {
+  // If already frozen inside lock window, keep pick (including No Play) and closing line completely intact
+  if (existing.isFrozen === true) {
     return {
       record: {
         ...existing,
         id: existing.id || incoming.id,
         gameId: existing.gameId || incoming.gameId,
-        recommendedSide: existingPick,
+        recommendedSide: existingPick || null,
+        updatedAt: nowIso,
+      },
+      keptLockedPick: true,
+      changedDueToInjury: false,
+    };
+  }
+
+  // Once a game has tipped off / kicked off, never mutate its prediction or turn a No Play into a play
+  const startTimeRef = existing.startTime || incoming.startTime;
+  const startMs = startTimeRef ? new Date(startTimeRef).getTime() : NaN;
+  const nowMs = new Date(nowIso).getTime();
+  if (Number.isFinite(startMs) && Number.isFinite(nowMs) && startMs <= nowMs) {
+    return {
+      record: {
+        ...existing,
+        id: existing.id || incoming.id,
+        gameId: existing.gameId || incoming.gameId,
+        recommendedSide: existingPick || null,
+        isFrozen: true,
+        frozenAt: existing.frozenAt || nowIso,
         updatedAt: nowIso,
       },
       keptLockedPick: true,

@@ -160,14 +160,14 @@ export async function POST(request: NextRequest) {
         for (const event of events) {
             const eventTime = new Date(event.date).getTime();
             const timeUntilStart = eventTime - now.getTime();
-
-            // Run games starting within the next 36 hours (covering tomorrow's full matchday slate) or live/recent within 4h
-            if (timeUntilStart > 36 * 3600 * 1000 || timeUntilStart < -4 * 3600 * 1000) {
-                continue;
-            }
-
             const comp = event.competitions?.[0];
             if (!comp) continue;
+            const statusState = event.status?.type?.state || comp.status?.type?.state;
+
+            // STRICT: Only run pre-game fixtures starting within the next 36 hours (never live/in-progress/post)
+            if (statusState === 'in' || statusState === 'post' || !Number.isFinite(timeUntilStart) || timeUntilStart <= 0 || timeUntilStart > 36 * 3600 * 1000) {
+                continue;
+            }
             const homeComp = comp.competitors?.find((c: any) => c.homeAway === 'home');
             const awayComp = comp.competitors?.find((c: any) => c.homeAway === 'away');
             if (!homeComp || !awayComp) continue;

@@ -504,7 +504,7 @@ function HorizontalOddsStrip({ children }: { children: React.ReactNode }) {
         onScroll={checkScroll}
         className="sm:overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        <div className="grid grid-cols-4 gap-1.5 sm:flex sm:items-center sm:gap-2 sm:justify-end sm:min-w-max py-0.5">
+        <div className="grid grid-cols-3 gap-2 sm:flex sm:items-center sm:gap-2 sm:justify-end sm:min-w-max py-0.5">
           {children}
         </div>
       </div>
@@ -1730,7 +1730,7 @@ export default function PlayerPropsPage() {
     return (
       <div className="container mx-auto px-0 py-1 sm:p-4 md:p-6 max-w-6xl space-y-5">
         {/* Single Compact Header Row */}
-        <header className="flex items-center justify-between gap-2 sm:gap-3 pb-4 border-b border-slate-800/80">
+        <header className="flex items-center justify-between gap-2.5 sm:gap-3 pb-3.5 sm:pb-4 border-b border-white/[0.08]">
           <button
             type="button"
             onClick={() => {
@@ -1738,9 +1738,10 @@ export default function PlayerPropsPage() {
               setLoadedProps([]);
               setExpandedRowKey(null);
             }}
-            className="text-sm font-medium text-slate-400 hover:text-white inline-flex items-center gap-1.5 transition-colors shrink-0"
+            aria-label="Back to all games"
+            className="h-10 w-10 sm:h-auto sm:w-auto sm:px-2 sm:py-1.5 rounded-full sm:rounded-lg bg-white/[0.07] sm:bg-transparent border border-white/15 sm:border-0 text-slate-100 sm:text-slate-400 hover:text-white hover:bg-white/[0.12] sm:hover:bg-transparent active:scale-95 inline-flex items-center justify-center gap-1.5 text-sm font-medium transition-all shrink-0"
           >
-            <ArrowLeft className="w-4 h-4" />
+            <ArrowLeft className="w-5 h-5 sm:w-4 sm:h-4" />
             <span className="hidden sm:inline">All Games</span>
           </button>
 
@@ -1754,15 +1755,35 @@ export default function PlayerPropsPage() {
             <PopoverTrigger asChild>
               <button
                 type="button"
-                className="flex items-center gap-2 px-3 py-2.5 min-h-[44px] rounded-xl bg-white/[0.03] hover:bg-slate-900/90 border border-slate-800/80 hover:border-slate-700 transition-colors min-w-0 max-w-full"
+                className="flex-1 sm:flex-initial flex items-center justify-between sm:justify-center gap-2.5 px-3 py-2 sm:py-2.5 min-h-[48px] sm:min-h-[44px] rounded-2xl sm:rounded-xl bg-[#0e171e] sm:bg-white/[0.03] hover:bg-[#13202a] sm:hover:bg-slate-900/90 border border-white/[0.12] sm:border-slate-800/80 hover:border-white/20 sm:hover:border-slate-700 transition-colors min-w-0 max-w-full text-left sm:text-center"
               >
-                <TeamLogoImg src={getTeamLogo(selectedGame.awayTeam, selectedGame.sport, findTeamLogo(selectedGame.awayTeam, logoIndex))} name={selectedGame.awayTeam} size="md" />
-                <span className="text-sm sm:text-base font-semibold text-white truncate">
-                  {selectedGame.awayTeam}
-                  <span className="text-slate-500 font-normal mx-1.5">@</span>
-                  {selectedGame.homeTeam}
-                </span>
-                <TeamLogoImg src={getTeamLogo(selectedGame.homeTeam, selectedGame.sport, findTeamLogo(selectedGame.homeTeam, logoIndex))} name={selectedGame.homeTeam} size="md" />
+                {/* Mobile (< sm): Clean stacked 2-row matchup so long team names never get cut off */}
+                <div className="sm:hidden flex flex-col gap-1 min-w-0 flex-1">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <TeamLogoImg src={getTeamLogo(selectedGame.awayTeam, selectedGame.sport, findTeamLogo(selectedGame.awayTeam, logoIndex))} name={selectedGame.awayTeam} size="sm" />
+                    <span className="text-[13px] font-semibold text-white leading-tight break-words line-clamp-1">
+                      {selectedGame.awayTeam}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <TeamLogoImg src={getTeamLogo(selectedGame.homeTeam, selectedGame.sport, findTeamLogo(selectedGame.homeTeam, logoIndex))} name={selectedGame.homeTeam} size="sm" />
+                    <span className="text-[13px] font-semibold text-white leading-tight break-words line-clamp-1">
+                      {selectedGame.homeTeam}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Desktop (sm+): Single-line matchup */}
+                <div className="hidden sm:flex items-center gap-2 min-w-0">
+                  <TeamLogoImg src={getTeamLogo(selectedGame.awayTeam, selectedGame.sport, findTeamLogo(selectedGame.awayTeam, logoIndex))} name={selectedGame.awayTeam} size="md" />
+                  <span className="text-base font-semibold text-white truncate">
+                    {selectedGame.awayTeam}
+                    <span className="text-slate-500 font-normal mx-1.5">@</span>
+                    {selectedGame.homeTeam}
+                  </span>
+                  <TeamLogoImg src={getTeamLogo(selectedGame.homeTeam, selectedGame.sport, findTeamLogo(selectedGame.homeTeam, logoIndex))} name={selectedGame.homeTeam} size="md" />
+                </div>
+
                 <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
               </button>
             </PopoverTrigger>
@@ -1835,7 +1856,7 @@ export default function PlayerPropsPage() {
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <TeamLogoImg src={getTeamLogo(g.awayTeam, g.sport, findTeamLogo(g.awayTeam, logoIndex))} name={g.awayTeam} size="sm" />
-                          <span className={`text-sm truncate ${isCurrent ? 'text-white font-semibold' : 'text-slate-200'}`}>
+                          <span className={`text-sm leading-snug line-clamp-2 ${isCurrent ? 'text-white font-semibold' : 'text-slate-200'}`}>
                             {g.awayTeam} @ {g.homeTeam}
                           </span>
                         </div>
@@ -1853,10 +1874,10 @@ export default function PlayerPropsPage() {
             </PopoverContent>
           </Popover>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="hidden md:flex items-center gap-2 shrink-0">
             <Link
               href="/parlay-builder"
-              className="hidden md:inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-teal-500/30 bg-teal-500/10 hover:bg-teal-500/15 hover:border-teal-400/50 text-xs font-semibold text-teal-300 hover:text-teal-200 transition-colors shrink-0"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-teal-500/30 bg-teal-500/10 hover:bg-teal-500/15 hover:border-teal-400/50 text-xs font-semibold text-teal-300 hover:text-teal-200 transition-colors shrink-0"
             >
               <Zap strokeWidth={2.2} className="w-3.5 h-3.5 text-teal-400" />
               <span>Parlay Builder</span>
@@ -1906,15 +1927,15 @@ export default function PlayerPropsPage() {
 
             {/* Clean Market Filter Tabs + Search Player */}
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-              {/* Mobile: Pill-rounded segmented mode switcher matching sleek dark teal style */}
-              <div className="lg:hidden space-y-2">
-                <div className="grid grid-flow-col auto-cols-fr gap-1 rounded-full bg-[#0c131c] border border-white/[0.08] p-1">
+              {/* Mobile: Sleek rounded-full segmented switcher + horizontally scrollable teal sub-pills */}
+              <div className="lg:hidden space-y-2.5">
+                <div className="grid grid-flow-col auto-cols-fr gap-1 rounded-full bg-[#0c151b] border border-white/[0.1] p-1">
                   <button
                     type="button"
                     onClick={() => setActiveMarketFilter('ALL')}
                     className={`py-2 px-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
                       activeMarketFilter === 'ALL'
-                        ? 'bg-gradient-to-r from-[#01BDC6] to-[#0ea5b7] text-slate-950 font-bold shadow-[0_0_12px_rgba(1,189,198,0.28)]'
+                        ? 'bg-[#2ee6c5] text-[#051b18] font-bold shadow-[0_0_14px_rgba(46,230,197,0.32)]'
                         : 'text-slate-300 hover:text-white'
                     }`}
                   >
@@ -1926,7 +1947,7 @@ export default function PlayerPropsPage() {
                     className={`py-2 px-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
                       activeMarketFilter === 'MAIN_ONLY' ||
                       mainMarketSections.some(s => s.marketKey === activeMarketFilter)
-                        ? 'bg-gradient-to-r from-[#01BDC6] to-[#0ea5b7] text-slate-950 font-bold shadow-[0_0_12px_rgba(1,189,198,0.28)]'
+                        ? 'bg-[#2ee6c5] text-[#051b18] font-bold shadow-[0_0_14px_rgba(46,230,197,0.32)]'
                         : 'text-slate-300 hover:text-white'
                     }`}
                   >
@@ -1939,7 +1960,7 @@ export default function PlayerPropsPage() {
                       className={`py-2 px-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
                         activeMarketFilter === 'ALT_ONLY' ||
                         altMarketSections.some(s => s.marketKey === activeMarketFilter)
-                          ? 'bg-gradient-to-r from-[#01BDC6] to-[#0ea5b7] text-slate-950 font-bold shadow-[0_0_12px_rgba(1,189,198,0.28)]'
+                          ? 'bg-[#2ee6c5] text-[#051b18] font-bold shadow-[0_0_14px_rgba(46,230,197,0.32)]'
                           : 'text-slate-300 hover:text-white'
                       }`}
                     >
@@ -1956,7 +1977,7 @@ export default function PlayerPropsPage() {
                     }}
                     className={`py-2 px-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
                       activeMarketFilter === 'BY_PLAYER'
-                        ? 'bg-gradient-to-r from-[#01BDC6] to-[#0ea5b7] text-slate-950 font-bold shadow-[0_0_12px_rgba(1,189,198,0.28)]'
+                        ? 'bg-[#2ee6c5] text-[#051b18] font-bold shadow-[0_0_14px_rgba(46,230,197,0.32)]'
                         : 'text-slate-300 hover:text-white'
                     }`}
                   >
@@ -1967,7 +1988,7 @@ export default function PlayerPropsPage() {
                 {(activeMarketFilter === 'MAIN_ONLY' ||
                   mainMarketSections.some(s => s.marketKey === activeMarketFilter)) &&
                   mainMarketSections.length > 0 && (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                       {mainMarketSections.map(s => {
                         const active = activeMarketFilter === s.marketKey;
                         const shortLabel = s.meta.label
@@ -1982,14 +2003,14 @@ export default function PlayerPropsPage() {
                             key={s.marketKey}
                             type="button"
                             onClick={() => setActiveMarketFilter(active ? 'MAIN_ONLY' : s.marketKey)}
-                            className={`px-3 py-2 rounded-lg text-xs font-medium border transition-colors flex items-center justify-between gap-1.5 min-w-0 ${
+                            className={`h-8 px-3 rounded-full text-xs font-semibold border whitespace-nowrap transition-all inline-flex items-center gap-1.5 shrink-0 ${
                               active
-                                ? 'bg-indigo-600 text-white border-indigo-500'
-                                : 'bg-[#0f121b] text-slate-300 border-slate-800 hover:text-white hover:border-slate-700'
+                                ? 'bg-[#01BDC6]/20 text-[#2ee6c5] border-[#01BDC6]/65 shadow-[0_0_10px_rgba(1,189,198,0.18)]'
+                                : 'bg-[#0f171d] text-slate-300 border-white/10 hover:text-white hover:border-white/20'
                             }`}
                           >
-                            <span className="truncate">{shortLabel}</span>
-                            <span className={`text-[10px] font-mono tabular-nums shrink-0 ${active ? 'text-indigo-200' : 'text-slate-500'}`}>
+                            <span>{shortLabel}</span>
+                            <span className={`text-[10px] font-mono tabular-nums ${active ? 'text-[#2ee6c5]/80' : 'text-slate-500'}`}>
                               {s.rows.length}
                             </span>
                           </button>
@@ -2001,7 +2022,7 @@ export default function PlayerPropsPage() {
                 {(activeMarketFilter === 'ALT_ONLY' ||
                   altMarketSections.some(s => s.marketKey === activeMarketFilter)) &&
                   altMarketSections.length > 0 && (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                       {altMarketSections.map(s => {
                         const active = activeMarketFilter === s.marketKey;
                         const shortLabel = s.meta.label
@@ -2017,14 +2038,14 @@ export default function PlayerPropsPage() {
                             key={s.marketKey}
                             type="button"
                             onClick={() => setActiveMarketFilter(active ? 'ALT_ONLY' : s.marketKey)}
-                            className={`px-3 py-2 rounded-lg text-xs font-medium border transition-colors flex items-center justify-between gap-1.5 min-w-0 ${
+                            className={`h-8 px-3 rounded-full text-xs font-semibold border whitespace-nowrap transition-all inline-flex items-center gap-1.5 shrink-0 ${
                               active
-                                ? 'bg-indigo-600 text-white border-indigo-500'
-                                : 'bg-[#0f121b] text-slate-300 border-slate-800 hover:text-white hover:border-slate-700'
+                                ? 'bg-[#01BDC6]/20 text-[#2ee6c5] border-[#01BDC6]/65 shadow-[0_0_10px_rgba(1,189,198,0.18)]'
+                                : 'bg-[#0f171d] text-slate-300 border-white/10 hover:text-white hover:border-white/20'
                             }`}
                           >
-                            <span className="truncate">{shortLabel}</span>
-                            <span className={`text-[10px] font-mono tabular-nums shrink-0 ${active ? 'text-indigo-200' : 'text-slate-500'}`}>
+                            <span>{shortLabel}</span>
+                            <span className={`text-[10px] font-mono tabular-nums ${active ? 'text-[#2ee6c5]/80' : 'text-slate-500'}`}>
                               {s.rows.length}
                             </span>
                           </button>
@@ -2141,10 +2162,10 @@ export default function PlayerPropsPage() {
                           setExpandedRowKey(null);
                           setActiveInsight(null);
                         }}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors inline-flex items-center gap-1.5 shrink-0 ${
+                        className={`h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap border transition-all inline-flex items-center gap-1.5 shrink-0 ${
                           isActive
-                            ? 'bg-white/[0.1] text-white border-indigo-500/70'
-                            : 'bg-[#0f121b] text-slate-400 border-slate-800 hover:text-slate-200 hover:border-slate-700'
+                            ? 'bg-[#01BDC6]/20 text-white border-[#01BDC6]/65 shadow-[0_0_10px_rgba(1,189,198,0.18)]'
+                            : 'bg-[#0f171d] text-slate-400 border-white/10 hover:text-slate-200 hover:border-white/20'
                         }`}
                       >
                         <span>{p.playerName}</span>
@@ -2165,9 +2186,9 @@ export default function PlayerPropsPage() {
                     const orderedEntries = [...mainEntries, ...altEntries];
 
                     return (
-                      <div className="rounded-xl border border-slate-800/90 bg-[#0f121b] overflow-hidden">
+                      <div className="rounded-2xl sm:rounded-xl border border-white/[0.09] sm:border-slate-800/90 bg-[#0d151b] sm:bg-[#0f121b] overflow-hidden">
                         {/* Player Card Header */}
-                        <div className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 bg-[#121622] border-b border-slate-800/80">
+                        <div className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 bg-[#121d26] sm:bg-[#121622] border-b border-white/[0.08] sm:border-slate-800/80">
                           <div className="flex items-center gap-3 min-w-0">
                             <JerseyBadge meta={pMeta} />
                             <div className="min-w-0">
@@ -2308,18 +2329,18 @@ export default function PlayerPropsPage() {
                                             key={tile.id}
                                             type="button"
                                             onClick={() => handleTileClick(row, section.baseLabel, tile)}
-                                            className={`shrink-0 ${row.tiles.length === 1 ? 'w-[86px] sm:w-[92px]' : 'w-[70px] sm:w-[92px]'} h-[56px] sm:h-[62px] rounded-lg border flex flex-col items-center justify-center px-1.5 sm:px-2 py-1.5 transition-all ${
+                                            className={`shrink-0 ${row.tiles.length === 1 ? 'w-[88px] sm:w-[92px]' : 'w-[74px] sm:w-[92px]'} h-[58px] sm:h-[62px] rounded-xl sm:rounded-lg border flex flex-col items-center justify-center px-1.5 sm:px-2 py-1.5 transition-all active:scale-95 ${
                                               selected
-                                                ? 'bg-indigo-600/20 border-indigo-500 text-white'
-                                                : 'bg-[#141824] border-slate-700/60 hover:border-indigo-500/80 hover:bg-indigo-500/10'
+                                                ? 'bg-[#01BDC6]/20 border-[#01BDC6]/75 text-white shadow-[0_0_12px_rgba(1,189,198,0.18)]'
+                                                : 'bg-[#111920] sm:bg-[#141824] border-white/[0.1] sm:border-slate-700/60 hover:border-[#01BDC6]/60 hover:bg-[#01BDC6]/10'
                                             }`}
                                           >
                                             <span className="text-[11px] sm:text-[12px] font-semibold text-white leading-tight tabular-nums whitespace-nowrap">
                                               {tile.label}
                                             </span>
                                             <span
-                                              className={`text-[11px] sm:text-[12px] font-semibold font-mono tabular-nums mt-1 leading-tight ${
-                                                selected ? 'text-indigo-200' : 'text-indigo-400'
+                                              className={`text-[11px] sm:text-[12px] font-bold sm:font-semibold font-mono tabular-nums mt-1 leading-tight ${
+                                                selected ? 'text-[#9ff7ed]' : 'text-[#2ee6c5] sm:text-indigo-400'
                                               }`}
                                             >
                                               {formatOdds(tile.odds)}
@@ -2337,18 +2358,18 @@ export default function PlayerPropsPage() {
                                             key={tile.id}
                                             type="button"
                                             onClick={() => handleTileClick(row, section.baseLabel, tile)}
-                                            className={`shrink-0 w-full sm:w-[92px] h-[54px] sm:h-[62px] rounded-lg border flex flex-col items-center justify-center px-1.5 sm:px-2 py-1.5 transition-all ${
+                                            className={`shrink-0 w-full sm:w-[92px] h-[58px] sm:h-[62px] rounded-xl sm:rounded-lg border flex flex-col items-center justify-center px-1.5 sm:px-2 py-1.5 transition-all active:scale-95 ${
                                               selected
-                                                ? 'bg-indigo-600/20 border-indigo-500 text-white'
-                                                : 'bg-[#141824] border-slate-700/60 hover:border-indigo-500/80 hover:bg-indigo-500/10'
+                                                ? 'bg-[#01BDC6]/20 border-[#01BDC6]/75 text-white shadow-[0_0_12px_rgba(1,189,198,0.18)]'
+                                                : 'bg-[#111920] sm:bg-[#141824] border-white/[0.1] sm:border-slate-700/60 hover:border-[#01BDC6]/60 hover:bg-[#01BDC6]/10'
                                             }`}
                                           >
                                             <span className="text-[11px] sm:text-[12px] font-semibold text-white leading-tight tabular-nums whitespace-nowrap">
                                               {tile.label}
                                             </span>
                                             <span
-                                              className={`text-[11px] sm:text-[12px] font-semibold font-mono tabular-nums mt-1 leading-tight ${
-                                                selected ? 'text-indigo-200' : 'text-indigo-400'
+                                              className={`text-[11px] sm:text-[12px] font-bold sm:font-semibold font-mono tabular-nums mt-1 leading-tight ${
+                                                selected ? 'text-[#9ff7ed]' : 'text-[#2ee6c5] sm:text-indigo-400'
                                               }`}
                                             >
                                               {formatOdds(tile.odds)}
@@ -2417,13 +2438,13 @@ export default function PlayerPropsPage() {
                 return (
                   <div
                     key={section.marketKey}
-                    className="rounded-xl border border-slate-800/90 bg-[#0f121b] overflow-hidden"
+                    className="rounded-2xl sm:rounded-xl border border-white/[0.09] sm:border-slate-800/90 bg-[#0d151b] sm:bg-[#0f121b] overflow-hidden"
                   >
                     {/* Section Header */}
                     <button
                       type="button"
                       onClick={() => toggleSection(section.marketKey)}
-                      className="w-full px-4 sm:px-5 py-3 flex items-center justify-between gap-2 bg-[#121622] hover:bg-[#161b2a] border-b border-slate-800/80 transition-colors"
+                      className="w-full px-4 sm:px-5 py-3 flex items-center justify-between gap-2 bg-[#121d26] sm:bg-[#121622] hover:bg-[#17242f] sm:hover:bg-[#161b2a] border-b border-white/[0.08] sm:border-slate-800/80 transition-colors"
                     >
                       <div className="flex items-baseline gap-2">
                         <h3 className="text-sm font-semibold text-white tracking-tight">
@@ -2510,14 +2531,14 @@ export default function PlayerPropsPage() {
                                     <JerseyBadge meta={meta} />
                                     <div className="min-w-0 flex-1">
                                       <div className="flex items-center gap-1.5">
-                                        <span className="text-[15px] font-bold sm:text-sm sm:font-semibold text-white sm:text-slate-100 group-hover:text-white truncate leading-tight">
+                                        <span className="text-[15px] font-bold sm:text-sm sm:font-semibold text-white sm:text-slate-100 group-hover:text-white leading-tight line-clamp-2 sm:truncate">
                                           {row.playerName}
                                         </span>
                                         <BarChart3
-                                          className={`hidden sm:inline w-3.5 h-3.5 shrink-0 transition-colors ${
+                                          className={`w-3.5 h-3.5 shrink-0 transition-colors ${
                                             isExpanded
-                                              ? 'text-indigo-400'
-                                              : 'text-slate-600 group-hover:text-indigo-400'
+                                              ? 'text-[#2ee6c5] sm:text-indigo-400'
+                                              : 'text-slate-500 sm:text-slate-600 group-hover:text-[#2ee6c5] sm:group-hover:text-indigo-400'
                                           }`}
                                         />
                                       </div>
@@ -2574,10 +2595,10 @@ export default function PlayerPropsPage() {
                                           key={tile.id}
                                           type="button"
                                           onClick={() => handleTileClick(row, section.baseLabel, tile)}
-                                          className={`shrink-0 ${row.tiles.length === 1 ? 'w-[88px] sm:w-[92px]' : 'w-[72px] sm:w-[92px]'} h-[60px] sm:h-[62px] rounded-xl sm:rounded-lg border flex flex-col items-center justify-center px-1.5 sm:px-2 py-1.5 transition-all ${
+                                          className={`shrink-0 ${row.tiles.length === 1 ? 'w-[88px] sm:w-[92px]' : 'w-[74px] sm:w-[92px]'} h-[58px] sm:h-[62px] rounded-xl sm:rounded-lg border flex flex-col items-center justify-center px-1.5 sm:px-2 py-1.5 transition-all active:scale-95 ${
                                             selected
-                                              ? 'bg-teal-500/20 border-teal-400 text-white'
-                                              : 'bg-[#121923] border-white/[0.1] hover:border-teal-400/70 hover:bg-teal-500/10'
+                                              ? 'bg-[#01BDC6]/20 border-[#01BDC6]/75 text-white shadow-[0_0_12px_rgba(1,189,198,0.18)]'
+                                              : 'bg-[#111920] border-white/[0.1] hover:border-[#01BDC6]/65 hover:bg-[#01BDC6]/10'
                                           }`}
                                         >
                                           <span className="text-[11px] sm:text-[12px] font-semibold text-white leading-tight tabular-nums whitespace-nowrap">
@@ -2585,7 +2606,7 @@ export default function PlayerPropsPage() {
                                           </span>
                                           <span
                                             className={`text-[11px] sm:text-[12px] font-bold font-mono tabular-nums mt-1 leading-tight ${
-                                              selected ? 'text-teal-200' : 'text-teal-300'
+                                              selected ? 'text-[#9ff7ed]' : 'text-[#2ee6c5]'
                                             }`}
                                           >
                                             {formatOdds(tile.odds)}
@@ -2603,18 +2624,18 @@ export default function PlayerPropsPage() {
                                           key={tile.id}
                                           type="button"
                                           onClick={() => handleTileClick(row, section.baseLabel, tile)}
-                                          className={`shrink-0 w-full sm:w-[92px] h-[54px] sm:h-[62px] rounded-lg border flex flex-col items-center justify-center px-1.5 sm:px-2 py-1.5 transition-all ${
+                                          className={`shrink-0 w-full sm:w-[92px] h-[58px] sm:h-[62px] rounded-xl sm:rounded-lg border flex flex-col items-center justify-center px-1.5 sm:px-2 py-1.5 transition-all active:scale-95 ${
                                             selected
-                                              ? 'bg-indigo-600/20 border-indigo-500 text-white'
-                                              : 'bg-[#141824] border-slate-700/60 hover:border-indigo-500/80 hover:bg-indigo-500/10'
+                                              ? 'bg-[#01BDC6]/20 border-[#01BDC6]/75 text-white shadow-[0_0_12px_rgba(1,189,198,0.18)]'
+                                              : 'bg-[#111920] sm:bg-[#141824] border-white/[0.1] sm:border-slate-700/60 hover:border-[#01BDC6]/65 hover:bg-[#01BDC6]/10'
                                           }`}
                                         >
                                           <span className="text-[11px] sm:text-[12px] font-semibold text-white leading-tight tabular-nums whitespace-nowrap">
                                             {tile.label}
                                           </span>
                                           <span
-                                            className={`text-[11px] sm:text-[12px] font-semibold font-mono tabular-nums mt-1 leading-tight ${
-                                              selected ? 'text-indigo-200' : 'text-indigo-400'
+                                            className={`text-[11px] sm:text-[12px] font-bold sm:font-semibold font-mono tabular-nums mt-1 leading-tight ${
+                                              selected ? 'text-[#9ff7ed]' : 'text-[#2ee6c5] sm:text-indigo-400'
                                             }`}
                                           >
                                             {formatOdds(tile.odds)}

@@ -548,11 +548,21 @@ async function phase3RunModels(token) {
     getCollection(token, 'daily_games', 300),
     getCollection(token, 'model_predictions', 300)
   ]);
-  const existingPredMap = new Map(existingPredictions.map(p => [p.id, p]));
+  const existingPredMap = new Map();
+  for (const p of existingPredictions) {
+    const rawId = String(p.gameId || p.id || '').replace(/^[A-Z]+_/, '').trim();
+    if (p.id) existingPredMap.set(String(p.id), p);
+    if (rawId && (!existingPredMap.has(rawId) || (!/^[A-Z]+_/.test(String(p.id)) && /^[A-Z]+_/.test(String(existingPredMap.get(rawId)?.id))))) {
+      existingPredMap.set(rawId, p);
+    }
+  }
   console.log(`Loaded ${dailyGames.length} daily_games docs and ${existingPredictions.length} existing model_predictions.`);
   const predictionsToSave = [];
   const signalsSummary = { 'ELITE VALUE': 0, 'STRONG VALUE': 0, 'PLAYABLE': 0, 'No Play': 0 };
   let skippedExisting = 0;
+  let skippedStarted = 0;
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
 
   for (const item of SPORTS_CONFIG) {
     let events = [];
@@ -576,24 +586,49 @@ async function phase3RunModels(token) {
       const awayComp = comp.competitors?.find(c => c.homeAway === 'away');
       if (!homeComp || !awayComp) continue;
 
-      const gameId = event.id;
+      const gameId = String(event.id);
+      const startTime = event.date;
+      const eventStartMs = new Date(startTime).getTime();
+      const timeUntilStart = eventStartMs - nowMs;
+      const statusState = event.status?.type?.state || comp.status?.type?.state || '';
+      const isStartedOrLive = statusState === 'in' || statusState === 'post' || !Number.isFinite(eventStartMs) || timeUntilStart <= 0;
+      const shouldFreezeNow = timeUntilStart <= 15 * 60 * 1000;
+
       const existingPred = existingPredMap.get(gameId);
-      if (existingPred && (existingPred.status === 'graded' || existingPred.isFrozen === true)) {
+
+      // NEVER generate or overwrite a prediction once a game has started/finished or if one already exists!
+      // Existing docs preserve their locked pick or No Play; daily_master_sync only freezes them at/past tip-off.
+      if (existingPred) {
+        if (existingPred.status === 'pending' && !existingPred.isFrozen && (shouldFreezeNow || isStartedOrLive)) {
+          predictionsToSave.push({
+            id: existingPred.id || gameId,
+            data: {
+              ...existingPred,
+              isFrozen: true,
+              frozenAt: existingPred.frozenAt || nowIso,
+              updatedAt: nowIso,
+            }
+          });
+        }
         skippedExisting++;
+        continue;
+      }
+
+      if (isStartedOrLive || timeUntilStart > 36 * 60 * 60 * 1000) {
+        if (isStartedOrLive) skippedStarted++;
+        else skippedExisting++;
         continue;
       }
 
       const homeTeam = homeComp.team.displayName || homeComp.team.name;
       const awayTeam = awayComp.team.displayName || awayComp.team.name;
-      const startTime = event.date;
-      const eventStartMs = new Date(startTime).getTime();
 
       const hNorm = normalize(homeTeam);
       const aNorm = normalize(awayTeam);
 
       // Match with consensus market spread from dailyGames (preferring same-day matchup)
-      let spreadPoints = 0;
-      let spreadSource = "Pick'em / Model Fair Value";
+      let spreadPoints = null;
+      let spreadSource = 'none';
 
       const matchedGame = dailyGames
         .filter(d => {
@@ -648,12 +683,18 @@ async function phase3RunModels(token) {
         continue;
       }
 
+      const isSoccerSport = item.sport === 'EPL' || item.sport === 'UCL';
+      if (!isSoccerSport && spreadPoints === null) {
+        skippedExisting++;
+        continue;
+      }
+
       let modelEndpoint = '';
       if (item.sport === 'NFL') {
         modelEndpoint = `/api/predict-nfl?home=${encodeURIComponent(homeTeam)}&away=${encodeURIComponent(awayTeam)}&marketSpread=${spreadPoints}`;
       } else if (item.sport === 'NBA') {
         modelEndpoint = `/api/predict-game?home=${encodeURIComponent(homeTeam)}&away=${encodeURIComponent(awayTeam)}&marketSpread=${spreadPoints}`;
-      } else if (item.sport === 'EPL' || item.sport === 'UCL') {
+      } else if (isSoccerSport) {
         modelEndpoint = `/api/predict-soccer?home=${encodeURIComponent(homeTeam)}&away=${encodeURIComponent(awayTeam)}&league=${item.sport}`;
       } else {
         skippedExisting++;
@@ -715,7 +756,8 @@ async function phase3RunModels(token) {
           recommendedSide: pick,
           modelSource,
           status: 'pending',
-          isFrozen: false,
+          isFrozen: shouldFreezeNow,
+          frozenAt: shouldFreezeNow ? nowIso : null,
           actualScore: null,
           correct: null,
           confidence,
@@ -726,10 +768,10 @@ async function phase3RunModels(token) {
 
   if (predictionsToSave.length > 0) {
     await batchSetDocs(token, 'model_predictions', predictionsToSave);
-    console.log(`✅ Saved ${predictionsToSave.length} model prediction(s) to Firestore (preserved ${skippedExisting} graded/frozen).`);
+    console.log(`✅ Saved ${predictionsToSave.length} model prediction(s) to Firestore (preserved ${skippedExisting} existing, skipped ${skippedStarted} started/live).`);
     console.log(`   Signals generated: ELITE: ${signalsSummary['ELITE VALUE']}, STRONG: ${signalsSummary['STRONG VALUE']}, PLAYABLE: ${signalsSummary['PLAYABLE']}`);
-  } else if (skippedExisting > 0) {
-    console.log(`✅ No new predictions to write (preserved ${skippedExisting} graded/frozen).`);
+  } else if (skippedExisting > 0 || skippedStarted > 0) {
+    console.log(`✅ No new predictions to write (preserved ${skippedExisting} existing, skipped ${skippedStarted} started/live).`);
   }
 
   return { totalPredictions: predictionsToSave.length, signalsSummary };

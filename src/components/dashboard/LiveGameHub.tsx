@@ -180,11 +180,15 @@ export function LiveGameHub({ game }: LiveGameHubProps) {
     // Model Pick Snapshot Details (NHL model is TBD Coming Soon; Pro-only)
     const { isPro } = useProAccess();
     const isNhl = game.sport === 'NHL';
-    const hasModelPrediction = isPro && !isNhl && !!game.modelPrediction;
-    const modelPick = isPro && !isNhl ? game.modelPrediction?.recommendedSide : null;
+    const isSoccer = game.sport === 'EPL' || game.sport === 'UCL';
+    const vegasSpread =
+      typeof game.odds?.spread?.points === 'number' && Number.isFinite(game.odds.spread.points)
+        ? game.odds.spread.points
+        : undefined;
+    const hasModelPrediction = isPro && !isNhl && !!game.modelPrediction && (isSoccer || vegasSpread !== undefined);
+    const modelPick = hasModelPrediction ? game.modelPrediction?.recommendedSide : null;
     const betSignal = game.modelPrediction?.betSignal || 'MODEL PICK';
     const projSpread = isPro ? game.modelPrediction?.projectedSpread : undefined;
-    const vegasSpread = game.odds?.spread?.points;
 
     // Live margin calculations
     const awayScoreNum = parseInt(awayTotal || String(game.liveScore?.away || '0'), 10);

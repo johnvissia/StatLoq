@@ -161,8 +161,12 @@ export async function GET(request: NextRequest) {
     const home = searchParams.get('home') || '';
     const away = searchParams.get('away') || '';
     const marketSpreadStr = searchParams.get('marketSpread');
-    const hasMarketSpread = marketSpreadStr !== null && marketSpreadStr !== 'null' && marketSpreadStr !== '';
-    const marketSpread = hasMarketSpread ? parseFloat(marketSpreadStr || '0') : 0;
+    const parsedMarketSpread =
+      marketSpreadStr !== null && marketSpreadStr !== 'null' && marketSpreadStr.trim() !== ''
+        ? Number(marketSpreadStr)
+        : NaN;
+    const hasMarketSpread = Number.isFinite(parsedMarketSpread) && Math.abs(parsedMarketSpread) <= 50;
+    const marketSpread = hasMarketSpread ? parsedMarketSpread : 0;
 
     if (!home || !away) {
       return NextResponse.json({ error: 'Missing home or away team name' }, { status: 400 });
@@ -177,11 +181,11 @@ export async function GET(request: NextRequest) {
           gameId: `temp-${home}-${away}`,
           homeTeam: home,
           awayTeam: away,
-          marketSpread: hasMarketSpread ? marketSpread : 0,
+          marketSpread: hasMarketSpread ? marketSpread : null,
           projectedSpread: 0,
           zScore: 0.0,
           edge: 0.0,
-          recommendedSide: home,
+          recommendedSide: null,
           betSignal: 'No Play',
           confidence: 'No Data',
           expectedValue: 0,
@@ -317,7 +321,7 @@ export async function GET(request: NextRequest) {
         gameId: `temp-${home}-${away}`,
         homeTeam: home,
         awayTeam: away,
-        marketSpread: hasMarketSpread ? marketSpread : 0,
+        marketSpread: hasMarketSpread ? marketSpread : null,
         projectedSpread: parseFloat(projectedSpread.toFixed(2)),
         zScore: parseFloat(zScore.toFixed(2)),
         edge: parseFloat(edge.toFixed(2)),

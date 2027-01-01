@@ -961,20 +961,34 @@ export default function DashboardPage() {
               cachedLockedPred.status === 'graded' ||
               isLockedWindow)
         );
+        const gameMarketSpread = getGameMarketSpread(game);
+        const isSoccerSport =
+          (game.sport || '').toUpperCase() === 'EPL' || (game.sport || '').toUpperCase() === 'UCL';
+        const hasRealLine = isSoccerSport || gameMarketSpread !== null;
+
         const spreadKey = getPredictionCacheKey(game);
         const livePred =
-          isPro && lockedPredsLoaded && game.statusState === 'pre' && !isCachedLocked
+          isPro && lockedPredsLoaded && game.statusState === 'pre' && !isCachedLocked && hasRealLine
             ? liveModelPreds[spreadKey] || getCachedLiveModelPrediction(game)
             : null;
 
         let nextModelPrediction = game.modelPrediction;
-        if (isCachedLocked && cachedLockedPred) {
-          nextModelPrediction = {
-            recommendedSide: cachedLockedPred.recommendedSide ?? undefined,
-            projectedSpread: cachedLockedPred.projectedSpread,
-            betSignal: cachedLockedPred.betSignal,
-            zScore: cachedLockedPred.zScore,
-          };
+        if (!hasRealLine) {
+          nextModelPrediction = undefined;
+        } else if (isCachedLocked && cachedLockedPred) {
+          const cachedMarketMissing =
+            !isSoccerSport &&
+            (cachedLockedPred.marketSpread === null ||
+              cachedLockedPred.marketSpread === undefined ||
+              (cachedLockedPred.marketSpread === 0 && cachedLockedPred.spreadSource === 'Consensus'));
+          nextModelPrediction = cachedMarketMissing
+            ? undefined
+            : {
+                recommendedSide: cachedLockedPred.recommendedSide ?? undefined,
+                projectedSpread: cachedLockedPred.projectedSpread,
+                betSignal: cachedLockedPred.betSignal,
+                zScore: cachedLockedPred.zScore,
+              };
         } else if (livePred) {
           if (cachedLockedPred && cachedLockedPred.recommendedSide && livePred.raw?.prediction) {
             const liveInjSnap = buildInjurySnapshot(
@@ -1041,8 +1055,12 @@ export default function DashboardPage() {
   const visiblePreGameKey = useMemo(
     () =>
       filteredAndSortedGames
-        .filter(g => g.statusState === 'pre' && Boolean(getModelEndpoint(g.sport)))
-        .map(g => `${g.id}:${getGameMarketSpread(g)}`)
+        .filter(g => {
+          if (g.statusState !== 'pre' || !getModelEndpoint(g.sport)) return false;
+          const s = (g.sport || '').toUpperCase();
+          return s === 'EPL' || s === 'UCL' || getGameMarketSpread(g) !== null;
+        })
+        .map(g => `${g.id}:${getGameMarketSpread(g) ?? 'null'}`)
         .join('|'),
     [filteredAndSortedGames]
   );
@@ -1051,6 +1069,8 @@ export default function DashboardPage() {
     if (!isPro || !user || !lockedPredsLoaded) return;
     const targets = filteredAndSortedGames.filter(g => {
       if (g.statusState !== 'pre' || !getModelEndpoint(g.sport)) return false;
+      const s = (g.sport || '').toUpperCase();
+      if (s !== 'EPL' && s !== 'UCL' && getGameMarketSpread(g) === null) return false;
       const cachedLocked =
         lockedModelPreds[g.id] || (g.oddsApiId ? lockedModelPreds[g.oddsApiId] : undefined);
       const startMs = new Date(g.startTime).getTime();

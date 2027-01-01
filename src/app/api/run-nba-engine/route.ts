@@ -48,7 +48,11 @@ export async function POST(request: NextRequest) {
         const existingByGameId = new Map<string, any>();
         for (const p of existingPredictions) {
             const gid = String(p.gameId || p.id || '').replace(/^[A-Z]+_/, '').trim();
-            if (gid) existingByGameId.set(gid, p);
+            if (!gid) continue;
+            const prev = existingByGameId.get(gid);
+            if (!prev || (!/^[A-Z]+_/.test(String(p.id)) && /^[A-Z]+_/.test(String(prev.id)))) {
+                existingByGameId.set(gid, p);
+            }
         }
 
         const formatNyDate = (date: Date) => {
@@ -63,25 +67,40 @@ export async function POST(request: NextRequest) {
         const todayNy = formatNyDate(now);
 
         const twentyFourHours = 24 * 60 * 60 * 1000;
-        const todayNbaGames = allGames.filter(g => {
+        const nowMs = now.getTime();
+        const isPreGameUpcoming = (g: any) => {
             if (g.sport !== 'NBA') return false;
-            if (g.statusState === 'post') return false;
+            if (g.statusState !== 'pre') return false;
+            const gameTime = new Date(g.startTime).getTime();
+            return Number.isFinite(gameTime) && gameTime > nowMs;
+        };
+
+        const todayNbaGames = allGames.filter(g => {
+            if (!isPreGameUpcoming(g)) return false;
             const gameNy = formatNyDate(new Date(g.startTime));
-            return gameNy === todayNy || g.statusState === 'in';
+            return gameNy === todayNy;
         });
 
         const targetNbaGames = todayNbaGames.length > 0 ? todayNbaGames : allGames.filter(g => {
-            if (g.sport !== 'NBA') return false;
+            if (!isPreGameUpcoming(g)) return false;
             const gameTime = new Date(g.startTime).getTime();
-            const timeUntilStart = gameTime - now.getTime();
-            if (timeUntilStart > twentyFourHours && g.statusState !== 'in') return false;
-            if (g.statusState === 'post') return false;
-            return true;
+            return gameTime - nowMs <= twentyFourHours;
         });
 
         const predictedGames: any[] = [];
 
         for (const game of targetNbaGames) {
+            const gameTimeMs = new Date(game.startTime).getTime();
+            const timeUntilStart = gameTimeMs - nowMs;
+            const shouldFreezeNow = timeUntilStart <= 15 * 60 * 1000;
+            const existing = existingByGameId.get(String(game.id));
+
+            // Never re-run or overwrite a graded/frozen game (including frozen No Play)
+            if (existing && (existing.status === 'graded' || existing.isFrozen === true)) {
+                predictedGames.push(existing);
+                continue;
+            }
+
             const hName = normalizeTeamName(game.homeTeam.name);
             const aName = normalizeTeamName(game.awayTeam.name);
 
@@ -90,13 +109,12 @@ export async function POST(request: NextRequest) {
                 normalizeTeamName(d.awayTeam) === aName
             );
 
-            let spreadPoints = 0;
-            let spreadSource = 'Consensus';
             const preferredSpread = selectPreferredSpreadFromBookmakers(dg?.bookmakerOdds, game.homeTeam.name);
-            if (preferredSpread) {
-                spreadPoints = preferredSpread.points;
-                spreadSource = preferredSpread.source;
+            if (!preferredSpread) {
+                continue;
             }
+            const spreadPoints = preferredSpread.points;
+            const spreadSource = preferredSpread.source;
 
             try {
                 const internalHeaders: Record<string, string> = process.env.CRON_SECRET
@@ -127,8 +145,6 @@ export async function POST(request: NextRequest) {
                         game.awayTeam.name
                     );
                     const injuryFingerprint = buildInjuryFingerprint(injurySnapshot);
-                    const existing = existingByGameId.get(String(game.id));
-
                     const { record: gameData } = mergePredictionWithLock(
                         existing,
                         {
@@ -151,7 +167,8 @@ export async function POST(request: NextRequest) {
                             injurySnapshot,
                             injuryFingerprint,
                             status: 'pending',
-                            isFrozen: false
+                            isFrozen: shouldFreezeNow,
+                            frozenAt: shouldFreezeNow ? now.toISOString() : null
                         },
                         now.toISOString()
                     );
