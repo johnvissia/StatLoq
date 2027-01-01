@@ -187,6 +187,8 @@ function ModelPageContent() {
   const [hideLocked, setHideLocked] = useState(true);
   const [expandedGameId, setExpandedGameId] = useState<string | null>(null);
   const [expandedInjuriesIds, setExpandedInjuriesIds] = useState<Set<string>>(() => new Set());
+  const [expandedInjuryUpdateIds, setExpandedInjuryUpdateIds] = useState<Set<string>>(() => new Set());
+  const [showAllMobilePicks, setShowAllMobilePicks] = useState(false);
   const [detailItem, setDetailItem] = useState<PredictionResult | null>(null);
   const [cachedDetailItem, setCachedDetailItem] = useState<PredictionResult | null>(null);
 
@@ -224,6 +226,8 @@ function ModelPageContent() {
       setRankedPredictions([]);
       setExpandedGameId(null);
       setExpandedInjuriesIds(new Set());
+      setExpandedInjuryUpdateIds(new Set());
+      setShowAllMobilePicks(false);
 
       try {
         const token = user ? await user.getIdToken().catch(() => null) : null;
@@ -464,6 +468,42 @@ function ModelPageContent() {
     [rankedPredictions, hideLocked]
   );
 
+  // Mobile default: surface only the top 1-3 high-value playable picks to reduce noise
+  const { mobileHighValuePicks, mobileDisplayPredictions, hiddenMobileCount } = useMemo(() => {
+    const playable = visiblePredictions.filter(item => {
+      const pred = item.prediction?.prediction || {};
+      const gameSport = (item.game.sport || 'NFL') as SupportedSport;
+      const mkt = pred.marketSpread;
+      const proj = pred.projectedSpread;
+      const hasMkt = mkt !== null && mkt !== undefined && Number.isFinite(Number(mkt));
+      if (!hasMkt || !pred.recommendedSide) return false;
+      const isHome = matchesTeamName(pred.recommendedSide, item.game.homeTeam.name);
+      const isAway = !isHome && matchesTeamName(pred.recommendedSide, item.game.awayTeam.name);
+      if (!isHome && !isAway) return false;
+      const sig = String(pred.betSignal || '').trim();
+      if (/^no play$/i.test(sig) || /^pass$/i.test(sig)) return false;
+      const edge = Number.isFinite(Number(proj)) ? Math.abs(Number(mkt) - Number(proj)) : null;
+      const minEdge = gameSport === 'NBA' ? 0.7 : 0.25;
+      return edge === null || edge >= minEdge;
+    });
+    const top = playable.slice(0, 3);
+    const display = showAllMobilePicks ? visiblePredictions : top;
+    return {
+      mobileHighValuePicks: top,
+      mobileDisplayPredictions: display,
+      hiddenMobileCount: Math.max(0, visiblePredictions.length - top.length),
+    };
+  }, [visiblePredictions, showAllMobilePicks]);
+
+  const toggleInjuryUpdateNote = (gameId: string) => {
+    setExpandedInjuryUpdateIds(prev => {
+      const next = new Set(prev);
+      if (next.has(gameId)) next.delete(gameId);
+      else next.add(gameId);
+      return next;
+    });
+  };
+
   const toggleShowAllInjuries = (gameId: string) => {
     setExpandedInjuriesIds(prev => {
       const next = new Set(prev);
@@ -623,9 +663,14 @@ function ModelPageContent() {
         </div>
       ) : (
         <>
-        {/* Mobile (< md): Spacious Stacked Pick Cards */}
+        {/* Mobile (< md): Top 1-3 High-Value Picks (others hidden by default) */}
         <div className="md:hidden space-y-3">
-          {visiblePredictions.map((item, idx) => {
+          {!showAllMobilePicks && mobileHighValuePicks.length === 0 && (
+            <div className="rounded-xl border border-white/[0.08] bg-[#0c131c] px-4 py-5 text-center text-xs text-slate-400">
+              No high-value plays right now.
+            </div>
+          )}
+          {mobileDisplayPredictions.map((item, idx) => {
             const pred = item.prediction?.prediction || {};
             const comps = item.prediction?.components;
             const gameSport = (item.game.sport || 'NFL') as SupportedSport;
@@ -639,10 +684,6 @@ function ModelPageContent() {
               marketSpread !== null &&
               marketSpread !== undefined &&
               Number.isFinite(Number(marketSpread));
-            const hasPick = Boolean(
-              hasMarketSpread && pred.recommendedSide && (isHomePick || isAwayPick)
-            );
-
             const vegasOnPick = hasMarketSpread
               ? isAwayPick
                 ? -Number(marketSpread)
@@ -659,9 +700,28 @@ function ModelPageContent() {
                 ? Math.abs(Number(marketSpread) - Number(projectedSpread))
                 : null;
 
+            const rawSignalStr = String(pred.betSignal || '').trim();
+            const isNoPlaySignal = /^no play$/i.test(rawSignalStr);
+            const minPlayableEdge = gameSport === 'NBA' ? 0.7 : 0.25;
+            const meetsEdgeThreshold = pointsEdge === null || pointsEdge >= minPlayableEdge;
+            const hasPick = Boolean(
+              hasMarketSpread &&
+              pred.recommendedSide &&
+              (isHomePick || isAwayPick) &&
+              !isNoPlaySignal &&
+              meetsEdgeThreshold
+            );
+            const isGuardrailHold =
+              !hasPick &&
+              Boolean(
+                pred.guardrailTriggered ||
+                (gameSport === 'NBA' && pointsEdge !== null && pointsEdge >= 2.98)
+              );
+            const isInjuryUpdateExpanded = expandedInjuryUpdateIds.has(item.game.id);
+
             const zScoreNum = Number(pred.zScore);
             const hasZ = Number.isFinite(zScoreNum);
-            const isPositivePlay = hasPick && pointsEdge !== null && pointsEdge > 0;
+            const isPositivePlay = hasPick && pointsEdge !== null && pointsEdge >= minPlayableEdge;
             const isTopEdge = isPositivePlay && (idx < 2 || (pointsEdge !== null && pointsEdge >= 8));
 
             const isExpanded = expandedGameId === item.game.id;
@@ -807,20 +867,51 @@ function ModelPageContent() {
                           >
                             Model Pick:
                           </span>
-                          {pred.pickChangedReason === 'injury_update' && (
+                          {pred.pickStage === 'early_look' && (
                             <span
-                              title={pred.pickChangeNote || 'Updated due to injury change'}
-                              className="inline-flex items-center rounded-full border border-amber-400/45 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-300"
+                              title={
+                                pred.hasQuestionableInjuries && Array.isArray(pred.questionablePlayers) && pred.questionablePlayers.length > 0
+                                  ? `Early lean — pending injury report: ${pred.questionablePlayers.join(', ')}`
+                                  : 'Early lean — will lock Official ~3h before tip-off'
+                              }
+                              className="inline-flex items-center rounded-full border border-sky-400/40 bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-sky-300"
                             >
-                              Injury Update
+                              Early Look
                             </span>
                           )}
-                          {pred.pickChangedReason !== 'injury_update' &&
-                            (item.prediction?.keptLockedPick || isLocked) &&
+                          {isGuardrailHold && (
+                            <span
+                              title={
+                                pred.guardrailReason ||
+                                `Outlier guardrail: raw model disagreement exceeded 8.5 pts vs. Vegas (${pointsEdge !== null ? `${pointsEdge.toFixed(1)} pts blended` : 'large gap'})`
+                              }
+                              className="inline-flex items-center rounded-full border border-orange-400/40 bg-orange-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-orange-300"
+                            >
+                              Guardrail
+                            </span>
+                          )}
+                          {pred.pickChangedReason === 'injury_update' && (
+                            <button
+                              type="button"
+                              onClick={e => {
+                                e.stopPropagation();
+                                toggleInjuryUpdateNote(item.game.id);
+                              }}
+                              aria-expanded={isInjuryUpdateExpanded}
+                              title={isInjuryUpdateExpanded ? 'Hide injury update details' : 'Click to view injury update details'}
+                              className="inline-flex items-center gap-1 rounded-full border border-amber-400/45 bg-amber-500/15 hover:bg-amber-500/25 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-300 transition-colors cursor-pointer"
+                            >
+                              Injury Update
+                              <ChevronDown className={`w-2.5 h-2.5 transition-transform ${isInjuryUpdateExpanded ? 'rotate-180' : ''}`} />
+                            </button>
+                          )}
+                          {pred.pickStage !== 'early_look' &&
+                            pred.pickChangedReason !== 'injury_update' &&
+                            (pred.pickStage === 'official' || item.prediction?.keptLockedPick || isLocked) &&
                             hasPick && (
                               <span className="inline-flex items-center gap-0.5 rounded-full border border-white/10 bg-white/[0.05] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-slate-300">
                                 <Lock className="w-2.5 h-2.5" />
-                                Locked
+                                {pred.pickStage === 'official' ? 'Official' : 'Locked'}
                               </span>
                             )}
                         </div>
@@ -833,11 +924,26 @@ function ModelPageContent() {
                             ? `${getLeagueTeamCode(pred.recommendedSide, gameSport)}${vegasOnPick !== null ? ` ${formatLine(vegasOnPick)}` : ''}`
                             : 'No Play'}
                         </span>
-                        {pred.pickChangedReason === 'injury_update' && pred.pickChangeNote && (
-                          <span className="block text-[10px] font-medium text-amber-300/90 mt-0.5 leading-snug">
-                            {pred.pickChangeNote}
+                        {isGuardrailHold && (
+                          <span className="block text-[10px] font-medium text-orange-300/85 mt-0.5 leading-snug">
+                            Held back: raw edge &gt; 8.5 pts vs. Vegas
                           </span>
                         )}
+                        {pred.pickStage === 'early_look' &&
+                          pred.hasQuestionableInjuries &&
+                          Array.isArray(pred.questionablePlayers) &&
+                          pred.questionablePlayers.length > 0 && (
+                            <span className="block text-[10px] font-medium text-sky-300/85 mt-0.5 leading-snug">
+                              Pending injury: {pred.questionablePlayers.slice(0, 2).join(', ')}
+                            </span>
+                          )}
+                        {pred.pickChangedReason === 'injury_update' &&
+                          isInjuryUpdateExpanded &&
+                          pred.pickChangeNote && (
+                            <span className="block text-[10px] font-medium text-amber-300/90 mt-1 rounded-md border border-amber-400/25 bg-amber-500/10 px-2 py-1 leading-snug">
+                              {pred.pickChangeNote}
+                            </span>
+                          )}
                       </div>
                     </div>
                     {hasPick && (
@@ -1060,6 +1166,23 @@ function ModelPageContent() {
               </div>
             );
           })}
+          {hiddenMobileCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowAllMobilePicks(prev => !prev)}
+              aria-expanded={showAllMobilePicks}
+              className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.05] py-2.5 text-xs font-medium text-slate-400 hover:text-slate-200 transition-colors"
+            >
+              <span>
+                {showAllMobilePicks
+                  ? 'Show top picks only'
+                  : `Show ${hiddenMobileCount} more ${hiddenMobileCount === 1 ? 'game' : 'games'}`}
+              </span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${showAllMobilePicks ? 'rotate-180' : ''}`}
+              />
+            </button>
+          )}
         </div>
 
         {/* Desktop (md+): Tight 5-Column Plain-English Table */}
@@ -1094,10 +1217,6 @@ function ModelPageContent() {
                     marketSpread !== null &&
                     marketSpread !== undefined &&
                     Number.isFinite(Number(marketSpread));
-                  const hasPick = Boolean(
-                    hasMarketSpread && pred.recommendedSide && (isHomePick || isAwayPick)
-                  );
-
                   const vegasOnPick = hasMarketSpread
                     ? isAwayPick
                       ? -Number(marketSpread)
@@ -1114,9 +1233,29 @@ function ModelPageContent() {
                       ? Math.abs(Number(marketSpread) - Number(projectedSpread))
                       : null;
 
+                  const gameSport = (item.game.sport || 'NFL') as SupportedSport;
+                  const rawSignalStr = String(pred.betSignal || '').trim();
+                  const isNoPlaySignal = /^no play$/i.test(rawSignalStr);
+                  const minPlayableEdge = gameSport === 'NBA' ? 0.7 : 0.25;
+                  const meetsEdgeThreshold = pointsEdge === null || pointsEdge >= minPlayableEdge;
+                  const hasPick = Boolean(
+                    hasMarketSpread &&
+                    pred.recommendedSide &&
+                    (isHomePick || isAwayPick) &&
+                    !isNoPlaySignal &&
+                    meetsEdgeThreshold
+                  );
+                  const isGuardrailHold =
+                    !hasPick &&
+                    Boolean(
+                      pred.guardrailTriggered ||
+                      (gameSport === 'NBA' && pointsEdge !== null && pointsEdge >= 2.98)
+                    );
+                  const isInjuryUpdateExpanded = expandedInjuryUpdateIds.has(item.game.id);
+
                   const zScoreNum = Number(pred.zScore);
                   const hasZ = Number.isFinite(zScoreNum);
-                  const isPositivePlay = hasPick && pointsEdge !== null && pointsEdge > 0;
+                  const isPositivePlay = hasPick && pointsEdge !== null && pointsEdge >= minPlayableEdge;
 
                   const isExpanded = expandedGameId === item.game.id;
                   const showAllInjuries = expandedInjuriesIds.has(item.game.id);
@@ -1207,23 +1346,64 @@ function ModelPageContent() {
                                   {pred.recommendedSide}
                                   {vegasOnPick !== null ? ` ${formatLine(vegasOnPick)}` : ''}
                                 </span>
-                                {pred.pickChangedReason === 'injury_update' && (
+                                {pred.pickStage === 'early_look' && (
                                   <span
-                                    title={pred.pickChangeNote || 'Updated due to injury change'}
-                                    className="inline-flex items-center rounded-full border border-amber-400/45 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-amber-300"
+                                    title={
+                                      pred.hasQuestionableInjuries && Array.isArray(pred.questionablePlayers) && pred.questionablePlayers.length > 0
+                                        ? `Early lean — pending injury report: ${pred.questionablePlayers.join(', ')}`
+                                        : 'Early lean — locks Official ~3h before tip-off'
+                                    }
+                                    className="inline-flex items-center rounded-full border border-sky-400/40 bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-sky-300"
                                   >
-                                    Injury Update
+                                    Early Look
                                   </span>
                                 )}
+                                {pred.pickStage === 'official' &&
+                                  pred.pickChangedReason !== 'injury_update' && (
+                                    <span className="inline-flex items-center gap-0.5 rounded-full border border-white/10 bg-white/[0.05] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-slate-300">
+                                      <Lock className="w-2.5 h-2.5" />
+                                      Official
+                                    </span>
+                                  )}
+                                {pred.pickChangedReason === 'injury_update' && (
+                                  <button
+                                    type="button"
+                                    onClick={e => {
+                                      e.stopPropagation();
+                                      toggleInjuryUpdateNote(item.game.id);
+                                    }}
+                                    aria-expanded={isInjuryUpdateExpanded}
+                                    title={isInjuryUpdateExpanded ? 'Hide injury update details' : 'Click to view injury update details'}
+                                    className="inline-flex items-center gap-1 rounded-full border border-amber-400/45 bg-amber-500/15 hover:bg-amber-500/25 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-amber-300 transition-colors cursor-pointer"
+                                  >
+                                    Injury Update
+                                    <ChevronDown className={`w-2.5 h-2.5 transition-transform ${isInjuryUpdateExpanded ? 'rotate-180' : ''}`} />
+                                  </button>
+                                )}
                               </div>
-                              {pred.pickChangedReason === 'injury_update' && pred.pickChangeNote && (
-                                <div className="text-[10px] text-amber-300/85 max-w-[230px] truncate" title={pred.pickChangeNote}>
-                                  {pred.pickChangeNote}
-                                </div>
-                              )}
+                              {pred.pickChangedReason === 'injury_update' &&
+                                isInjuryUpdateExpanded &&
+                                pred.pickChangeNote && (
+                                  <div className="text-[10px] text-amber-300/90 max-w-[260px] whitespace-normal rounded-md border border-amber-400/25 bg-amber-500/10 px-2 py-1 mt-1 leading-snug">
+                                    {pred.pickChangeNote}
+                                  </div>
+                                )}
                             </div>
                           ) : (
-                            <span className="text-xs font-medium text-slate-500">No Play</span>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-xs font-medium text-slate-500">No Play</span>
+                              {isGuardrailHold && (
+                                <span
+                                  title={
+                                    pred.guardrailReason ||
+                                    'Outlier guardrail: raw model disagreement exceeded 8.5 pts vs. Vegas'
+                                  }
+                                  className="inline-flex items-center rounded-full border border-orange-400/40 bg-orange-500/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-orange-300"
+                                >
+                                  Guardrail
+                                </span>
+                              )}
+                            </div>
                           )}
                         </td>
 

@@ -4,13 +4,15 @@ import { verifyApiAuth } from '@/lib/api-auth';
 import { normalizeTeamName } from '@/lib/team-names';
 import { DailyGame } from '@/lib/types';
 import { resilientSetDoc } from '@/lib/firestore-rest';
-import { getPendingPredictionsForSync, getRecentDailyGames } from '@/lib/snapshots';
+import { getPendingPredictionsForSync, getRecentDailyGames, readSnapshot, publishModelPredictionsSnapshot } from '@/lib/snapshots';
 import { syncAllInjuriesFromESPN } from '@/lib/services/espn-injuries';
 import {
     buildInjuryFingerprint,
     buildInjurySnapshot,
+    extractQuestionablePlayers,
     extractTeamNameFromPick,
     mergePredictionWithLock,
+    PickStage,
 } from '@/lib/prediction-lock';
 import { selectPreferredSpreadFromBookmakers } from '@/lib/preferred-odds';
 
@@ -34,6 +36,32 @@ export async function POST(request: NextRequest) {
                   ? 'https://statloq.com'
                   : `${reqUrl.protocol}//${reqUrl.host}`;
         const now = new Date();
+
+        const modeParam = (reqUrl.searchParams.get('mode') || 'auto').toLowerCase();
+        const mode: 'auto' | PickStage =
+            modeParam === 'early_look' || modeParam === 'official' ? modeParam : 'auto';
+        const rawWindowHours = Number(reqUrl.searchParams.get('windowHours') || '4.5');
+        const windowHours = Number.isFinite(rawWindowHours) && rawWindowHours > 0 ? rawWindowHours : 4.5;
+        const windowMs = windowHours * 60 * 60 * 1000;
+        const onlyWindow = reqUrl.searchParams.get('onlyWindow') === 'true';
+        const shouldPublish = reqUrl.searchParams.get('publish') === 'true';
+
+        // Check power ratings freshness before running models
+        let ratingsCalculatedAt: string | null = null;
+        let ratingsAgeHours: number | null = null;
+        try {
+            const ratingsSnap = await readSnapshot<Record<string, any>>('nba_team_stats');
+            if (ratingsSnap?.data && typeof ratingsSnap.data === 'object') {
+                const firstTeam = Object.values(ratingsSnap.data)[0] as any;
+                ratingsCalculatedAt = firstTeam?.powerRatings?.calculatedAt || ratingsSnap.updatedAt || null;
+                if (ratingsCalculatedAt) {
+                    const ageMs = now.getTime() - new Date(ratingsCalculatedAt).getTime();
+                    ratingsAgeHours = Number.isFinite(ageMs) ? Number((ageMs / 3600000).toFixed(1)) : null;
+                }
+            }
+        } catch {
+            // Non-blocking freshness probe
+        }
 
         // 1. Update NBA injuries from ESPN in background
         await syncAllInjuriesFromESPN().catch(e => {
@@ -82,18 +110,54 @@ export async function POST(request: NextRequest) {
             return gameNy === todayNy;
         });
 
-        const targetNbaGames = todayNbaGames.length > 0 ? todayNbaGames : allGames.filter(g => {
+        const baseTargetGames = todayNbaGames.length > 0 ? todayNbaGames : allGames.filter(g => {
             if (!isPreGameUpcoming(g)) return false;
             const gameTime = new Date(g.startTime).getTime();
             return gameTime - nowMs <= twentyFourHours;
         });
 
+        const targetNbaGames = onlyWindow
+            ? baseTargetGames.filter(g => new Date(g.startTime).getTime() - nowMs <= windowMs)
+            : baseTargetGames;
+
+        // Short-circuit when a fixed slate anchor fires with no games in its window (0 extra writes!)
+        if (targetNbaGames.length === 0) {
+            return NextResponse.json({
+                success: true,
+                sport: 'NBA',
+                mode,
+                onlyWindow,
+                windowHours,
+                skippedNoGamesInWindow: true,
+                generatedAt: now.toISOString(),
+                totalGames: 0,
+                ratingsFreshness: {
+                    calculatedAt: ratingsCalculatedAt,
+                    ageHours: ratingsAgeHours,
+                    isStale: ratingsAgeHours !== null ? ratingsAgeHours > 26 : true,
+                },
+                games: [],
+            });
+        }
+
         const predictedGames: any[] = [];
+        let promotedCount = 0;
+        let injuryChangedCount = 0;
+        let earlyLookCount = 0;
+        let officialCount = 0;
 
         for (const game of targetNbaGames) {
             const gameTimeMs = new Date(game.startTime).getTime();
             const timeUntilStart = gameTimeMs - nowMs;
             const shouldFreezeNow = timeUntilStart <= 15 * 60 * 1000;
+            const pickStage: PickStage =
+                mode === 'early_look'
+                    ? 'early_look'
+                    : mode === 'official'
+                      ? 'official'
+                      : timeUntilStart <= windowMs
+                        ? 'official'
+                        : 'early_look';
             const existing = existingByGameId.get(String(game.id));
 
             // Never re-run or overwrite a graded/frozen game (including frozen No Play)
@@ -123,8 +187,9 @@ export async function POST(request: NextRequest) {
                     : request.headers.get('Authorization')
                       ? { Authorization: request.headers.get('Authorization')! }
                       : {};
+                const gameDateNy = formatNyDate(new Date(game.startTime));
                 const predRes = await fetch(
-                    `${baseUrl}/api/predict-game?home=${encodeURIComponent(hName)}&away=${encodeURIComponent(aName)}&marketSpread=${spreadPoints}`,
+                    `${baseUrl}/api/predict-game?home=${encodeURIComponent(hName)}&away=${encodeURIComponent(aName)}&marketSpread=${spreadPoints}&gameDate=${gameDateNy}`,
                     { headers: internalHeaders }
                 );
                 const predJson = await predRes.json();
@@ -145,8 +210,9 @@ export async function POST(request: NextRequest) {
                         game.homeTeam.name,
                         game.awayTeam.name
                     );
+                    const questionablePlayers = extractQuestionablePlayers(predJson.injuries);
                     const injuryFingerprint = buildInjuryFingerprint(injurySnapshot);
-                    const { record: gameData } = mergePredictionWithLock(
+                    const { record: gameData, changedDueToInjury, promotedToOfficial } = mergePredictionWithLock(
                         existing,
                         {
                             id: existing?.id || game.id,
@@ -165,14 +231,25 @@ export async function POST(request: NextRequest) {
                             betSignal: prediction.betSignal || 'No Play',
                             recommendedSide: cleanRec || null,
                             confidence: prediction.confidence,
+                            guardrailTriggered: Boolean(prediction.guardrailTriggered),
+                            guardrailReason: prediction.guardrailReason || null,
+                            rawEdge: typeof prediction.rawEdge === 'number' ? prediction.rawEdge : null,
+                            pickStage,
                             injurySnapshot,
                             injuryFingerprint,
+                            questionablePlayers,
+                            hasQuestionableInjuries: questionablePlayers.length > 0,
                             status: 'pending',
                             isFrozen: shouldFreezeNow,
                             frozenAt: shouldFreezeNow ? now.toISOString() : null
                         },
                         now.toISOString()
                     );
+
+                    if (changedDueToInjury) injuryChangedCount++;
+                    if (promotedToOfficial) promotedCount++;
+                    if (gameData.pickStage === 'early_look') earlyLookCount++;
+                    else officialCount++;
 
                     predictedGames.push(gameData);
 
@@ -186,11 +263,34 @@ export async function POST(request: NextRequest) {
             }
         }
 
+        let snapshotPublished = false;
+        if (shouldPublish && predictedGames.length > 0) {
+            try {
+                await publishModelPredictionsSnapshot();
+                snapshotPublished = true;
+            } catch (snapErr: any) {
+                console.warn('[run-nba-engine] Failed to publish model_predictions snapshot:', snapErr?.message);
+            }
+        }
+
         return NextResponse.json({
             success: true,
             sport: 'NBA',
+            mode,
+            onlyWindow,
+            windowHours,
             generatedAt: now.toISOString(),
             totalGames: predictedGames.length,
+            earlyLookCount,
+            officialCount,
+            promotedCount,
+            injuryChangedCount,
+            snapshotPublished,
+            ratingsFreshness: {
+                calculatedAt: ratingsCalculatedAt,
+                ageHours: ratingsAgeHours,
+                isStale: ratingsAgeHours !== null ? ratingsAgeHours > 26 : true,
+            },
             games: predictedGames
         });
 

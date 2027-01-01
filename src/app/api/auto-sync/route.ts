@@ -87,11 +87,16 @@ export async function GET(request: NextRequest) {
     // 3. Update Injuries
     await runStep('updateInjuries', `${baseUrl}/api/update-injuries`);
 
-    // 4. Update Power Ratings
+    // 4. Sync all 30 NBA team game logs FIRST so power ratings are never computed from stale data
+    await runStep('syncNbaTeamsBatch1', `${baseUrl}/api/sync-all-nba-teams`, 'POST', { batch: 1 });
+    await runStep('syncNbaTeamsBatch2', `${baseUrl}/api/sync-all-nba-teams`, 'POST', { batch: 2 });
+    await runStep('syncNbaTeamsBatch3', `${baseUrl}/api/sync-all-nba-teams`, 'POST', { batch: 3 });
+
+    // 4b. Recalculate Power Ratings from fresh team logs
     await runStep('powerRatings', `${baseUrl}/api/calculate-power-ratings`, 'POST');
 
-    // 5. Run Prediction Engines
-    await runStep('nbaEngine', `${baseUrl}/api/run-nba-engine`, 'POST');
+    // 5. Run Prediction Engines (NBA auto-tags Early Look vs Official based on tip-off window)
+    await runStep('nbaEngine', `${baseUrl}/api/run-nba-engine?mode=auto`, 'POST');
     await runStep('eplEngine', `${baseUrl}/api/run-epl-engine`, 'POST');
     await runStep('uclEngine', `${baseUrl}/api/run-ucl-engine`, 'POST');
 

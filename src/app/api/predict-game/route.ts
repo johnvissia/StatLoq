@@ -18,12 +18,12 @@ import { readSnapshot } from '@/lib/snapshots';
 
 export const dynamic = 'force-dynamic';
 
-const LIVE_NBA_INJ_CACHE: { expiresAt: number; byTeam: Record<string, Array<{ name: string; status: string; description: string }>> } = {
+const LIVE_NBA_INJ_CACHE: { expiresAt: number; byTeam: Record<string, Array<{ name: string; status: string; description: string; updatedAt?: string }>> } = {
     expiresAt: 0,
     byTeam: {},
 };
 
-async function getLiveNbaInjuriesForTeam(teamName: string): Promise<Array<{ name: string; status: string; description: string }> | null> {
+async function getLiveNbaInjuriesForTeam(teamName: string): Promise<Array<{ name: string; status: string; description: string; updatedAt?: string }> | null> {
     const now = Date.now();
     if (LIVE_NBA_INJ_CACHE.expiresAt <= now) {
         try {
@@ -33,7 +33,7 @@ async function getLiveNbaInjuriesForTeam(teamName: string): Promise<Array<{ name
             });
             if (!res.ok) return null;
             const json = await res.json();
-            const map: Record<string, Array<{ name: string; status: string; description: string }>> = {};
+            const map: Record<string, Array<{ name: string; status: string; description: string; updatedAt?: string }>> = {};
             for (const teamEntry of Array.isArray(json?.injuries) ? json.injuries : []) {
                 const displayName = String(teamEntry?.displayName || teamEntry?.team?.displayName || '');
                 if (!displayName) continue;
@@ -41,6 +41,7 @@ async function getLiveNbaInjuriesForTeam(teamName: string): Promise<Array<{ name
                     name: String(inj?.athlete?.displayName || '').trim(),
                     status: String(inj?.status || '').trim(),
                     description: String(inj?.shortComment || inj?.longComment || '').trim(),
+                    updatedAt: String(inj?.date || '').trim(),
                 })).filter((x: any) => x.name && x.status);
                 const kNorm = normalizeTeamName(displayName).toLowerCase().replace(/[^a-z0-9]/g, '');
                 const kRaw = displayName.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -59,8 +60,8 @@ async function getLiveNbaInjuriesForTeam(teamName: string): Promise<Array<{ name
 }
 
 
-// Constants
-const LEAGUE_AVG_PACE = 99.0; // Approximation, should be dynamic in full production
+// Fallback league pace if snapshot metadata is unavailable
+const DEFAULT_LEAGUE_AVG_PACE = 96.9;
 const SCHEDULE_RESIDUAL = 0; // Placeholder for Schedule Strength adjustment if not in Base
 
 // Altitude Cities (Elevation > 1200m)
@@ -159,6 +160,147 @@ async function getTeamStats(abbrevOrName: string) {
     };
 }
 
+import { normalizeESPNTeamAbbreviation } from '@/lib/nba-data';
+
+const GLOBAL_RECENT_GAMES_CACHE_KEY = '__statloqNbaRecentGamesCache__';
+const RECENT_GAMES_CACHE_TTL_MS = 15 * 60 * 1000;
+
+function formatNyDateKey(date: Date): string {
+    const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/New_York',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).formatToParts(date);
+    return `${parts.find(p => p.type === 'year')?.value}-${parts.find(p => p.type === 'month')?.value}-${parts.find(p => p.type === 'day')?.value}`;
+}
+
+function nyDateDiffDays(fromKey: string, toKey: string): number {
+    const [fy, fm, fd] = fromKey.split('-').map(Number);
+    const [ty, tm, td] = toKey.split('-').map(Number);
+    if (!fy || !fm || !fd || !ty || !tm || !td) return 99;
+    const fromUtc = Date.UTC(fy, fm - 1, fd);
+    const toUtc = Date.UTC(ty, tm - 1, td);
+    return Math.round((toUtc - fromUtc) / (24 * 60 * 60 * 1000));
+}
+
+/**
+ * Fetches NBA team game date keys (America/New_York YYYY-MM-DD) for the past 3 days
+ * from ESPN's public scoreboard (3 tiny fetches, cached 15 min across the entire slate).
+ */
+async function getRecentNbaGamesByAbbr(): Promise<Map<string, Set<string>>> {
+    const cached = (globalThis as any)[GLOBAL_RECENT_GAMES_CACHE_KEY] as
+        | { expiresAt: number; data: Map<string, Set<string>> }
+        | undefined;
+    const now = Date.now();
+    if (cached && cached.expiresAt > now) {
+        return cached.data;
+    }
+
+    const result = new Map<string, Set<string>>();
+    const todayKey = formatNyDateKey(new Date(now));
+    const [ty, tm, td] = todayKey.split('-').map(Number);
+
+    const priorKeys: string[] = [];
+    for (let offset = 1; offset <= 3; offset++) {
+        const d = new Date(Date.UTC(ty, tm - 1, td - offset));
+        const y = d.getUTCFullYear();
+        const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+        const day = String(d.getUTCDate()).padStart(2, '0');
+        priorKeys.push(`${y}${m}${day}`);
+    }
+
+    await Promise.all(
+        priorKeys.map(async yyyymmdd => {
+            try {
+                const res = await fetch(
+                    `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${yyyymmdd}`,
+                    { cache: 'no-store', signal: AbortSignal.timeout(5000) }
+                );
+                if (!res.ok) return;
+                const data = await res.json();
+                for (const event of data.events || []) {
+                    const statusState = event.status?.type?.state;
+                    if (statusState !== 'post' && statusState !== 'in') continue;
+                    const eventKey = event.date
+                        ? formatNyDateKey(new Date(event.date))
+                        : `${yyyymmdd.slice(0, 4)}-${yyyymmdd.slice(4, 6)}-${yyyymmdd.slice(6, 8)}`;
+                    const comp = event.competitions?.[0];
+                    for (const c of comp?.competitors || []) {
+                        const rawAbbr = c?.team?.abbreviation;
+                        if (!rawAbbr) continue;
+                        const abbr = normalizeESPNTeamAbbreviation(rawAbbr);
+                        if (!result.has(abbr)) result.set(abbr, new Set());
+                        result.get(abbr)!.add(eventKey);
+                    }
+                }
+            } catch {
+                // Non-blocking; caller falls back to snapshot recentGameDates
+            }
+        })
+    );
+
+    if (result.size > 0) {
+        (globalThis as any)[GLOBAL_RECENT_GAMES_CACHE_KEY] = {
+            expiresAt: now + RECENT_GAMES_CACHE_TTL_MS,
+            data: result,
+        };
+    }
+    return result;
+}
+
+function resolveTeamRestContext(
+    abbr: string,
+    stats: any,
+    espnRecentByAbbr: Map<string, Set<string>>,
+    targetDateKey: string,
+    explicitRestParam: string | null
+): { isBackToBack: boolean; is3in4: boolean; daysRest: number; recentGamesInLast3Days: number; source: string } {
+    if (explicitRestParam !== null && explicitRestParam.trim() !== '') {
+        const parsed = parseInt(explicitRestParam, 10);
+        if (Number.isFinite(parsed)) {
+            return {
+                isBackToBack: parsed === 0,
+                is3in4: false,
+                daysRest: parsed,
+                recentGamesInLast3Days: parsed === 0 ? 1 : 0,
+                source: 'override',
+            };
+        }
+    }
+
+    const normAbbr = normalizeESPNTeamAbbreviation(abbr);
+    const dateKeys = new Set<string>(espnRecentByAbbr.get(normAbbr) || []);
+
+    if (dateKeys.size === 0 && Array.isArray(stats?.recentGameDates)) {
+        for (const iso of stats.recentGameDates) {
+            const parsed = new Date(iso);
+            if (!isNaN(parsed.getTime())) {
+                dateKeys.add(formatNyDateKey(parsed));
+            }
+        }
+    }
+
+    let minDiff = 99;
+    let gamesInLast3Days = 0;
+    for (const k of dateKeys) {
+        const diff = nyDateDiffDays(k, targetDateKey);
+        if (diff >= 1 && diff <= 3) {
+            gamesInLast3Days++;
+            if (diff < minDiff) minDiff = diff;
+        }
+    }
+
+    const daysRest = minDiff === 99 ? 3 : Math.max(0, minDiff - 1);
+    return {
+        isBackToBack: minDiff === 1,
+        is3in4: gamesInLast3Days >= 2,
+        daysRest,
+        recentGamesInLast3Days: gamesInLast3Days,
+        source: espnRecentByAbbr.get(normAbbr)?.size ? 'espn_scoreboard' : Array.isArray(stats?.recentGameDates) ? 'snapshot' : 'default',
+    };
+}
+
 export async function GET(request: NextRequest) {
     if (!(await checkProOrInternal(request))) {
         return proRequiredResponse();
@@ -173,42 +315,77 @@ export async function GET(request: NextRequest) {
             : NaN;
     const hasMarketSpread = Number.isFinite(parsedMarketSpread) && Math.abs(parsedMarketSpread) <= 50;
     const marketSpread = hasMarketSpread ? parsedMarketSpread : 0;
-    // Optional params for full verification
-    const homeRestDays = parseInt(searchParams.get('homeRest') || '1');
-    const awayRestDays = parseInt(searchParams.get('awayRest') || '1');
+    // Optional explicit overrides; otherwise auto-detected from ESPN recent game dates / snapshot
+    const homeRestParam = searchParams.get('homeRest');
+    const awayRestParam = searchParams.get('awayRest');
+    const gameDateParam = searchParams.get('gameDate');
+    const targetDateKey = gameDateParam && /^\d{4}-\d{2}-\d{2}$/.test(gameDateParam)
+        ? gameDateParam
+        : formatNyDateKey(new Date());
 
     if (!homeName || !awayName) {
         return NextResponse.json({ error: 'Missing home or away team name' }, { status: 400 });
     }
 
     try {
-        const [homeStats, awayStats, liveHomeInj, liveAwayInj, dynamicPlayerTiers] = await Promise.all([
+        const [homeStats, awayStats, liveHomeInj, liveAwayInj, dynamicPlayerTiers, recentGamesByAbbr] = await Promise.all([
             getTeamStats(homeName),
             getTeamStats(awayName),
             getLiveNbaInjuriesForTeam(homeName),
             getLiveNbaInjuriesForTeam(awayName),
             getDynamicNbaPlayerTiers(),
+            getRecentNbaGamesByAbbr(),
         ]);
 
-        // Helper to map LIVE ESPN injuries (with stale Firestore fallback) to PlayerData
-        const mapInjuries = (stats: any, liveList: Array<{ name: string; status: string; description: string }> | null): PlayerData[] => {
+        // Helper to map LIVE ESPN injuries (with stale Firestore fallback) to PlayerData + adaptation factor
+        const nowMsForInj = Date.now();
+        const mapInjuries = (
+            stats: any,
+            liveList: Array<{ name: string; status: string; description: string; updatedAt?: string }> | null
+        ): Array<PlayerData & { adaptationFactor: number; daysSinceUpdate: number | null }> => {
             const sourceList = liveList !== null ? liveList : (Array.isArray(stats?.injuries) ? stats.injuries : []);
             if (!sourceList.length) return [];
 
             return sourceList.filter((inj: any) => {
                 const desc = String(inj.description || inj.detail || '').toLowerCase();
 
-                // FILTER 1: Ignore G-League/Two-Way/Assignment players
-                const isLowImpact = desc.includes('g league') || desc.includes('two-way') || desc.includes('assignment');
-                // FILTER 2: Exclude Season-Ending injuries (already reflected in season blendedRating)
-                const isSeasonEnding = desc.includes('surgery') || desc.includes('season') || desc.includes('achilles') || desc.includes('acl') || desc.includes('torn');
-                if (isLowImpact || isSeasonEnding) return false;
+                // FILTER 1: Ignore G-League/Two-Way/Assignment/Waived players
+                const isLowImpact =
+                    desc.includes('g league') ||
+                    desc.includes('two-way') ||
+                    desc.includes('assignment') ||
+                    desc.includes('waived');
+                // FILTER 2: Exclude Season-Ending / long-term absences (already reflected in season blendedRating)
+                const isSeasonEnding =
+                    desc.includes('surgery') ||
+                    desc.includes('season') ||
+                    desc.includes('achilles') ||
+                    desc.includes('acl') ||
+                    desc.includes('torn') ||
+                    desc.includes('all-star break') ||
+                    desc.includes('not be ready for the start');
+                // FILTER 3: Exclude injuries untouched for > 30 days (already fully baked into SRS/recency)
+                const updatedMs = inj.updatedAt ? new Date(inj.updatedAt).getTime() : NaN;
+                const daysSinceUpdate = Number.isFinite(updatedMs) ? (nowMsForInj - updatedMs) / (24 * 60 * 60 * 1000) : NaN;
+                const isStaleLongTerm = Number.isFinite(daysSinceUpdate) && daysSinceUpdate > 30;
+                if (isLowImpact || isSeasonEnding || isStaleLongTerm) return false;
 
                 // Use shared ESPN classifier so Day-To-Day "out" / "questionable" players ARE included,
                 // while probable/healthy/recap notes are cleanly filtered out.
                 const warning = classifyPlayerInjury({ status: inj.status, detail: inj.description || inj.detail });
                 return Boolean(warning);
             }).map((inj: any) => {
+                // Compute per-player adaptation factor so multi-week absences aren't double-counted against SRS/recency
+                const updatedMs = inj.updatedAt ? new Date(inj.updatedAt).getTime() : NaN;
+                const daysSinceUpdate = Number.isFinite(updatedMs)
+                    ? Math.max(0, Math.round((nowMsForInj - updatedMs) / (24 * 60 * 60 * 1000)))
+                    : null;
+                const estGamesMissed =
+                    daysSinceUpdate !== null && daysSinceUpdate >= 7
+                        ? Math.min(25, Math.round(daysSinceUpdate / 2.2))
+                        : 0;
+                const adaptationFactor = calculateTeamAdaptationFactor(estGamesMissed);
+
                 // Heuristic for impact (conservative default so unlisted bench players don't skew spreads)
                 const name = inj.name || '';
                 const warning = classifyPlayerInjury({ status: inj.status, detail: inj.description || inj.detail });
@@ -230,6 +407,8 @@ export async function GET(request: NextRequest) {
                         name,
                         status: mappedStatus,
                         expectedMinutes: liveProfile.expectedMinutes,
+                        adaptationFactor,
+                        daysSinceUpdate,
                         stats: {
                             bpm: liveProfile.estimatedVOR,
                             rapm_z: 0,
@@ -520,6 +699,8 @@ export async function GET(request: NextRequest) {
                     name: name,
                     status: mappedStatus,
                     expectedMinutes: expectedMinutes,
+                    adaptationFactor,
+                    daysSinceUpdate,
                     stats: {
                         bpm: estimatedVOR,
                         rapm_z: 0,
@@ -535,21 +716,29 @@ export async function GET(request: NextRequest) {
         const homeNetRating = homeStats?.powerRatings?.blendedRating ?? homeStats?.powerRatings?.baselineTPR ?? homeStats?.powerRatings?.avgNetRating ?? 0;
         const awayNetRating = awayStats?.powerRatings?.blendedRating ?? awayStats?.powerRatings?.baselineTPR ?? awayStats?.powerRatings?.avgNetRating ?? 0;
 
-        const homePace = homeStats?.powerRatings?.avgPace || 99;
-        const awayPace = awayStats?.powerRatings?.avgPace || 99;
+        const leagueAvgPace =
+            homeStats?.powerRatings?.leagueAvgPace ||
+            awayStats?.powerRatings?.leagueAvgPace ||
+            DEFAULT_LEAGUE_AVG_PACE;
+        const homePace = homeStats?.powerRatings?.avgPace || leagueAvgPace;
+        const awayPace = awayStats?.powerRatings?.avgPace || leagueAvgPace;
 
-        const homePaceFactor = homePace / LEAGUE_AVG_PACE;
-        const awayPaceFactor = awayPace / LEAGUE_AVG_PACE;
+        const homePaceFactor = homePace / leagueAvgPace;
+        const awayPaceFactor = awayPace / leagueAvgPace;
 
-        const homeBase = homeNetRating * homePaceFactor + SCHEDULE_RESIDUAL;
-        const awayBase = awayNetRating * awayPaceFactor + SCHEDULE_RESIDUAL;
+        // Empirical margin calibration from 506 real 2026-27 NBA games:
+        // actualHomeMargin = 1.34 + 1.126 * (homeBlended - awayBlended)
+        // Restores the ~12.6% blowout-cap/SRS compression that caused systematic underdog bias.
+        const RATING_MARGIN_SCALE = 1.13;
+        const homeBase = homeNetRating * homePaceFactor * RATING_MARGIN_SCALE + SCHEDULE_RESIDUAL;
+        const awayBase = awayNetRating * awayPaceFactor * RATING_MARGIN_SCALE + SCHEDULE_RESIDUAL;
 
         // 2. INJURY MODEL (live ESPN feed first, Firestore fallback)
         const homeInjuries = mapInjuries(homeStats, liveHomeInj);
         const awayInjuries = mapInjuries(awayStats, liveAwayInj);
 
         // Build per-player injury trace for the detail panel
-        const buildInjuryTrace = (players: PlayerData[]) =>
+        const buildInjuryTrace = (players: Array<PlayerData & { adaptationFactor: number; daysSinceUpdate: number | null }>) =>
             players.map(p => {
                 const vor = p.stats?.bpm ?? 0;
                 const mins = p.expectedMinutes;
@@ -559,7 +748,7 @@ export async function GET(request: NextRequest) {
                     OUT: 1.0, DOUBTFUL: 0.8, QUESTIONABLE: 0.55, GTD: 0.4
                 };
                 const statusWeight = statusWeights[p.status] ?? 1.0;
-                const penalty = -(rawImpact * statusWeight);
+                const penalty = -(rawImpact * statusWeight * p.adaptationFactor);
                 return {
                     name: p.name,
                     status: p.status,
@@ -568,6 +757,8 @@ export async function GET(request: NextRequest) {
                     minutesShare: parseFloat(minutesShare.toFixed(4)),
                     rawImpact: parseFloat(rawImpact.toFixed(3)),
                     statusWeight,
+                    adaptationFactor: parseFloat(p.adaptationFactor.toFixed(2)),
+                    daysSinceUpdate: p.daysSinceUpdate,
                     penalty: parseFloat(penalty.toFixed(3)),
                 };
             });
@@ -576,28 +767,56 @@ export async function GET(request: NextRequest) {
         const awayInjuryTrace = buildInjuryTrace(awayInjuries);
 
         let homeInjuryPenalty = 0;
-        homeInjuries.forEach(p => homeInjuryPenalty += calculateInjuryPenalty(p));
+        homeInjuries.forEach(p => { homeInjuryPenalty += calculateInjuryPenalty(p) * p.adaptationFactor; });
 
         let awayInjuryPenalty = 0;
-        awayInjuries.forEach(p => awayInjuryPenalty += calculateInjuryPenalty(p));
+        awayInjuries.forEach(p => { awayInjuryPenalty += calculateInjuryPenalty(p) * p.adaptationFactor; });
 
-        const homeAdaptation = calculateTeamAdaptationFactor(0);
-        const awayAdaptation = calculateTeamAdaptationFactor(0);
+        const homeAdaptation = homeInjuries.length > 0
+            ? homeInjuries.reduce((s, p) => s + p.adaptationFactor, 0) / homeInjuries.length
+            : 1.0;
+        const awayAdaptation = awayInjuries.length > 0
+            ? awayInjuries.reduce((s, p) => s + p.adaptationFactor, 0) / awayInjuries.length
+            : 1.0;
 
-        // Cap total team injury penalty so stacked bench injuries cannot blow out spreads,
-        // while still differentiating multi-star/depleted lineups from a single star out.
-        const MAX_TEAM_INJURY_PENALTY = -8.5;
-        const homeFinalInjury = Math.max(MAX_TEAM_INJURY_PENALTY, homeInjuryPenalty * homeAdaptation);
-        const awayFinalInjury = Math.max(MAX_TEAM_INJURY_PENALTY, awayInjuryPenalty * awayAdaptation);
+        // Smooth diminishing-returns soft cap for multi-player injury stacks:
+        // - Linear up to 5.5 pts (preserves exact impact for 1-2 key absences)
+        // - Smoothly tapers excess toward -12.0 pts so devastated teams stay differentiated
+        //   without pinning at a blunt hard ceiling (benchmarked lowest MAE vs. Vegas).
+        const INJURY_SOFT_KNEE = 5.5;
+        const INJURY_SOFT_MAX = 12.0;
+        const applySoftInjuryCap = (rawPenalty: number): number => {
+            const mag = Math.abs(Math.min(0, rawPenalty));
+            if (mag <= INJURY_SOFT_KNEE) return -mag;
+            const excess = mag - INJURY_SOFT_KNEE;
+            const headroom = INJURY_SOFT_MAX - INJURY_SOFT_KNEE;
+            return -(INJURY_SOFT_KNEE + headroom * (excess / (excess + headroom)));
+        };
+        const homeFinalInjury = applySoftInjuryCap(homeInjuryPenalty);
+        const awayFinalInjury = applySoftInjuryCap(awayInjuryPenalty);
 
-        // 3. HOME COURT ADVANTAGE (Dynamic)
+        // 3. HOME COURT ADVANTAGE (Dynamic — auto-detected B2B & 3-in-4 fatigue!)
+        const homeRestInfo = resolveTeamRestContext(
+            homeStats?.abbreviation || homeName,
+            homeStats,
+            recentGamesByAbbr,
+            targetDateKey,
+            homeRestParam
+        );
+        const awayRestInfo = resolveTeamRestContext(
+            awayStats?.abbreviation || awayName,
+            awayStats,
+            recentGamesByAbbr,
+            targetDateKey,
+            awayRestParam
+        );
         const homeRest: RestContext = {
-            isBackToBack: homeRestDays === 0,
-            is3in4: false
+            isBackToBack: homeRestInfo.isBackToBack,
+            is3in4: homeRestInfo.is3in4,
         };
         const awayRest: RestContext = {
-            isBackToBack: awayRestDays === 0,
-            is3in4: false
+            isBackToBack: awayRestInfo.isBackToBack,
+            is3in4: awayRestInfo.is3in4,
         };
 
         const hcaContext = {
@@ -660,6 +879,10 @@ export async function GET(request: NextRequest) {
                 betSignal,
                 recommendedSide,
                 guardrailTriggered: hitOutlierGuardrail,
+                guardrailReason: hitOutlierGuardrail
+                    ? `Outlier guardrail: raw model disagreement (${absRawEdge.toFixed(1)} pts) exceeded ${MAX_RAW_EDGE_GUARDRAIL} pts vs. Vegas`
+                    : null,
+                rawEdge: parseFloat(rawEdge.toFixed(2)),
                 confidence:
                     !hasMarketSpread || betSignal === "No Play"
                         ? '0%'
@@ -682,16 +905,16 @@ export async function GET(request: NextRequest) {
                 }
             },
             injuries: {
-                home: homeInjuries.map(i => ({ name: i.name, status: i.status, impact: calculateInjuryPenalty(i).toFixed(2) })),
-                away: awayInjuries.map(i => ({ name: i.name, status: i.status, impact: calculateInjuryPenalty(i).toFixed(2) }))
+                home: homeInjuries.map(i => ({ name: i.name, status: i.status, impact: (calculateInjuryPenalty(i) * i.adaptationFactor).toFixed(2) })),
+                away: awayInjuries.map(i => ({ name: i.name, status: i.status, impact: (calculateInjuryPenalty(i) * i.adaptationFactor).toFixed(2) }))
             },
             // ── Full computation trace for the "See Details" panel ──────────────
             trace: {
                 constants: {
-                    leagueAvgPace: LEAGUE_AVG_PACE,
+                    leagueAvgPace,
                     modelStdDev: MODEL_STD_DEV,
                     scheduleResidual: SCHEDULE_RESIDUAL,
-                    adaptationFactor: homeAdaptation,
+                    adaptationFactor: parseFloat(homeAdaptation.toFixed(2)),
                 },
                 home: {
                     teamName: homeName,
@@ -699,14 +922,14 @@ export async function GET(request: NextRequest) {
                         avgNetRating: parseFloat(homeNetRating.toFixed(3)),
                         avgPace: parseFloat(homePace.toFixed(1)),
                         paceFactor: parseFloat(homePaceFactor.toFixed(4)),
-                        formula: `${homeNetRating.toFixed(3)} × (${homePace.toFixed(1)} / ${LEAGUE_AVG_PACE}) = ${homeBase.toFixed(3)}`,
+                        formula: `${homeNetRating.toFixed(3)} × (${homePace.toFixed(1)} / ${leagueAvgPace.toFixed(1)}) × ${RATING_MARGIN_SCALE} = ${homeBase.toFixed(3)}`,
                         result: parseFloat(homeBase.toFixed(3)),
                     },
                     step2_injuries: {
                         players: homeInjuryTrace,
                         rawTotal: parseFloat(homeInjuryPenalty.toFixed(3)),
-                        adaptationFactor: homeAdaptation,
-                        formula: `${homeInjuryPenalty.toFixed(3)} × ${homeAdaptation} = ${homeFinalInjury.toFixed(3)}`,
+                        adaptationFactor: parseFloat(homeAdaptation.toFixed(2)),
+                        formula: `${homeInjuryPenalty.toFixed(3)} (per-player adapted, avg ${homeAdaptation.toFixed(2)}) = ${homeFinalInjury.toFixed(3)}`,
                         result: parseFloat(homeFinalInjury.toFixed(3)),
                     },
                     step3_tpr: {
@@ -720,14 +943,14 @@ export async function GET(request: NextRequest) {
                         avgNetRating: parseFloat(awayNetRating.toFixed(3)),
                         avgPace: parseFloat(awayPace.toFixed(1)),
                         paceFactor: parseFloat(awayPaceFactor.toFixed(4)),
-                        formula: `${awayNetRating.toFixed(3)} × (${awayPace.toFixed(1)} / ${LEAGUE_AVG_PACE}) = ${awayBase.toFixed(3)}`,
+                        formula: `${awayNetRating.toFixed(3)} × (${awayPace.toFixed(1)} / ${leagueAvgPace.toFixed(1)}) × ${RATING_MARGIN_SCALE} = ${awayBase.toFixed(3)}`,
                         result: parseFloat(awayBase.toFixed(3)),
                     },
                     step2_injuries: {
                         players: awayInjuryTrace,
                         rawTotal: parseFloat(awayInjuryPenalty.toFixed(3)),
-                        adaptationFactor: awayAdaptation,
-                        formula: `${awayInjuryPenalty.toFixed(3)} × ${awayAdaptation} = ${awayFinalInjury.toFixed(3)}`,
+                        adaptationFactor: parseFloat(awayAdaptation.toFixed(2)),
+                        formula: `${awayInjuryPenalty.toFixed(3)} (per-player adapted, avg ${awayAdaptation.toFixed(2)}) = ${awayFinalInjury.toFixed(3)}`,
                         result: parseFloat(awayFinalInjury.toFixed(3)),
                     },
                     step3_tpr: {
@@ -742,8 +965,17 @@ export async function GET(request: NextRequest) {
                     refBias: hcaBreakdown.refBias,
                     formula: `${hcaBreakdown.base} (base) + ${hcaBreakdown.fatigue} (fatigue) + ${hcaBreakdown.altitude} (altitude) = ${totalHCA}`,
                     result: totalHCA,
-                    homeIsBackToBack: homeRestDays === 0,
-                    awayIsBackToBack: awayRestDays === 0,
+                    homeIsBackToBack: homeRestInfo.isBackToBack,
+                    awayIsBackToBack: awayRestInfo.isBackToBack,
+                    homeIs3in4: homeRestInfo.is3in4,
+                    awayIs3in4: awayRestInfo.is3in4,
+                    homeDaysRest: homeRestInfo.daysRest,
+                    awayDaysRest: awayRestInfo.daysRest,
+                    restSource: homeRestInfo.source === 'override' || awayRestInfo.source === 'override'
+                        ? 'override'
+                        : homeRestInfo.source === 'espn_scoreboard' || awayRestInfo.source === 'espn_scoreboard'
+                          ? 'espn_scoreboard'
+                          : 'snapshot',
                     isAltitudeGame: altitudeTeams.includes(homeName),
                 },
                 step5_spread: {

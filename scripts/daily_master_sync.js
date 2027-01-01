@@ -542,8 +542,9 @@ async function phase2IngestOdds(token) {
 // ─────────────────────────────────────────────────────────────────────────────
 // PHASE 3: Run Master Models for All Sports
 // ─────────────────────────────────────────────────────────────────────────────
-async function phase3RunModels(token) {
+async function phase3RunModels(token, options = {}) {
   console.log('\n[PHASE 3] 🧠 Running All Sport Models & Simulating Games...');
+  const skipSports = new Set(options.skipSports || []);
   const [dailyGames, existingPredictions] = await Promise.all([
     getCollection(token, 'daily_games', 300),
     getCollection(token, 'model_predictions', 300)
@@ -565,6 +566,10 @@ async function phase3RunModels(token) {
   const nowIso = new Date(nowMs).toISOString();
 
   for (const item of SPORTS_CONFIG) {
+    if (skipSports.has(item.sport)) {
+      console.log(`  • [${item.sport}] Handled by dedicated engine run — skipping duplicate Phase 3 pass.`);
+      continue;
+    }
     let events = [];
     try {
       const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${item.espnPath}/scoreboard`);
@@ -1001,8 +1006,12 @@ async function runDailyMasterSync() {
   let oddsRes = { totalOddsGames: 0, remainingCredits: null, bySport: {} };
   let modelsRes = { totalPredictions: 0, signalsSummary: {} };
   let needsForceSync = !isAdmin;
+  let nbaEngineHandled = false;
 
-  // Steps 1-3 require Service Account Admin writes under hardened firestore.rules
+  const prodUrl = process.env.PROD_URL ? process.env.PROD_URL.replace(/\/$/, '') : '';
+  const cronSecret = process.env.CRON_SECRET || '';
+
+  // Step 1-2 (REST): Require Service Account Admin writes under hardened firestore.rules
   if (isAdmin) {
     try {
       gradingRes = await phase1GradeAccuracy(token);
@@ -1018,14 +1027,51 @@ async function runDailyMasterSync() {
       phaseErrors.push(`Phase 2 (ingest odds): ${e.message}`);
       console.error('⚠️ Phase 2 error (continuing to Phase 4):', e.message);
     }
+  }
 
-    try {
-      const prodUrl = process.env.PROD_URL ? process.env.PROD_URL.replace(/\/$/, '') : '';
-      const cronSecret = process.env.CRON_SECRET || '';
-      if (prodUrl && cronSecret) {
-        console.log('\n🏀 Syncing NBA team game logs before refreshing power ratings...');
-        let nbaSynced = 0;
-        for (const batch of [1, 2, 3]) {
+  // Step 3a (ALWAYS runs via Admin API — NOT gated on CI service account auth!):
+  // Daily NBA team game log sync + power ratings refresh.
+  // Self-healing: checks whether ratings were already refreshed today in America/New_York
+  // so the 2nd daily run avoids redundant scrapes while automatically retrying if morning failed.
+  if (prodUrl && cronSecret) {
+    const formatNyDate = (d) =>
+      new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/New_York',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(d);
+    const todayNy = formatNyDate(new Date());
+    const forceRatings = process.argv.includes('--force-ratings');
+    let ratingsAlreadyFreshToday = false;
+
+    if (!forceRatings) {
+      try {
+        const snapRes = await fetch(
+          `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/system/nba_power_ratings?key=${API_KEY}`,
+          { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+        );
+        if (snapRes.ok) {
+          const docJson = await snapRes.json();
+          const calcAt = docJson.fields?.calculatedAt?.stringValue || '';
+          const teamsCount = parseInt(docJson.fields?.teamsCount?.integerValue || '0', 10);
+          if (calcAt && teamsCount >= 28 && formatNyDate(new Date(calcAt)) === todayNy) {
+            ratingsAlreadyFreshToday = true;
+            console.log(`\n📊 NBA power ratings already refreshed today (${calcAt}, ${teamsCount} teams) — skipping duplicate team log sync.`);
+          }
+        }
+      } catch {
+        // Proceed with refresh if check fails
+      }
+    }
+
+    if (!ratingsAlreadyFreshToday) {
+      console.log('\n🏀 Syncing all 30 NBA team game logs before refreshing power ratings...');
+      let totalTeamsSynced = 0;
+      let batchFailures = 0;
+
+      for (const batch of [1, 2, 3]) {
+        try {
           const nbaSyncRes = await fetch(`${prodUrl}/api/sync-all-nba-teams`, {
             method: 'POST',
             headers: {
@@ -1033,23 +1079,90 @@ async function runDailyMasterSync() {
               Authorization: `Bearer ${cronSecret}`,
             },
             body: JSON.stringify({ batch }),
-          }).catch(() => null);
-          if (nbaSyncRes?.ok) {
-            nbaSynced++;
+            signal: AbortSignal.timeout(120000),
+          });
+          if (!nbaSyncRes.ok) {
+            batchFailures++;
+            const errTxt = await nbaSyncRes.text().catch(() => '');
+            phaseErrors.push(`NBA team sync batch ${batch}: HTTP ${nbaSyncRes.status} ${errTxt.slice(0, 120)}`);
+            console.error(`  ❌ NBA team sync batch ${batch} failed (HTTP ${nbaSyncRes.status}).`);
           } else {
-            console.log(`  ⚠️ NBA team sync batch ${batch} skipped (${nbaSyncRes?.status || 'network'}).`);
+            const json = await nbaSyncRes.json().catch(() => ({}));
+            const synced = Number(json.successCount ?? 0);
+            totalTeamsSynced += synced;
+            console.log(`  ✓ NBA team sync batch ${batch}: ${synced} team(s) synced${json.failedCount ? `, ${json.failedCount} failed` : ''}`);
+            if (json.failedCount > 0) {
+              batchFailures++;
+              phaseErrors.push(`NBA team sync batch ${batch}: failed teams ${(json.failedTeams || []).join(', ')}`);
+            }
           }
+        } catch (e) {
+          batchFailures++;
+          phaseErrors.push(`NBA team sync batch ${batch}: ${e.message}`);
+          console.error(`  ❌ NBA team sync batch ${batch} error:`, e.message);
         }
-        if (nbaSynced === 3) console.log('  ✅ All 30 NBA team game logs synced.');
+      }
 
-        console.log('\n📊 Refreshing power ratings before running models...');
+      if (totalTeamsSynced >= 25) {
+        console.log(`  ✅ NBA team logs synced (${totalTeamsSynced}/30 teams).`);
+      } else if (batchFailures > 0) {
+        console.error(`  ❌ Only ${totalTeamsSynced}/30 NBA teams synced cleanly.`);
+      }
+
+      console.log('\n📊 Refreshing NBA power ratings...');
+      try {
         const prRes = await fetch(`${prodUrl}/api/calculate-power-ratings`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${cronSecret}` },
-        }).catch(() => null);
-        console.log(prRes?.ok ? '  ✅ Power ratings updated.' : `  ⚠️ Power ratings refresh skipped (${prRes?.status || 'network'}).`);
+          signal: AbortSignal.timeout(120000),
+        });
+        const prJson = await prRes.json().catch(() => ({}));
+        if (!prRes.ok || prJson.success === false) {
+          phaseErrors.push(`Power ratings refresh failed: HTTP ${prRes.status} ${prJson.error || ''}`.trim());
+          console.error(`  ❌ Power ratings refresh failed (HTTP ${prRes.status}):`, prJson.error || prJson);
+        } else {
+          console.log(`  ✅ Power ratings updated (${prJson.updatedCount ?? prJson.teamsCount ?? 30} teams, ${prJson.gamesAnalyzed ?? '?'} games).`);
+        }
+      } catch (e) {
+        phaseErrors.push(`Power ratings refresh error: ${e.message}`);
+        console.error('  ❌ Power ratings refresh error:', e.message);
       }
-      modelsRes = await phase3RunModels(token);
+    }
+
+    // Run the NBA engine with Early Look -> Official lifecycle & injury-change lock
+    console.log('\n🧠 Running NBA engine (mode=auto: Early Look -> Official at slate lock)...');
+    try {
+      const nbaRes = await fetch(`${prodUrl}/api/run-nba-engine?mode=auto&windowHours=4.5&publish=false`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${cronSecret}` },
+        signal: AbortSignal.timeout(120000),
+      });
+      const nbaJson = await nbaRes.json().catch(() => ({}));
+      if (nbaRes.ok && nbaJson.success) {
+        nbaEngineHandled = true;
+        console.log(
+          `  ✅ NBA engine complete: ${nbaJson.totalGames ?? 0} game(s) ` +
+          `(Early Look: ${nbaJson.earlyLookCount ?? 0}, Official: ${nbaJson.officialCount ?? 0}, ` +
+          `Promoted: ${nbaJson.promotedCount ?? 0}, Injury Changes: ${nbaJson.injuryChangedCount ?? 0})`
+        );
+      } else {
+        phaseErrors.push(`NBA engine returned HTTP ${nbaRes.status} ${nbaJson.error || ''}`.trim());
+        console.error(`  ❌ NBA engine failed (HTTP ${nbaRes.status}):`, nbaJson.error || nbaJson);
+      }
+    } catch (e) {
+      phaseErrors.push(`NBA engine error: ${e.message}`);
+      console.error('  ❌ NBA engine error:', e.message);
+    }
+  } else {
+    console.warn('  ⚠️ PROD_URL and/or CRON_SECRET not set — skipping NBA rankings & engine API steps.');
+  }
+
+  // Step 3b (REST): Non-NBA models (plus NBA fallback if engine API failed)
+  if (isAdmin) {
+    try {
+      modelsRes = await phase3RunModels(token, {
+        skipSports: nbaEngineHandled ? ['NBA'] : [],
+      });
     } catch (e) {
       phaseErrors.push(`Phase 3 (run models): ${e.message}`);
       console.error('⚠️ Phase 3 error (continuing to Phase 4):', e.message);

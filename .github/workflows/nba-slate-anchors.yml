@@ -1,0 +1,30 @@
+name: NBA Slate Anchors (Early Look -> Official)
+
+on:
+  schedule:
+    # Lightweight fixed slate anchors (no repo checkout, no odds/props API quota):
+    # Off-:00 minute (:17) to avoid peak GitHub Actions cron queue drops.
+    # 18:17, 21:17, 00:17 UTC = 1:17 PM, 4:17 PM, 7:17 PM EST
+    # (~3h before matinees, 7:00 PM ET main slate, and 10:00 PM ET West Coast tips).
+    # Estimated cost: ~45-90 GitHub Actions min/month, 0 PropLine reqs, ~25 Firestore writes/day.
+    - cron: '17 18,21,0 * * *'
+  workflow_dispatch:
+
+jobs:
+  nba_slate_anchor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Run NBA Slate Anchor (Promote Official Picks & Check Injuries)
+        env:
+          PROD_URL: ${{ secrets.PROD_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$PROD_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "PROD_URL or CRON_SECRET missing — skipping"
+            exit 1
+          fi
+          BASE_URL="${PROD_URL%/}"
+          curl -f -sS --show-error -X POST \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "${BASE_URL}/api/run-nba-engine?mode=auto&onlyWindow=true&windowHours=4.5&publish=true"

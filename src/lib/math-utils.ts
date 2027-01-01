@@ -91,7 +91,8 @@ export type HCAContext = {
     refereeFactor?: number;   // +/- bias points
 };
 
-const BASE_HCA = 1.5;
+// Calibrated from 506 real 2026-27 NBA games (regression intercept = 1.34 pts)
+const BASE_HCA = 1.4;
 
 /**
  * Calculates Dynamic HCA.
@@ -105,14 +106,23 @@ export function calculateDynamicHCA(
     let hca = BASE_HCA;
     const breakdown: any = { base: BASE_HCA, fatigue: 0, altitude: 0, refBias: 0 };
 
-    // Fatigue Adjustments: Back-to-Back is a significant disadvantage
-    if (homeRest.isBackToBack) {
-        hca -= 0.8;
-        breakdown.fatigue -= 0.8;
+    // Fatigue Adjustments aligned with calculate-power-ratings:
+    // Use the single strongest schedule penalty per team (avoid double-counting B2B inside 3-in-4):
+    // - Home B2B: -0.5 | Away B2B: -1.5 | 3-in-4: -2.0
+    if (homeRest.is3in4) {
+        hca -= 2.0;
+        breakdown.fatigue -= 2.0;
+    } else if (homeRest.isBackToBack) {
+        hca -= 0.5;
+        breakdown.fatigue -= 0.5;
     }
-    if (awayRest.isBackToBack) {
-        hca += 0.8;
-        breakdown.fatigue += 0.8;
+
+    if (awayRest.is3in4) {
+        hca += 2.0;
+        breakdown.fatigue += 2.0;
+    } else if (awayRest.isBackToBack) {
+        hca += 1.5;
+        breakdown.fatigue += 1.5;
     }
 
     // Altitude Bonus (Denver/Utah)
@@ -127,7 +137,7 @@ export function calculateDynamicHCA(
         breakdown.refBias = context.refereeFactor;
     }
 
-    return { totalHCA: hca, breakdown };
+    return { totalHCA: Number(hca.toFixed(2)), breakdown };
 }
 
 // ============================================================================

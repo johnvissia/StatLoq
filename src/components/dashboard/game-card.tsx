@@ -197,6 +197,19 @@ const getModelPick = (game: Game) => {
       return null;
     }
 
+    // Never highlight tiny/noise edges (e.g., 0.1 pts) as a green Model Pick
+    if (!isSoccer && homeSpread !== undefined) {
+      const mktSpread = Number(homeSpread);
+      const projSpread = Number(game.modelPrediction.projectedSpread);
+      if (Number.isFinite(mktSpread) && Number.isFinite(projSpread)) {
+        const absEdge = Math.abs(mktSpread - projSpread);
+        const minEdge = sportUpper === 'NBA' ? 0.7 : 0.25;
+        if (absEdge < minEdge) {
+          return null;
+        }
+      }
+    }
+
     if (recSide.includes(homeNorm) || homeNorm.includes(recSide)) {
       const mascot = getMascot(game.homeTeam.name);
       const spreadText = formatPts(homeSpread);

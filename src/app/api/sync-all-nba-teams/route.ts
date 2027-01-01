@@ -214,9 +214,11 @@ async function scrapeTeamESPN(teamName: string, teamId: string) {
     const competition = event.competitions?.[0];
     if (!competition) continue;
 
-    // Check status (handle nesting)
+    // Check status (handle nesting) and skip preseason games
     const statusName = event.status?.type?.name || competition.status?.type?.name;
     if (statusName !== 'STATUS_FINAL') continue;
+    const seasonType = event.season?.type ?? competition.season?.type;
+    if (seasonType !== undefined && Number(seasonType) === 1) continue;
 
     const teamCompetitor = competition.competitors.find((c: any) => c.id === teamId);
     const opponentCompetitor = competition.competitors.find((c: any) => c.id !== teamId);
@@ -413,77 +415,91 @@ export async function POST(request: NextRequest) {
       await new Promise(r => setTimeout(r, 100));
     }
 
-    // Calculate SOS (limited to current set if batching, but best effort)
-    // Ideally we need all teams for SOS. 
-    // Simplified SOS: Use whatever data we have in results. or fetch from DB?
-    // For now, simple avgAdjustedMargin
+    // Calculate real Strength of Schedule (SOS) keyed by normalized team abbreviation,
+    // and preserve existing powerRatings/injuries for REST fallback safety.
+    const teamMOVByAbbr = new Map<string, number>();
+    const existingByAbbr = new Map<string, any>();
 
-    const teamMOVMap = new Map<string, number>();
-    results.success.forEach(t => teamMOVMap.set(t.teamName, t.summary.avgAdjustedMargin));
-
-    // Attempt to load others from DB for better SOS if possible
     try {
       const existing = await resilientGetCollection('nba_team_stats', 50);
       existing.forEach(d2 => {
-        const mov = d2.summary?.avgAdjustedMargin;
-        if (d2.teamName && typeof mov === 'number' && !teamMOVMap.has(d2.teamName)) {
-          teamMOVMap.set(d2.teamName, mov);
+        if (d2.abbreviation) {
+          existingByAbbr.set(d2.abbreviation, d2);
+          const mov = d2.summary?.avgAdjustedMargin;
+          if (typeof mov === 'number' && Number.isFinite(mov)) {
+            teamMOVByAbbr.set(d2.abbreviation, mov);
+          }
         }
       });
     } catch (e) {
       console.warn('Could not load existing teams for SOS calculation (Auth missing?)');
     }
 
-    // Apply SOS
+    // Override with freshly scraped MOV for teams in the current batch
+    results.success.forEach(t => {
+      if (t.abbreviation && typeof t.summary?.avgAdjustedMargin === 'number') {
+        teamMOVByAbbr.set(t.abbreviation, t.summary.avgAdjustedMargin);
+      }
+    });
+
+    // Apply SOS and schedule-adjusted MOV
     const finalResults = results.success.map(team => {
       let totalOpponentMOV = 0;
       let count = 0;
       team.games.forEach((g: any) => {
-        // Need to map Abbrev -> Full Name to find in map? 
-        // Game has 'opponent' (Abbrev).
-        // This scraping logic uses Abbreviation for 'opponent' in game log. 
-        // But team details from ESPN usually give Full Name.
-        // Wait, our scraping function uses opponentCompetitor.team.abbreviation for opponent.
-        // So teamMOVMap needs to be keyed by Abbrev?
-        // If scrapeTeamESPN returns team.abbreviation in loop...
-        // Yes, let's just make sure we are consistent.
-        // Actually, ESPN team details (events) includes abbreviation.
-        // The teamMOVMap keys likely need to be Abbreviation if the game log uses abbreviations.
+        const oppMov = teamMOVByAbbr.get(g.opponent);
+        if (typeof oppMov === 'number' && Number.isFinite(oppMov)) {
+          totalOpponentMOV += oppMov;
+          count++;
+        }
       });
-      return team;
+      const sos = count > 0 ? totalOpponentMOV / count : 0;
+      const scheduleAdjustedMOV = (team.summary?.avgAdjustedMargin ?? 0) + sos;
+      return {
+        ...team,
+        summary: {
+          ...team.summary,
+          sos: Number(sos.toFixed(3)),
+          scheduleAdjustedMOV: Number(scheduleAdjustedMOV.toFixed(3)),
+        },
+      };
     });
 
-    // Save to Firestore (Admin SDK first, resilient REST fallback)
+    // Save to Firestore (Admin SDK merge first, merge-safe REST fallback)
+    const syncedAt = new Date().toISOString();
     try {
       const batch = db.batch();
       finalResults.forEach(team => {
         const ref = db.collection('nba_team_stats').doc(team.abbreviation);
         batch.set(ref, {
           ...team,
-          updatedAt: new Date().toISOString()
+          updatedAt: syncedAt
         }, { merge: true });
       });
       await batch.commit();
       console.log('✅ Saved to Firestore via Admin SDK');
     } catch (e) {
-      console.warn('Admin SDK batch failed, saving teams via REST fallback...');
+      console.warn('Admin SDK batch failed, saving teams via merge-safe REST fallback...');
       await Promise.all(
-        finalResults.map(team =>
-          resilientSetDoc('nba_team_stats', team.abbreviation, {
+        finalResults.map(team => {
+          const prev = existingByAbbr.get(team.abbreviation);
+          return resilientSetDoc('nba_team_stats', team.abbreviation, {
+            ...(prev?.powerRatings ? { powerRatings: prev.powerRatings } : {}),
+            ...(Array.isArray(prev?.injuries) ? { injuries: prev.injuries } : {}),
             ...team,
-            updatedAt: new Date().toISOString()
-          })
-        )
+            updatedAt: syncedAt
+          });
+        })
       );
       console.log(`✅ Saved ${finalResults.length} teams to Firestore via REST fallback`);
     }
 
     return NextResponse.json({
-      success: true,
+      success: results.failed.length === 0,
       successCount: results.success.length,
       failedCount: results.failed.length,
       failedTeams: results.failed,
-      totalTeams: 30,
+      totalTeams: teamsToProcess.length,
       savedToFirestore: !!db,
       scheduleAnalysisComplete: true,
       batch: batchNum,

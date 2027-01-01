@@ -56,6 +56,10 @@ interface GradedPrediction {
     pickChangedReason?: string;
     pickChangeNote?: string;
     injuryChangedAt?: string;
+    pickStage?: 'early_look' | 'official';
+    officialLockedAt?: string | null;
+    hasQuestionableInjuries?: boolean;
+    questionablePlayers?: string[];
     betSignal: string;
     actualScore: { home: number; away: number };
     actualSpread: number;
@@ -265,6 +269,15 @@ export default function AccuracyPage() {
     const [isCalendarOpen, setIsCalendarOpen] = useState(false);
     const [selectedPrediction, setSelectedPrediction] = useState<GradedPrediction | null>(null);
     const [isMobileFiltersOpen, setIsMobileFiltersOpen] = useState(false);
+    const [expandedInjuryUpdateIds, setExpandedInjuryUpdateIds] = useState<Set<string>>(() => new Set());
+    const toggleInjuryUpdateNote = (id: string) => {
+        setExpandedInjuryUpdateIds(prev => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+    };
 
     useEffect(() => {
         fetchAllTeamLogos()
@@ -1227,17 +1240,35 @@ export default function AccuracyPage() {
                                                                     </div>
                                                                     <div className="flex items-center gap-1 flex-wrap">
                                                                         {renderSignalPill(p.betSignal)}
-                                                                        {isInjuryUpdated && (
+                                                                        {p.pickStage === 'early_look' && (
                                                                             <span
-                                                                                title={p.pickChangeNote || 'Updated due to injury change'}
-                                                                                className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-semibold uppercase tracking-wide bg-amber-500/15 border border-amber-400/40 text-amber-300"
+                                                                                title={
+                                                                                    p.hasQuestionableInjuries && p.questionablePlayers?.length
+                                                                                        ? `Early lean — pending injury report: ${p.questionablePlayers.join(', ')}`
+                                                                                        : 'Early lean — locks Official ~3h before tip-off'
+                                                                                }
+                                                                                className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-semibold uppercase tracking-wide bg-sky-500/15 border border-sky-400/40 text-sky-300"
                                                                             >
-                                                                                Injury Update
+                                                                                Early Look
                                                                             </span>
                                                                         )}
+                                                                        {isInjuryUpdated && (
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={e => {
+                                                                                    e.stopPropagation();
+                                                                                    toggleInjuryUpdateNote(p.id);
+                                                                                }}
+                                                                                aria-expanded={expandedInjuryUpdateIds.has(p.id)}
+                                                                                title={expandedInjuryUpdateIds.has(p.id) ? 'Hide injury update details' : 'Click to view injury update details'}
+                                                                                className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-semibold uppercase tracking-wide bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-300 transition-colors cursor-pointer"
+                                                                            >
+                                                                                Injury Update
+                                                                            </button>
+                                                                        )}
                                                                     </div>
-                                                                    {isInjuryUpdated && p.pickChangeNote && (
-                                                                        <div className="text-[10px] text-amber-300/85 max-w-[190px] truncate" title={p.pickChangeNote}>
+                                                                    {isInjuryUpdated && expandedInjuryUpdateIds.has(p.id) && p.pickChangeNote && (
+                                                                        <div className="text-[10px] text-amber-300/90 max-w-[220px] whitespace-normal rounded-md border border-amber-400/25 bg-amber-500/10 px-2 py-1 leading-snug">
                                                                             {p.pickChangeNote}
                                                                         </div>
                                                                     )}
@@ -1341,20 +1372,38 @@ export default function AccuracyPage() {
                                                             ? `${recMascot || recTeam} ${formatSpreadNum(pickLine)}`
                                                             : 'No Pick'}
                                                     </div>
-                                                    <div className="flex items-center gap-1.5">
+                                                    <div className="flex items-center gap-1.5 flex-wrap">
                                                         {renderSignalPill(p.betSignal)}
-                                                        {isInjuryUpdated && (
+                                                        {p.pickStage === 'early_look' && (
                                                             <span
-                                                                title={p.pickChangeNote || 'Updated due to injury change'}
-                                                                className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-semibold uppercase tracking-wide bg-amber-500/15 border border-amber-400/40 text-amber-300"
+                                                                title={
+                                                                    p.hasQuestionableInjuries && p.questionablePlayers?.length
+                                                                        ? `Early lean — pending injury report: ${p.questionablePlayers.join(', ')}`
+                                                                        : 'Early lean — locks Official ~3h before tip-off'
+                                                                }
+                                                                className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-semibold uppercase tracking-wide bg-sky-500/15 border border-sky-400/40 text-sky-300"
+                                                            >
+                                                                Early Look
+                                                            </span>
+                                                        )}
+                                                        {isInjuryUpdated && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={e => {
+                                                                    e.stopPropagation();
+                                                                    toggleInjuryUpdateNote(p.id);
+                                                                }}
+                                                                aria-expanded={expandedInjuryUpdateIds.has(p.id)}
+                                                                title={expandedInjuryUpdateIds.has(p.id) ? 'Hide injury update details' : 'Click to view injury update details'}
+                                                                className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-semibold uppercase tracking-wide bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-300 transition-colors cursor-pointer"
                                                             >
                                                                 Injury Update
-                                                            </span>
+                                                            </button>
                                                         )}
                                                     </div>
                                                 </div>
-                                                {isInjuryUpdated && p.pickChangeNote && (
-                                                    <div className="text-[10px] text-amber-300/85">
+                                                {isInjuryUpdated && expandedInjuryUpdateIds.has(p.id) && p.pickChangeNote && (
+                                                    <div className="text-[10px] text-amber-300/90 rounded-md border border-amber-400/25 bg-amber-500/10 px-2 py-1 leading-snug">
                                                         {p.pickChangeNote}
                                                     </div>
                                                 )}

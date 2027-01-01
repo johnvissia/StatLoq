@@ -1,10 +1,9 @@
 name: NBA Daily Sync & Ratings
 
 on:
-  # Temporarily disabled while testing locally
-  # schedule:
-  #   # 6:00 AM UTC (1:00 AM EST / 2:00 AM EDT)
-  #   - cron: '0 6 * * *'
+  # Schedule consolidated into scheduled-sync.yml (daily team logs + power ratings)
+  # and nba-slate-anchors.yml (fixed 1:17 / 4:17 / 7:17 PM EST Official lock runs)
+  # to avoid duplicate runs and conserve GitHub Actions / Firestore quota.
   workflow_dispatch:
 
 jobs:

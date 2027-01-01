@@ -4,9 +4,23 @@ export interface InjurySnapshotItem {
   team: string;
   name: string;
   status: string;
+  impact?: number;
+}
+
+export type PickStage = 'early_look' | 'official';
+
+export interface PickHistoryEntry {
+  pick: string | null;
+  marketSpread: number | null;
+  stage: PickStage;
+  reason: 'initial' | 'promoted_official' | 'injury_update';
+  note?: string;
+  at: string;
 }
 
 const KEY_INJURY_PATTERNS = /\b(out|doubtful|inactive|injured reserve|ir|suspend)/i;
+const QUESTIONABLE_PATTERNS = /\b(questionable|gtd|game[- ]time|day[- ]to[- ]day)\b/i;
+const MIN_SIGNIFICANT_INJURY_IMPACT = 0.75; // Ignore sub-0.75 pt bench scratches for flip triggers
 
 /**
  * Strip trailing betting spreads like "+0.5", "-3.5", or "PK" from legacy recommendedSide strings.
@@ -129,6 +143,15 @@ export function buildInjurySnapshot(
       const name = String(inj?.name || '').trim();
       const status = String(inj?.status || inj?.impact || '').trim();
       if (!name || !KEY_INJURY_PATTERNS.test(status)) continue;
+
+      // When numeric point impact is supplied (e.g. NBA model), ignore minor bench scratches
+      const numericImpact = inj?.impact !== undefined && inj?.impact !== null && inj?.impact !== ''
+        ? Number(inj.impact)
+        : NaN;
+      if (Number.isFinite(numericImpact) && Math.abs(numericImpact) < MIN_SIGNIFICANT_INJURY_IMPACT) {
+        continue;
+      }
+
       items.push({
         team: teamLabel,
         name,
@@ -139,6 +162,7 @@ export function buildInjurySnapshot(
             : status.toLowerCase().includes('suspend')
               ? 'Suspended'
               : 'IR',
+        ...(Number.isFinite(numericImpact) ? { impact: Number(numericImpact.toFixed(2)) } : {}),
       });
     }
   };
@@ -166,6 +190,45 @@ export function buildInjuryFingerprint(snapshot: InjurySnapshotItem[]): string {
     .map(i => `${i.name.toLowerCase().replace(/[^a-z0-9]/g, '')}:${i.status.toLowerCase()}`)
     .sort()
     .join('|');
+}
+
+/**
+ * Extract notable Questionable / GTD players so Early Look cards can warn users
+ * before official slate lock without triggering false pick flips.
+ */
+export function extractQuestionablePlayers(
+  injuriesInput:
+    | { home?: any[]; away?: any[] }
+    | null
+    | undefined
+): string[] {
+  if (!injuriesInput) return [];
+  const names: string[] = [];
+  const seen = new Set<string>();
+
+  const pushSide = (list: any[] | undefined) => {
+    if (!Array.isArray(list)) return;
+    for (const inj of list) {
+      const name = String(inj?.name || '').trim();
+      const status = String(inj?.status || '').trim();
+      if (!name || !QUESTIONABLE_PATTERNS.test(status)) continue;
+      const numericImpact = inj?.impact !== undefined && inj?.impact !== null && inj?.impact !== ''
+        ? Number(inj.impact)
+        : NaN;
+      if (Number.isFinite(numericImpact) && Math.abs(numericImpact) < MIN_SIGNIFICANT_INJURY_IMPACT) {
+        continue;
+      }
+      const key = name.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        names.push(name);
+      }
+    }
+  };
+
+  pushSide(injuriesInput.away);
+  pushSide(injuriesInput.home);
+  return names.slice(0, 4);
 }
 
 export function describeInjuryChange(
@@ -202,13 +265,27 @@ export interface MergePredictionResult {
   record: Record<string, any>;
   keptLockedPick: boolean;
   changedDueToInjury: boolean;
+  promotedToOfficial?: boolean;
+}
+
+function appendPickHistory(
+  existingHistory: any,
+  entry: PickHistoryEntry
+): PickHistoryEntry[] {
+  const base: PickHistoryEntry[] = Array.isArray(existingHistory) ? [...existingHistory] : [];
+  base.push(entry);
+  return base.slice(-8);
 }
 
 /**
- * Sticky-pick policy:
- * Once the model picks a team for a game, keep that pick intact unless the key injury
- * fingerprint changed (in which case record previousPick, pickChangedReason='injury_update',
- * and a clear pickChangeNote).
+ * Two-tier sticky-pick policy (Early Look -> Official):
+ * - Early Look picks are labeled `pickStage: 'early_look'` so users know injury reports
+ *   are still pending (with `questionablePlayers` surfaced).
+ * - At the fixed T-3h slate anchor, picks promote to `pickStage: 'official'` and lock
+ *   `officialLockedAt`.
+ * - Once a pick is locked, keep it intact unless a significant key injury fingerprint
+ *   changed (recording `previousPick`, `pickChangedReason: 'injury_update'`,
+ *   `pickChangeNote`, and `pickHistory`).
  */
 export function mergePredictionWithLock(
   existing: Record<string, any> | null | undefined,
@@ -220,6 +297,8 @@ export function mergePredictionWithLock(
     incoming.homeTeam,
     incoming.awayTeam
   );
+  const incomingStage: PickStage =
+    incoming.pickStage === 'early_look' ? 'early_look' : 'official';
   const incomingSnapshot: InjurySnapshotItem[] = Array.isArray(incoming.injurySnapshot)
     ? incoming.injurySnapshot
     : [];
@@ -229,9 +308,19 @@ export function mergePredictionWithLock(
       : incomingSnapshot.length > 0
         ? buildInjuryFingerprint(incomingSnapshot)
         : undefined;
+  const incomingQuestionable: string[] = Array.isArray(incoming.questionablePlayers)
+    ? incoming.questionablePlayers
+    : [];
 
-  // Brand-new prediction: establish the initial locked pick
+  // Brand-new prediction: establish the initial pick (Early Look or Official)
   if (!existing) {
+    const initialHistory = appendPickHistory([], {
+      pick: incomingPick || null,
+      marketSpread: incoming.marketSpread ?? null,
+      stage: incomingStage,
+      reason: 'initial',
+      at: nowIso,
+    });
     return {
       record: {
         ...incoming,
@@ -239,6 +328,11 @@ export function mergePredictionWithLock(
         initialPick: incomingPick || null,
         initialMarketSpread: incoming.marketSpread ?? null,
         initialPickedAt: nowIso,
+        pickStage: incomingStage,
+        officialLockedAt: incomingStage === 'official' ? nowIso : null,
+        hasQuestionableInjuries: incomingQuestionable.length > 0,
+        questionablePlayers: incomingQuestionable,
+        pickHistory: initialHistory,
         ...(incomingFingerprint !== undefined
           ? { injuryFingerprint: incomingFingerprint, injurySnapshot: incomingSnapshot }
           : {}),
@@ -246,6 +340,7 @@ export function mergePredictionWithLock(
       },
       keptLockedPick: false,
       changedDueToInjury: false,
+      promotedToOfficial: incomingStage === 'official',
     };
   }
 
@@ -263,6 +358,13 @@ export function mergePredictionWithLock(
     existing.homeTeam || incoming.homeTeam,
     existing.awayTeam || incoming.awayTeam
   );
+  const existingStage: PickStage =
+    existing.pickStage === 'early_look' ? 'early_look' : 'official';
+  const promotedToOfficial = existingStage === 'early_look' && incomingStage === 'official';
+  const nextStage: PickStage =
+    existingStage === 'official' || incomingStage === 'official' ? 'official' : 'early_look';
+  const nextOfficialLockedAt =
+    existing.officialLockedAt || (nextStage === 'official' ? nowIso : null);
 
   // If already frozen inside lock window, keep pick (including No Play) and closing line completely intact
   if (existing.isFrozen === true) {
@@ -290,6 +392,7 @@ export function mergePredictionWithLock(
         id: existing.id || incoming.id,
         gameId: existing.gameId || incoming.gameId,
         recommendedSide: existingPick || null,
+        pickStage: existing.pickStage || 'official',
         isFrozen: true,
         frozenAt: existing.frozenAt || nowIso,
         updatedAt: nowIso,
@@ -308,8 +411,20 @@ export function mergePredictionWithLock(
 
   // If there is already a locked pick:
   if (existingPick) {
-    // No injury update -> STICK to the original pick!
+    // No key injury update -> STICK to the original pick (and promote Early Look -> Official if in slate window!)
     if (!injuryChanged) {
+      const history = promotedToOfficial
+        ? appendPickHistory(existing.pickHistory, {
+            pick: existingPick,
+            marketSpread: existing.marketSpread ?? incoming.marketSpread ?? null,
+            stage: 'official',
+            reason: 'promoted_official',
+            note: 'Confirmed official at slate lock (no key injury changes)',
+            at: nowIso,
+          })
+        : Array.isArray(existing.pickHistory)
+          ? existing.pickHistory
+          : undefined;
       return {
         record: {
           ...existing,
@@ -323,6 +438,11 @@ export function mergePredictionWithLock(
           initialPick: existing.initialPick || existingPick,
           initialMarketSpread: existing.initialMarketSpread ?? existing.marketSpread ?? incoming.marketSpread,
           initialPickedAt: existing.initialPickedAt || existing.snapshotTime || nowIso,
+          pickStage: nextStage,
+          officialLockedAt: nextOfficialLockedAt,
+          hasQuestionableInjuries: incomingQuestionable.length > 0,
+          questionablePlayers: incomingQuestionable,
+          ...(history ? { pickHistory: history } : {}),
           // Keep existing pick/signal/projection locked; record injury baseline if newly available
           ...(existing.injuryFingerprint === undefined && incomingFingerprint !== undefined
             ? { injuryFingerprint: incomingFingerprint, injurySnapshot: incomingSnapshot }
@@ -333,30 +453,49 @@ export function mergePredictionWithLock(
         },
         keptLockedPick: true,
         changedDueToInjury: false,
+        promotedToOfficial,
       };
     }
 
-    // Injury report changed! Check if the model actually flipped teams
+    // Injury report changed! Check if the model flipped teams OR downgraded to No Play
     const flipped = Boolean(
       incomingPick &&
         normalizeTeamName(incomingPick).toLowerCase() !==
           normalizeTeamName(existingPick).toLowerCase()
     );
+    const downgradedToNoPlay = !incomingPick;
 
-    if (flipped) {
+    if (flipped || downgradedToNoPlay) {
       const detail = describeInjuryChange(existing.injurySnapshot, incomingSnapshot);
-      const pickChangeNote = `Injury update: ${detail} (switched from ${existingPick})`;
+      const pickChangeNote = downgradedToNoPlay
+        ? `Injury update: ${detail} (downgraded from ${existingPick} to No Play)`
+        : `Injury update: ${detail} (switched from ${existingPick})`;
+      const history = appendPickHistory(existing.pickHistory, {
+        pick: incomingPick || null,
+        marketSpread: incoming.marketSpread ?? null,
+        stage: nextStage,
+        reason: 'injury_update',
+        note: pickChangeNote,
+        at: nowIso,
+      });
       return {
         record: {
           ...existing,
           ...incoming,
           id: existing.id || incoming.id,
           gameId: existing.gameId || incoming.gameId,
-          recommendedSide: incomingPick,
+          recommendedSide: incomingPick || null,
+          betSignal: downgradedToNoPlay ? 'No Play' : incoming.betSignal,
+          signal: downgradedToNoPlay ? 'No Play' : incoming.signal || incoming.betSignal,
           previousPick: existingPick,
           initialPick: existing.initialPick || existingPick,
           initialMarketSpread: existing.initialMarketSpread ?? existing.marketSpread,
           initialPickedAt: existing.initialPickedAt || existing.snapshotTime || nowIso,
+          pickStage: nextStage,
+          officialLockedAt: nextOfficialLockedAt,
+          hasQuestionableInjuries: incomingQuestionable.length > 0,
+          questionablePlayers: incomingQuestionable,
+          pickHistory: history,
           pickChangedReason: 'injury_update',
           pickChangeNote,
           injuryChangedAt: nowIso,
@@ -366,18 +505,58 @@ export function mergePredictionWithLock(
         },
         keptLockedPick: false,
         changedDueToInjury: true,
+        promotedToOfficial,
       };
     }
 
-    // Injury changed, pick stayed the same -> keep pick and refresh baseline fingerprint
+    // Injury changed, pick stayed the same -> keep pick, promote if applicable, refresh baseline fingerprint
+    const history = promotedToOfficial
+      ? appendPickHistory(existing.pickHistory, {
+          pick: existingPick,
+          marketSpread: existing.marketSpread ?? incoming.marketSpread ?? null,
+          stage: 'official',
+          reason: 'promoted_official',
+          note: 'Confirmed official after injury check',
+          at: nowIso,
+        })
+      : Array.isArray(existing.pickHistory)
+        ? existing.pickHistory
+        : undefined;
     return {
       record: {
         ...existing,
         id: existing.id || incoming.id,
         gameId: existing.gameId || incoming.gameId,
         recommendedSide: existingPick,
+        pickStage: nextStage,
+        officialLockedAt: nextOfficialLockedAt,
+        hasQuestionableInjuries: incomingQuestionable.length > 0,
+        questionablePlayers: incomingQuestionable,
+        ...(history ? { pickHistory: history } : {}),
         injuryFingerprint: incomingFingerprint,
         injurySnapshot: incomingSnapshot,
+        isFrozen: Boolean(existing.isFrozen || incoming.isFrozen),
+        frozenAt: existing.frozenAt || (incoming.isFrozen ? nowIso : null),
+        updatedAt: nowIso,
+      },
+      keptLockedPick: true,
+      changedDueToInjury: false,
+      promotedToOfficial,
+    };
+  }
+
+  // Existing doc had no valid pick yet (e.g. Early Look No Play): update cleanly
+  // (promote to official if we're in the slate window, or refresh on injury change)
+  const shouldRefreshNoPlay = existingStage === 'early_look' || injuryChanged;
+  if (!shouldRefreshNoPlay && !promotedToOfficial) {
+    return {
+      record: {
+        ...existing,
+        id: existing.id || incoming.id,
+        gameId: existing.gameId || incoming.gameId,
+        recommendedSide: null,
+        hasQuestionableInjuries: incomingQuestionable.length > 0,
+        questionablePlayers: incomingQuestionable,
         isFrozen: Boolean(existing.isFrozen || incoming.isFrozen),
         frozenAt: existing.frozenAt || (incoming.isFrozen ? nowIso : null),
         updatedAt: nowIso,
@@ -387,7 +566,14 @@ export function mergePredictionWithLock(
     };
   }
 
-  // Existing doc had no valid pick yet (e.g. legacy empty/malformed record): store clean pick now
+  const history = appendPickHistory(existing.pickHistory, {
+    pick: incomingPick || null,
+    marketSpread: incoming.marketSpread ?? null,
+    stage: nextStage,
+    reason: injuryChanged ? 'injury_update' : promotedToOfficial ? 'promoted_official' : 'initial',
+    at: nowIso,
+  });
+
   return {
     record: {
       ...existing,
@@ -397,13 +583,19 @@ export function mergePredictionWithLock(
       recommendedSide: incomingPick || null,
       initialPick: incomingPick || existing.initialPick || null,
       initialPickedAt: existing.initialPickedAt || nowIso,
+      pickStage: nextStage,
+      officialLockedAt: nextOfficialLockedAt,
+      hasQuestionableInjuries: incomingQuestionable.length > 0,
+      questionablePlayers: incomingQuestionable,
+      pickHistory: history,
       ...(incomingFingerprint !== undefined
         ? { injuryFingerprint: incomingFingerprint, injurySnapshot: incomingSnapshot }
         : {}),
       updatedAt: nowIso,
     },
     keptLockedPick: false,
-    changedDueToInjury: false,
+    changedDueToInjury: Boolean(injuryChanged && incomingPick),
+    promotedToOfficial,
   };
 }
 

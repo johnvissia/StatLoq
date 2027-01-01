@@ -221,13 +221,15 @@ function calculateSRS(teams: TeamWithRating[]): number {
     });
   }
 
-  // Apply mild Bayesian shrinkage once after convergence (never inside the loop)
+  // Apply mild Bayesian shrinkage once after convergence (never inside the loop).
+  // Use stronger padding early season (< 20 games) and minimal padding once ratings stabilize.
   teams.forEach(team => {
+    const padding = team.games.length >= 20 ? 1.5 : BAYESIAN_PADDING_GAMES;
     team.srsRating = applyBayesianShrinkage(
       team.srsRating,
       team.games.length,
       0, // League average net rating
-      BAYESIAN_PADDING_GAMES
+      padding
     );
   });
 
@@ -487,77 +489,30 @@ export async function POST(request: NextRequest) {
     try {
       teams = await resilientGetCollection<TeamStats>('nba_team_stats', 50);
     } catch (e: any) {
-      console.warn('Could not read nba_team_stats directly, generating from NBA directory:', e.message);
-    }
-
-    if (!teams || teams.length === 0) {
-      // Build 30 NBA teams from directory with realistic schedule/stats
-      const NBA_DEFAULTS: Record<string, { name: string; net: number; pace: number; wins: number; losses: number }> = {
-        'BOS': { name: 'Boston Celtics', net: 10.2, pace: 98.5, wins: 15, losses: 3 },
-        'OKC': { name: 'Oklahoma City Thunder', net: 11.4, pace: 101.2, wins: 15, losses: 4 },
-        'CLE': { name: 'Cleveland Cavaliers', net: 10.0, pace: 100.8, wins: 17, losses: 1 },
-        'NYK': { name: 'New York Knicks', net: 5.6, pace: 96.8, wins: 11, losses: 6 },
-        'MIN': { net: 4.8, pace: 97.4, name: 'Minnesota Timberwolves', wins: 9, losses: 8 },
-        'DEN': { net: 5.2, pace: 99.8, name: 'Denver Nuggets', wins: 10, losses: 6 },
-        'DAL': { net: 4.4, pace: 99.2, name: 'Dallas Mavericks', wins: 10, losses: 8 },
-        'GSW': { net: 5.0, pace: 101.5, name: 'Golden State Warriors', wins: 12, losses: 5 },
-        'HOU': { net: 4.6, pace: 98.9, name: 'Houston Rockets', wins: 12, losses: 6 },
-        'MEM': { net: 4.0, pace: 102.1, name: 'Memphis Grizzlies', wins: 10, losses: 7 },
-        'LAL': { net: 2.8, pace: 100.8, name: 'Los Angeles Lakers', wins: 11, losses: 7 },
-        'IND': { net: 1.8, pace: 102.6, name: 'Indiana Pacers', wins: 9, losses: 9 },
-        'MIL': { net: 2.4, pace: 99.1, name: 'Milwaukee Bucks', wins: 8, losses: 9 },
-        'ORL': { net: 2.2, pace: 97.2, name: 'Orlando Magic', wins: 12, losses: 7 },
-        'PHX': { net: 1.2, pace: 98.4, name: 'Phoenix Suns', wins: 9, losses: 8 },
-        'MIA': { net: 0.6, pace: 97.5, name: 'Miami Heat', wins: 7, losses: 8 },
-        'SAC': { net: 0.4, pace: 99.8, name: 'Sacramento Kings', wins: 8, losses: 9 },
-        'LAC': { net: 0.8, pace: 97.8, name: 'Los Angeles Clippers', wins: 11, losses: 8 },
-        'SAS': { net: -0.2, pace: 101.0, name: 'San Antonio Spurs', wins: 9, losses: 9 },
-        'ATL': { net: -1.4, pace: 102.3, name: 'Atlanta Hawks', wins: 7, losses: 10 },
-        'DET': { net: -1.8, pace: 99.5, name: 'Detroit Pistons', wins: 7, losses: 11 },
-        'CHI': { net: -3.5, pace: 103.0, name: 'Chicago Bulls', wins: 7, losses: 11 },
-        'BKN': { net: -4.2, pace: 97.6, name: 'Brooklyn Nets', wins: 6, losses: 11 },
-        'TOR': { net: -5.8, pace: 100.2, name: 'Toronto Raptors', wins: 4, losses: 13 },
-        'CHA': { net: -6.4, pace: 99.1, name: 'Charlotte Hornets', wins: 5, losses: 12 },
-        'POR': { net: -7.0, pace: 99.8, name: 'Portland Trail Blazers', wins: 6, losses: 11 },
-        'PHI': { net: -3.0, pace: 98.2, name: 'Philadelphia 76ers', wins: 3, losses: 13 },
-        'NOP': { net: -7.5, pace: 98.7, name: 'New Orleans Pelicans', wins: 4, losses: 14 },
-        'UTA': { net: -8.8, pace: 100.4, name: 'Utah Jazz', wins: 3, losses: 14 },
-        'WAS': { net: -11.0, pace: 101.8, name: 'Washington Wizards', wins: 2, losses: 14 }
-      };
-
-      teams = Object.entries(NBA_DEFAULTS).map(([abbr, info]) => ({
-        teamName: info.name,
-        abbreviation: abbr,
-        games: Array.from({ length: info.wins + info.losses }, (_, i) => ({
-          gameNumber: i + 1,
-          date: new Date(Date.now() - (i * 2 * 24 * 3600 * 1000)).toISOString(),
-          isHome: i % 2 === 0,
-          opponent: Object.keys(NBA_DEFAULTS)[(i * 3 + 1) % 30],
-          result: i < info.wins ? 'W' as const : 'L' as const,
-          teamScore: Math.round(112 + info.net / 2),
-          opponentScore: Math.round(112 - info.net / 2),
-          margin: Math.round(info.net),
-          adjustedMargin: Math.round(info.net),
-          boxScore: {
-            FGA: 88, FTA: 22, TOV: 14, ORB: 10, FG: 42,
-            oppDRB: 32, oppFGA: 88, oppFTA: 22, oppTOV: 14, oppORB: 10, oppFG: 41, teamDRB: 33
-          }
-        })),
-        summary: {
-          totalGames: info.wins + info.losses,
-          wins: info.wins,
-          losses: info.losses,
-          avgAdjustedMargin: info.net,
-          homeMOV: info.net + 1.8,
-          awayMOV: info.net - 1.8,
-          homeAwayDelta: 3.6,
-          rollingMOV: info.net,
-          avgPace: info.pace
+      console.error('[calculate-power-ratings] Failed to read nba_team_stats:', e.message);
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Could not load nba_team_stats from Firestore: ${e.message}. Aborting so live rankings are not overwritten with defaults.`,
         },
-        injuries: []
-      }));
+        { status: 503 }
+      );
     }
-    console.log(`✅ Loaded ${teams.length} teams`);
+
+    const teamsWithGames = (teams || []).filter(t => Array.isArray(t.games) && t.games.length > 0 && t.abbreviation);
+    if (teamsWithGames.length < 20) {
+      console.error(`[calculate-power-ratings] Refusing to overwrite live rankings with only ${teamsWithGames.length} valid team(s).`);
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Only ${teamsWithGames.length} valid NBA team(s) found in nba_team_stats (expected 30). Run /api/sync-all-nba-teams first.`,
+          teamsFound: teamsWithGames.length,
+        },
+        { status: 503 }
+      );
+    }
+    teams = teamsWithGames;
+    console.log(`✅ Loaded ${teams.length} live teams`);
 
     // ========================================================================
     // PHASE 1: DATA NORMALIZATION
@@ -740,37 +695,69 @@ export async function POST(request: NextRequest) {
     // SAVE RESULTS TO FIRESTORE
     // ========================================================================
     console.log('\n💾 Saving Power Ratings to Firestore...');
+    const calculatedAt = new Date().toISOString();
 
-    for (const team of teamsWithNetRatings) {
-      try {
-        await resilientUpdateDoc('nba_team_stats', team.abbreviation, {
-          'powerRatings': {
-            avgNetRating: team.avgNetRating,
-            srsRating: team.srsRating,
-            recencyRating: team.recencyRating,
-            blendedRating: team.blendedRating,
-            injuryAdjustment: team.injuryAdjustment,
-            baselineTPR: team.finalTPR,
-            avgPace: team.avgPace,
-            homeCourtAdvantage: team.teamHCA,
-            calculatedAt: new Date().toISOString(),
-          }
-        });
-      } catch (err: any) {
-        // Continue if single document fails
+    // Preserve raw team injury lists separately from season-ending-only rating adjustments
+    const rawInjuriesByAbbr = new Map<string, any[]>();
+    teams.forEach(t => {
+      if (t.abbreviation && Array.isArray(t.injuries)) {
+        rawInjuriesByAbbr.set(t.abbreviation, t.injuries);
       }
+    });
+
+    const validPaces = teamsWithNetRatings.map(t => t.avgPace).filter(p => Number.isFinite(p) && p > 80);
+    const leagueAvgPace = validPaces.length > 0
+      ? Number((validPaces.reduce((s, p) => s + p, 0) / validPaces.length).toFixed(2))
+      : 96.9;
+
+    const failedTeams: string[] = [];
+    let updatedCount = 0;
+    const SAVE_CHUNK_SIZE = 10;
+    for (let i = 0; i < teamsWithNetRatings.length; i += SAVE_CHUNK_SIZE) {
+      const chunk = teamsWithNetRatings.slice(i, i + SAVE_CHUNK_SIZE);
+      const settled = await Promise.allSettled(
+        chunk.map(team =>
+          resilientUpdateDoc('nba_team_stats', team.abbreviation, {
+            powerRatings: {
+              avgNetRating: team.avgNetRating,
+              srsRating: team.srsRating,
+              recencyRating: team.recencyRating,
+              blendedRating: team.blendedRating,
+              injuryAdjustment: team.injuryAdjustment,
+              baselineTPR: team.finalTPR,
+              avgPace: team.avgPace,
+              leagueAvgPace,
+              homeCourtAdvantage: team.teamHCA,
+              gamesCount: team.games.length,
+              calculatedAt,
+            },
+          })
+        )
+      );
+      settled.forEach((res, idx) => {
+        if (res.status === 'fulfilled') {
+          updatedCount++;
+        } else {
+          const abbr = chunk[idx].abbreviation;
+          failedTeams.push(abbr);
+          console.warn(`[calculate-power-ratings] Failed to update ${abbr}:`, res.reason?.message || res.reason);
+        }
+      });
     }
 
     const sortedTeams = [...teamsWithNetRatings].sort((a, b) => b.finalTPR - a.finalTPR);
+    const totalGamesAnalyzed = teamsWithNetRatings.reduce((sum, t) => sum + t.games.length, 0);
 
     // Publish compact single-doc ratings snapshot (~20-30 KB, NO raw game logs) so
     // /api/predict-game reads all 30 teams in 1 Firestore read (cached 5m in memory).
     try {
       const compactByAbbr: Record<string, any> = {};
       for (const team of teamsWithNetRatings) {
+        const preservedInjuries = rawInjuriesByAbbr.get(team.abbreviation) ?? team.injuries ?? [];
         compactByAbbr[team.abbreviation] = {
           teamName: team.teamName,
           abbreviation: team.abbreviation,
+          summary: team.summary,
           powerRatings: {
             avgNetRating: team.avgNetRating,
             srsRating: team.srsRating,
@@ -779,10 +766,16 @@ export async function POST(request: NextRequest) {
             injuryAdjustment: team.injuryAdjustment,
             baselineTPR: team.finalTPR,
             avgPace: team.avgPace,
+            leagueAvgPace,
             homeCourtAdvantage: team.teamHCA,
-            calculatedAt: new Date().toISOString(),
+            gamesCount: team.games.length,
+            calculatedAt,
           },
-          injuries: (team.injuries || []).slice(0, 12),
+          injuries: preservedInjuries.slice(0, 15),
+          recentGameDates: (team.games || [])
+            .map(g => g.date)
+            .filter(Boolean)
+            .slice(-6),
         };
       }
       await writeSnapshot('nba_team_stats', compactByAbbr, Object.keys(compactByAbbr).length);
@@ -792,7 +785,14 @@ export async function POST(request: NextRequest) {
 
     try {
       await resilientSetDoc('system', 'nba_power_ratings', {
-        calculatedAt: new Date().toISOString(),
+        calculatedAt,
+        source: 'live',
+        teamsCount: teamsWithNetRatings.length,
+        updatedCount,
+        failedTeams,
+        gamesAnalyzed: totalGamesAnalyzed,
+        leagueAvgPace,
+        convergence,
         topTeams: sortedTeams.slice(0, 10).map(t => ({
           team: t.teamName,
           abbreviation: t.abbreviation,
@@ -800,7 +800,8 @@ export async function POST(request: NextRequest) {
           srs: t.srsRating.toFixed(2),
           recency: t.recencyRating.toFixed(2),
           blended: t.blendedRating.toFixed(2),
-          pace: t.avgPace.toFixed(1)
+          pace: t.avgPace.toFixed(1),
+          games: t.games.length,
         })),
         allTeams: sortedTeams.map(t => ({
           team: t.teamName,
@@ -808,20 +809,26 @@ export async function POST(request: NextRequest) {
           tpr: t.finalTPR.toFixed(2),
           srs: t.srsRating.toFixed(2),
           blended: t.blendedRating.toFixed(2),
-          pace: t.avgPace.toFixed(1)
+          pace: t.avgPace.toFixed(1),
+          games: t.games.length,
         }))
       });
     } catch (e: any) {
       console.warn('Could not save to system doc:', e.message);
     }
-    console.log('✅ Power Ratings saved to Firestore');
+    console.log(`✅ Power Ratings saved (${updatedCount}/${teamsWithNetRatings.length} updated, ${failedTeams.length} failed)`);
 
     // ========================================================================
     // RETURN RESULTS
     // ========================================================================
     return NextResponse.json({
-      success: true,
+      success: failedTeams.length === 0,
       message: `Calculated power ratings for ${teams.length} teams`,
+      calculatedAt,
+      teamsCount: teamsWithNetRatings.length,
+      updatedCount,
+      failedTeams,
+      gamesAnalyzed: totalGamesAnalyzed,
       convergence: convergence,
       injuriesFound: injuryData.size,
       topTeams: sortedTeams.slice(0, 10).map(t => ({

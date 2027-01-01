@@ -186,9 +186,21 @@ export function LiveGameHub({ game }: LiveGameHubProps) {
         ? game.odds.spread.points
         : undefined;
     const hasModelPrediction = isPro && !isNhl && !!game.modelPrediction && (isSoccer || vegasSpread !== undefined);
-    const modelPick = hasModelPrediction ? game.modelPrediction?.recommendedSide : null;
-    const betSignal = game.modelPrediction?.betSignal || 'MODEL PICK';
+    const rawBetSignal = String(game.modelPrediction?.betSignal || '').trim();
+    const isNoPlaySignal = /^no play$/i.test(rawBetSignal) || /^pass$/i.test(rawBetSignal);
     const projSpread = isPro ? game.modelPrediction?.projectedSpread : undefined;
+    const minPlayableEdge = game.sport === 'NBA' ? 0.7 : 0.25;
+    const absSpreadEdge =
+      !isSoccer && vegasSpread !== undefined && Number.isFinite(Number(projSpread))
+        ? Math.abs(vegasSpread - Number(projSpread))
+        : null;
+    const modelPick =
+      hasModelPrediction &&
+      !isNoPlaySignal &&
+      (absSpreadEdge === null || absSpreadEdge >= minPlayableEdge)
+        ? game.modelPrediction?.recommendedSide
+        : null;
+    const betSignal = rawBetSignal || 'MODEL PICK';
 
     // Live margin calculations
     const awayScoreNum = parseInt(awayTotal || String(game.liveScore?.away || '0'), 10);
