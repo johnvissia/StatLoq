@@ -238,7 +238,7 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
 
             {/* ── Flattened Typography-Only Nav (Desktop; Mobile uses bottom tab bar) ── */}
             <nav className="hidden md:flex items-center gap-1 flex-1 min-w-0 overflow-x-auto no-scrollbar">
-              {TOP_NAV_LINKS.filter(link => link.href !== '/accuracy' || isProUser).map(link => {
+              {TOP_NAV_LINKS.map(link => {
                 const active = link.match(pathname || '');
                 const isLockedModelTab = link.href === '/model' && !isProUser;
                 return (
@@ -591,24 +591,22 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
                 <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
               </Link>
 
-              {isProUser && (
-                <Link
-                  href="/accuracy"
-                  onClick={() => setMobileMoreOpen(false)}
-                  className={cn(
-                    'w-full flex items-center gap-3.5 rounded-2xl border px-4 py-3.5 transition-colors active:scale-[0.99]',
-                    pathname === '/accuracy'
-                      ? 'border-[#01BDC6]/50 bg-[#01BDC6]/[0.08]'
-                      : 'border-white/[0.08] bg-[#10161e] hover:bg-[#141c26]'
-                  )}
-                >
-                  <span className="h-9 w-9 rounded-xl border border-cyan-500/30 bg-cyan-500/15 flex items-center justify-center shrink-0">
-                    <TrendingUp className="h-[18px] w-[18px] text-cyan-400" />
-                  </span>
-                  <span className="text-[15px] font-semibold text-white flex-1 truncate">Track Record</span>
-                  <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
-                </Link>
-              )}
+              <Link
+                href="/accuracy"
+                onClick={() => setMobileMoreOpen(false)}
+                className={cn(
+                  'w-full flex items-center gap-3.5 rounded-2xl border px-4 py-3.5 transition-colors active:scale-[0.99]',
+                  pathname === '/accuracy'
+                    ? 'border-[#01BDC6]/50 bg-[#01BDC6]/[0.08]'
+                    : 'border-white/[0.08] bg-[#10161e] hover:bg-[#141c26]'
+                )}
+              >
+                <span className="h-9 w-9 rounded-xl border border-cyan-500/30 bg-cyan-500/15 flex items-center justify-center shrink-0">
+                  <TrendingUp className="h-[18px] w-[18px] text-cyan-400" />
+                </span>
+                <span className="text-[15px] font-semibold text-white flex-1 truncate">Track Record</span>
+                <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
+              </Link>
 
               <Link
                 href="/stats"

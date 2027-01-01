@@ -905,15 +905,6 @@ function ModelPageContent() {
                               <ChevronDown className={`w-2.5 h-2.5 transition-transform ${isInjuryUpdateExpanded ? 'rotate-180' : ''}`} />
                             </button>
                           )}
-                          {pred.pickStage !== 'early_look' &&
-                            pred.pickChangedReason !== 'injury_update' &&
-                            (pred.pickStage === 'official' || item.prediction?.keptLockedPick || isLocked) &&
-                            hasPick && (
-                              <span className="inline-flex items-center gap-0.5 rounded-full border border-white/10 bg-white/[0.05] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-slate-300">
-                                <Lock className="w-2.5 h-2.5" />
-                                {pred.pickStage === 'official' ? 'Official' : 'Locked'}
-                              </span>
-                            )}
                         </div>
                         <span
                           className={`block text-[16px] font-extrabold leading-tight truncate ${
