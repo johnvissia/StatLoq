@@ -15,7 +15,8 @@ export type SnapshotName =
   | 'player_props_nba'
   | 'player_props_nfl'
   | 'player_props_epl'
-  | 'model_predictions';
+  | 'model_predictions'
+  | 'nba_team_stats';
 
 export const PLAYER_PROP_SPORT_SNAPSHOT_NAMES: Array<{ sport: string; name: SnapshotName }> = [
   { sport: 'NBA', name: 'player_props_nba' },
@@ -153,6 +154,59 @@ export function clearSnapshotMemoryCache(name?: string): void {
   const mem = getSnapshotMemCache();
   if (name) mem.delete(name);
   else mem.clear();
+}
+
+/**
+ * Bounded query for recent/upcoming `daily_games` docs (avoids full 1,700+ doc scans).
+ * Returns only fixtures whose `commenceTime` is within [now - daysBack, +inf).
+ */
+export async function getRecentDailyGames<T = any>(daysBack = 3): Promise<T[]> {
+  const minIso = new Date(Date.now() - daysBack * 24 * 60 * 60 * 1000).toISOString();
+  if (!canSpendFirestore({ reads: 1 }) || isFirestoreRemoteQuotaCoolingDown()) {
+    return [];
+  }
+  try {
+    const snap = await db
+      .collection('daily_games')
+      .where('commenceTime', '>=', minIso)
+      .limit(300)
+      .get();
+    recordFirestoreUsage({ reads: Math.max(1, snap.size), source: 'bounded:daily_games' });
+    return snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })) as T[];
+  } catch (err) {
+    if (isFirestoreQuotaExhaustedError(err)) {
+      markFirestoreRemoteQuotaExhausted();
+    }
+    return [];
+  }
+}
+
+/**
+ * Bounded fetch for `model_predictions` used by sync/engine jobs:
+ * queries live `status == 'pending'` docs (~40 reads vs ~1,000 full scan),
+ * falling back to the 1-read `snapshots/model_predictions` doc if quota is cooling down.
+ */
+export async function getPendingPredictionsForSync<T = any>(): Promise<T[]> {
+  if (canSpendFirestore({ reads: 1 }) && !isFirestoreRemoteQuotaCoolingDown()) {
+    try {
+      const snap = await db
+        .collection('model_predictions')
+        .where('status', '==', 'pending')
+        .limit(250)
+        .get();
+      recordFirestoreUsage({ reads: Math.max(1, snap.size), source: 'bounded:model_predictions:pending' });
+      return snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })) as T[];
+    } catch (err) {
+      if (isFirestoreQuotaExhaustedError(err)) {
+        markFirestoreRemoteQuotaExhausted();
+      }
+    }
+  }
+  const snapshot = await readSnapshot<any[]>('model_predictions').catch(() => null);
+  if (snapshot && Array.isArray(snapshot.data)) {
+    return snapshot.data.filter(p => p?.status === 'pending') as T[];
+  }
+  return [];
 }
 
 const GAME_PROPS_PREFIX = 'props_';

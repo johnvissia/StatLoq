@@ -554,17 +554,7 @@ export default function AccuracyPage() {
         return `${recMascot || recTeam} ${formatSpreadNum(pickLine)}`;
     };
 
-    const formatSignalLabel = (signal: string) => {
-        const s = signal?.toUpperCase() || 'NO PLAY';
-        if (s.includes('ELITE')) return 'Best Pick';
-        if (s.includes('STRONG')) return 'Strong Value';
-        if (s.includes('PLAYABLE')) return 'Playable';
-        return 'No Play';
-    };
-
     const renderMobileOutcomePill = (p: GradedPrediction, isNoPlay: boolean) => {
-        const s = (p.betSignal || '').toUpperCase();
-        const tierLabel = formatSignalLabel(p.betSignal);
         const isGraded = p.status === 'graded';
         const { line: pickLine } = resolvePickTeam(p);
         const isMlPick = /\b(to\s+win|draw|moneyline|\bml\b)\b/i.test(p.recommendedSide || '');
@@ -582,43 +572,18 @@ export default function AccuracyPage() {
                 const lineText = !isMlPick && Number.isFinite(pickLine) ? ` (${formatSpreadNum(pickLine)})` : '';
                 return (
                     <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-bold bg-[#188c4b] text-white whitespace-nowrap shrink-0">
-                        {tierLabel} · {isMlPick ? 'Won' : `Covered${lineText}`}
+                        {isMlPick ? 'Won' : `Covered${lineText}`}
                     </span>
                 );
             }
             return (
                 <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-bold bg-[#c93f3b] text-white whitespace-nowrap shrink-0">
-                    {tierLabel} · {isMlPick ? 'Missed' : 'No Cover'}
+                    {isMlPick ? 'Missed' : 'No Cover'}
                 </span>
             );
         }
 
-        if (s.includes('ELITE')) {
-            return (
-                <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-bold bg-[#22c9b0] text-[#051a18] whitespace-nowrap shrink-0">
-                    Best Pick
-                </span>
-            );
-        }
-        if (s.includes('STRONG')) {
-            return (
-                <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-bold bg-[#1a9f65] text-white whitespace-nowrap shrink-0">
-                    Strong Value
-                </span>
-            );
-        }
-        if (s.includes('PLAYABLE')) {
-            return (
-                <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-bold bg-[#c98727] text-[#1a1102] whitespace-nowrap shrink-0">
-                    Playable
-                </span>
-            );
-        }
-        return (
-            <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-semibold bg-slate-800 text-slate-400 whitespace-nowrap shrink-0">
-                No Play
-            </span>
-        );
+        return null;
     };
 
     const activePillClass =
@@ -1429,6 +1394,7 @@ export default function AccuracyPage() {
             >
                 <SheetContent
                     side="bottom"
+                    onOpenAutoFocus={e => e.preventDefault()}
                     className="p-0 border-t border-white/15 bg-[#0b1418] text-white rounded-t-3xl max-h-[88vh] overflow-y-auto md:max-w-lg md:mx-auto md:border-x"
                 >
                     {selectedDetail && (
@@ -1541,13 +1507,6 @@ export default function AccuracyPage() {
                                         <div className="text-lg font-bold text-white truncate">
                                             {formatPickLabel(selectedDetail.p)}
                                         </div>
-                                        <div className="pt-0.5">
-                                            {renderSignalPill(
-                                                selectedDetail.isNoPlay
-                                                    ? 'NO PLAY'
-                                                    : selectedDetail.p.betSignal
-                                            )}
-                                        </div>
                                     </div>
                                     {selectedDetail.edgeInfo.diff > 0 && (
                                         <div className="text-right shrink-0">
@@ -1599,11 +1558,6 @@ export default function AccuracyPage() {
                                             {selectedDetail.homeMascot}{' '}
                                             {formatSpreadNum(selectedDetail.p.marketSpread)}
                                         </div>
-                                        {selectedDetail.p.spreadSource && (
-                                            <div className="text-[10px] text-slate-500 truncate">
-                                                Source: {selectedDetail.p.spreadSource}
-                                            </div>
-                                        )}
                                     </div>
 
                                     <div className="rounded-xl border border-white/10 bg-[#101c21]/85 p-3 space-y-1">
@@ -1613,9 +1567,6 @@ export default function AccuracyPage() {
                                         <div className="text-sm font-bold text-white tabular-nums">
                                             {selectedDetail.homeMascot}{' '}
                                             {formatSpreadNum(selectedDetail.p.projectedSpread)}
-                                        </div>
-                                        <div className="text-[10px] text-slate-500">
-                                            Projected margin
                                         </div>
                                     </div>
 
@@ -1651,32 +1602,6 @@ export default function AccuracyPage() {
                                         </span>
                                     </div>
                                 )}
-
-                                {/* Tracking Metadata Footer */}
-                                <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-                                    <span className="inline-flex items-center gap-1.5">
-                                        {selectedDetail.p.isFrozen ? (
-                                            <>
-                                                <Lock className="w-3 h-3 text-slate-400" />
-                                                Locked {formatTimestamp(selectedDetail.p.frozenAt)}
-                                            </>
-                                        ) : (
-                                            <>
-                                                <Clock className="w-3 h-3 text-slate-400" />
-                                                Snapshot{' '}
-                                                {formatTimestamp(
-                                                    selectedDetail.p.snapshotTime ||
-                                                        selectedDetail.p.updatedAt
-                                                )}
-                                            </>
-                                        )}
-                                    </span>
-                                    {selectedDetail.p.updatedAt && (
-                                        <span>
-                                            Updated {formatTimestamp(selectedDetail.p.updatedAt)}
-                                        </span>
-                                    )}
-                                </div>
                             </div>
                         </>
                     )}
@@ -1687,6 +1612,7 @@ export default function AccuracyPage() {
             <Sheet open={isMobileFiltersOpen} onOpenChange={setIsMobileFiltersOpen}>
                 <SheetContent
                     side="bottom"
+                    onOpenAutoFocus={e => e.preventDefault()}
                     className="md:hidden border-t border-white/15 bg-[#0b1418] text-white rounded-t-3xl max-h-[85vh] overflow-y-auto px-5 pt-3 pb-6 space-y-5"
                 >
                     <div className="w-10 h-1 rounded-full bg-white/20 mx-auto" />

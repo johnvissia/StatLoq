@@ -476,7 +476,7 @@ export function BetSlip() {
         aria-expanded={false}
         aria-label={`Open bet slip (${picks.length} ${picks.length === 1 ? 'pick' : 'picks'})`}
         className={cn(
-          'md:hidden fixed z-[90] left-3 right-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] h-12 px-4 rounded-xl border shadow-xl backdrop-blur-md flex items-center justify-between transition-colors active:scale-[0.99]',
+          'md:hidden fixed z-[46] left-3 right-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] h-12 px-4 rounded-xl border shadow-xl backdrop-blur-md flex items-center justify-between transition-colors active:scale-[0.99]',
           isRealMoneyMode
             ? 'bg-slate-950/95 border-emerald-500/40 text-white'
             : 'bg-slate-950/95 border-slate-700/80 text-white'

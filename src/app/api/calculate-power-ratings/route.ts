@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { verifyApiAuth } from '@/lib/api-auth';
 import { db } from '@/lib/firebase';
 import { resilientGetCollection, resilientUpdateDoc, resilientSetDoc } from '@/lib/firestore-rest';
+import { writeSnapshot } from '@/lib/snapshots';
 import {
   applyBayesianShrinkage,
   calculateDecayWeight,
@@ -761,6 +762,33 @@ export async function POST(request: NextRequest) {
     }
 
     const sortedTeams = [...teamsWithNetRatings].sort((a, b) => b.finalTPR - a.finalTPR);
+
+    // Publish compact single-doc ratings snapshot (~20-30 KB, NO raw game logs) so
+    // /api/predict-game reads all 30 teams in 1 Firestore read (cached 5m in memory).
+    try {
+      const compactByAbbr: Record<string, any> = {};
+      for (const team of teamsWithNetRatings) {
+        compactByAbbr[team.abbreviation] = {
+          teamName: team.teamName,
+          abbreviation: team.abbreviation,
+          powerRatings: {
+            avgNetRating: team.avgNetRating,
+            srsRating: team.srsRating,
+            recencyRating: team.recencyRating,
+            blendedRating: team.blendedRating,
+            injuryAdjustment: team.injuryAdjustment,
+            baselineTPR: team.finalTPR,
+            avgPace: team.avgPace,
+            homeCourtAdvantage: team.teamHCA,
+            calculatedAt: new Date().toISOString(),
+          },
+          injuries: (team.injuries || []).slice(0, 12),
+        };
+      }
+      await writeSnapshot('nba_team_stats', compactByAbbr, Object.keys(compactByAbbr).length);
+    } catch (snapErr: any) {
+      console.warn('[calculate-power-ratings] Failed to write nba_team_stats snapshot:', snapErr?.message);
+    }
 
     try {
       await resilientSetDoc('system', 'nba_power_ratings', {

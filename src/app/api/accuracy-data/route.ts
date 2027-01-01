@@ -4,14 +4,148 @@ import { assertFirestoreBudget, canSpendFirestore, recordFirestoreUsage } from '
 import { readSnapshot } from '@/lib/snapshots';
 import { checkRequestIsPro } from '@/lib/server-pro';
 import { dedupePredictions } from '@/lib/prediction-lock';
+import { normalizeTeamName } from '@/lib/team-names';
+import { resilientUpdateDoc } from '@/lib/firestore-rest';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const LIVE_GRADE_RETRY_MS = 60 * 1000; // Throttle ESPN checks per game to once/min
 const GLOBAL_CACHE_KEY = '__statloqAccuracyDataCache__';
+const GLOBAL_GRADE_CHECK_KEY = '__statloqAccuracyGradeChecks__';
 const cachedByLimit: Map<number, { expiresAt: number; predictions: any[]; cachedAt: string }> =
     ((globalThis as any)[GLOBAL_CACHE_KEY] ||= new Map());
+const lastGradeCheckByGame: Map<string, number> =
+    ((globalThis as any)[GLOBAL_GRADE_CHECK_KEY] ||= new Map());
+
+const SOCCER_SPORTS = new Set(['EPL', 'MLS', 'UCL', 'LALIGA', 'BUNDESLIGA', 'SERIE A', 'LIGUE 1']);
+
+function getEspnSportPath(sport: string): string | null {
+    const s = (sport || '').toUpperCase().trim();
+    switch (s) {
+        case 'NBA': return 'basketball/nba';
+        case 'NCAAM': return 'basketball/mens-college-basketball';
+        case 'MLB': return 'baseball/mlb';
+        case 'NFL': return 'football/nfl';
+        case 'NHL': return 'hockey/nhl';
+        case 'EPL': return 'soccer/eng.1';
+        case 'MLS': return 'soccer/usa.1';
+        case 'UCL': return 'soccer/uefa.champions';
+        case 'LALIGA': return 'soccer/esp.1';
+        case 'BUNDESLIGA': return 'soccer/ger.1';
+        case 'SERIE A': return 'soccer/ita.1';
+        case 'LIGUE 1': return 'soccer/fra.1';
+        default: return null;
+    }
+}
+
+async function autoGradePendingPredictions(predictions: any[]): Promise<void> {
+    const now = Date.now();
+    const candidates = predictions.filter((p: any) => {
+        if (p?.status !== 'pending') return false;
+        const gid = String(p.gameId || p.id || '').replace(/^[A-Z]+_/, '').trim();
+        if (!gid) return false;
+        const startMs = p.startTime ? new Date(p.startTime).getTime() : NaN;
+        if (!Number.isFinite(startMs) || startMs > now - 10 * 60 * 1000) return false;
+        const lastCheck = lastGradeCheckByGame.get(gid) || 0;
+        return now - lastCheck >= LIVE_GRADE_RETRY_MS;
+    });
+
+    if (candidates.length === 0) return;
+
+    await Promise.all(
+        candidates.slice(0, 12).map(async (pred: any) => {
+            const predId = String(pred.id || pred.gameId);
+            const gid = String(pred.gameId || pred.id || '').replace(/^[A-Z]+_/, '').trim();
+            const sportPath = getEspnSportPath(pred.sport);
+            if (!sportPath) return;
+            lastGradeCheckByGame.set(gid, now);
+
+            try {
+                const url = `https://site.api.espn.com/apis/site/v2/sports/${sportPath}/summary?event=${encodeURIComponent(gid)}`;
+                const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(4500) });
+                if (!res.ok) return;
+                const data = await res.json();
+                const comp = data.header?.competitions?.[0];
+                if (!comp) return;
+
+                const statusType = comp.status?.type;
+                const isCompleted =
+                    statusType?.completed === true ||
+                    (statusType?.state === 'post' &&
+                        statusType?.name !== 'STATUS_POSTPONED' &&
+                        statusType?.name !== 'STATUS_CANCELED');
+                if (!isCompleted) return;
+
+                const home = comp.competitors?.find((c: any) => c.homeAway === 'home');
+                const away = comp.competitors?.find((c: any) => c.homeAway === 'away');
+                if (!home || !away) return;
+
+                const finalHomeScore = parseInt(home.score, 10);
+                const finalAwayScore = parseInt(away.score, 10);
+                if (!Number.isFinite(finalHomeScore) || !Number.isFinite(finalAwayScore)) return;
+
+                const isSoccer = SOCCER_SPORTS.has(String(pred.sport || '').toUpperCase());
+                if (!isSoccer && finalHomeScore === 0 && finalAwayScore === 0) return;
+
+                const actualSpread = finalAwayScore - finalHomeScore;
+                const marketSpread = Number(pred.marketSpread ?? 0);
+                const recRaw = String(pred.recommendedSide || '').trim();
+                const isNoPlay = !recRaw || String(pred.betSignal || '').toLowerCase() === 'no play';
+
+                let correct: boolean | null = null;
+                let isPush = false;
+
+                if (!isNoPlay) {
+                    const hNorm = normalizeTeamName(pred.homeTeam || '').toLowerCase();
+                    const aNorm = normalizeTeamName(pred.awayTeam || '').toLowerCase();
+                    const recNorm = normalizeTeamName(recRaw).toLowerCase();
+                    let isHomeSide =
+                        recNorm.length > 0 &&
+                        hNorm.length > 0 &&
+                        (recNorm === hNorm || hNorm.includes(recNorm) || recNorm.includes(hNorm));
+                    let isAwaySide =
+                        recNorm.length > 0 &&
+                        aNorm.length > 0 &&
+                        (recNorm === aNorm || aNorm.includes(recNorm) || recNorm.includes(aNorm));
+                    if (!isHomeSide && !isAwaySide) {
+                        if (recRaw === pred.homeTeam) isHomeSide = true;
+                        else if (recRaw === pred.awayTeam) isAwaySide = true;
+                    }
+
+                    isPush = actualSpread === marketSpread;
+                    if (isPush) {
+                        correct = null;
+                    } else if (isHomeSide) {
+                        correct = actualSpread < marketSpread;
+                    } else if (isAwaySide) {
+                        correct = actualSpread > marketSpread;
+                    } else if (recRaw === 'Draw') {
+                        correct = finalHomeScore === finalAwayScore;
+                    }
+                }
+
+                const gradedPatch = {
+                    status: 'graded',
+                    actualScore: { home: finalHomeScore, away: finalAwayScore },
+                    actualSpread,
+                    correct,
+                    isPush,
+                    gradedAt: new Date().toISOString(),
+                    isFrozen: true,
+                };
+
+                Object.assign(pred, gradedPatch);
+
+                // Best-effort persist to Firestore (gracefully ignores Spark quota exhaustion)
+                await resilientUpdateDoc('model_predictions', predId, gradedPatch).catch(() => {});
+            } catch {
+                // Non-fatal: leave prediction pending and retry after throttle window
+            }
+        })
+    );
+}
 
 function parseFirestoreValue(val: any): any {
     if (!val) return null;
@@ -104,6 +238,10 @@ export async function GET(request: NextRequest) {
                 cachedAt: new Date(now).toISOString(),
             });
         }
+
+        // On-demand grading: grade any pending game that has already finished on ESPN before filtering
+        // (works even when Firestore quota is exhausted and best-effort persists when allowed).
+        await autoGradePendingPredictions(allPredictions);
 
         const hasAuth = Boolean(request.headers.get('Authorization'));
         const proStatus = hasAuth ? await checkRequestIsPro(request) : { isPro: false };

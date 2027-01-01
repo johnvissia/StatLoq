@@ -3,7 +3,8 @@ import { fetchEspnSchedule } from '@/lib/espn';
 import { verifyApiAuth } from '@/lib/api-auth';
 import { normalizeTeamName } from '@/lib/team-names';
 import { DailyGame } from '@/lib/types';
-import { resilientGetCollection, resilientSetDoc } from '@/lib/firestore-rest';
+import { resilientSetDoc } from '@/lib/firestore-rest';
+import { getPendingPredictionsForSync, getRecentDailyGames } from '@/lib/snapshots';
 import { syncAllInjuriesFromESPN } from '@/lib/services/espn-injuries';
 import {
     buildInjuryFingerprint,
@@ -42,8 +43,8 @@ export async function POST(request: NextRequest) {
         // 2. Fetch full schedule, odds, and existing predictions (for sticky pick locking)
         const [allGames, dailyGames, existingPredictions] = await Promise.all([
             fetchEspnSchedule(),
-            resilientGetCollection<DailyGame>('daily_games', 3000),
-            resilientGetCollection<any>('model_predictions', 3000).catch(() => []),
+            getRecentDailyGames<DailyGame>(3),
+            getPendingPredictionsForSync<any>(),
         ]);
         const existingByGameId = new Map<string, any>();
         for (const p of existingPredictions) {

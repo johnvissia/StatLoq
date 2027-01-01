@@ -4,10 +4,10 @@ import { fetchEspnSchedule } from '@/lib/espn';
 import { normalizeTeamName } from '@/lib/team-names';
 import { DailyGame } from '@/lib/types';
 import {
-    resilientGetCollection,
     resilientUpdateDoc,
     resilientSetDoc
 } from '@/lib/firestore-rest';
+import { getPendingPredictionsForSync, getRecentDailyGames } from '@/lib/snapshots';
 import {
     buildInjuryFingerprint,
     buildInjurySnapshot,
@@ -99,12 +99,12 @@ export async function GET(request: NextRequest) {
             errors: []
         };
 
-        // 1. Fetch Schedule and Daily Games
+        // 1. Fetch Schedule and bounded recent Daily Games (~60 docs instead of full 1,750+ scan)
         const allGames = await fetchEspnSchedule();
-        const dailyGames = await resilientGetCollection<DailyGame>('daily_games', 3000);
+        const dailyGames = await getRecentDailyGames<DailyGame>(3);
 
-        // 2. Load Existing Predictions (resilient to Admin SDK auth issues)
-        const allPredictions = await resilientGetCollection<any>('model_predictions', 3000);
+        // 2. Load pending Predictions (~40 docs instead of full ~1,000 scan)
+        const allPredictions = await getPendingPredictionsForSync<any>();
 
         // Cleanup check: Re-open predictions that were mistakenly graded as 0-0 for non-soccer sports
         const SOCCER_SPORTS = ['EPL', 'MLS', 'UCL'];

@@ -14,6 +14,7 @@ import { normalizeTeamName } from '@/lib/team-names';
 import { classifyPlayerInjury } from '@/lib/injury-status';
 import { getDynamicNbaPlayerTiers, lookupDynamicPlayerTier } from '@/lib/nba-player-tiers';
 import { checkProOrInternal, proRequiredResponse } from '@/lib/server-pro';
+import { readSnapshot } from '@/lib/snapshots';
 
 export const dynamic = 'force-dynamic';
 
@@ -80,6 +81,20 @@ async function getTeamStats(abbrevOrName: string) {
         if (nbaTeamNameToAbbreviation[titleCase]) {
             searchId = nbaTeamNameToAbbreviation[titleCase];
         }
+    }
+
+    // 1. FAST PATH: Read compact 30-team snapshot (1 read, cached 5m in memory across all games)
+    try {
+        const snap = await readSnapshot<Record<string, any>>('nba_team_stats');
+        if (snap && snap.data && typeof snap.data === 'object') {
+            if (snap.data[searchId]) return snap.data[searchId];
+            const matchByName = Object.values(snap.data).find(
+                (t: any) => (t?.teamName || '').toLowerCase() === normalized.toLowerCase()
+            );
+            if (matchByName) return matchByName;
+        }
+    } catch {
+        // Fall through to direct doc lookup
     }
 
     try {

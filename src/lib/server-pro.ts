@@ -3,7 +3,8 @@ import { auth, db } from '@/lib/firebase';
 import { recordFirestoreUsage } from '@/lib/firestore-quota';
 
 const PRO_STATUS_CACHE = new Map<string, { expiresAt: number; isPro: boolean }>();
-const PRO_CACHE_TTL_MS = 60_000; // 60 seconds per user to avoid extra Firestore reads
+const PRO_CACHE_TTL_PRO_MS = 5 * 60_000; // 5 min for active Pro users
+const PRO_CACHE_TTL_FREE_MS = 60_000; // 60s for non-Pro so new upgrades unlock quickly
 
 /**
  * Verify a caller's Firebase ID token (from Authorization: Bearer <token>)
@@ -49,7 +50,8 @@ export async function checkRequestIsPro(request: NextRequest): Promise<{
       )
     );
 
-    PRO_STATUS_CACHE.set(uid, { expiresAt: now + PRO_CACHE_TTL_MS, isPro });
+    const ttl = isPro ? PRO_CACHE_TTL_PRO_MS : PRO_CACHE_TTL_FREE_MS;
+    PRO_STATUS_CACHE.set(uid, { expiresAt: now + ttl, isPro });
     return { authenticated: true, uid, isPro };
   } catch {
     return { authenticated: false, uid: null, isPro: false };

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { resilientSetDoc, resilientGetCollection } from '@/lib/firestore-rest';
+import { resilientSetDoc } from '@/lib/firestore-rest';
+import { getPendingPredictionsForSync, getRecentDailyGames } from '@/lib/snapshots';
 import { verifyApiAuth } from '@/lib/api-auth';
 import { mergePredictionWithLock } from '@/lib/prediction-lock';
 import { selectPreferredSpreadFromBookmakers } from '@/lib/preferred-odds';
@@ -144,8 +145,8 @@ export async function POST(request: NextRequest) {
         const events = Array.from(eventsMap.values());
         const calculatedFixtures: any[] = [];
         const [dailyGames, existingPredictions] = await Promise.all([
-            resilientGetCollection<any>('daily_games', 3000).catch(() => []),
-            resilientGetCollection<any>('model_predictions', 3000).catch(() => []),
+            getRecentDailyGames<any>(3),
+            getPendingPredictionsForSync<any>(),
         ]);
         const existingByGameId = new Map<string, any>();
         for (const p of existingPredictions) {

@@ -155,7 +155,7 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
 
   const isMoreRouteActive =
     pathname === '/teams' ||
-    (!isProUser && isModelRoute) ||
+    isModelRoute ||
     pathname === '/stats' ||
     pathname === '/accuracy' ||
     pathname === '/store' ||
@@ -439,16 +439,13 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
           { href: '/player-props', label: 'Props', icon: Flame, active: !mobileMoreOpen && pathname === '/player-props', duotone: true },
           { href: '/my-picks', label: 'Picks', icon: Ticket, active: !mobileMoreOpen && pathname === '/my-picks', duotone: false },
           { href: '/parlay-builder', label: 'Parlays', icon: Trophy, active: !mobileMoreOpen && pathname === '/parlay-builder', duotone: false },
-          ...(isProUser
-            ? [{ href: '/model', label: 'Models', icon: Cpu, active: !mobileMoreOpen && isModelRoute, duotone: false }]
-            : []),
         ];
         return (
           <nav
             aria-label="Mobile Navigation"
             className="md:hidden fixed bottom-0 inset-x-0 z-[45] border-t border-slate-800/90 bg-slate-950 pb-[env(safe-area-inset-bottom)]"
           >
-            <div className={cn('grid h-16', isProUser ? 'grid-cols-6' : 'grid-cols-5')}>
+            <div className="grid grid-cols-5 h-16">
               {mobileNavItems.map(item => {
                 const Icon = item.icon;
                 return (
@@ -469,8 +466,7 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
                       <span
                         aria-hidden="true"
                         className={cn(
-                          'absolute top-0 h-[2px] rounded-full',
-                          isProUser ? 'inset-x-3' : 'inset-x-4',
+                          'absolute top-0 inset-x-4 h-[2px] rounded-full',
                           isRealMoneyMode ? 'bg-emerald-400' : 'bg-teal-400'
                         )}
                       />
@@ -508,8 +504,7 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
                   <span
                     aria-hidden="true"
                     className={cn(
-                      'absolute top-0 h-[2px] rounded-full',
-                      isProUser ? 'inset-x-3' : 'inset-x-4',
+                      'absolute top-0 inset-x-4 h-[2px] rounded-full',
                       isRealMoneyMode ? 'bg-emerald-400' : 'bg-teal-400'
                     )}
                   />
