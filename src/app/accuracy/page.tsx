@@ -328,16 +328,17 @@ export default function AccuracyPage() {
         const fiveDaysAgo = now - 5 * 24 * 60 * 60 * 1000;
 
         return predictions.filter(p => {
+            // Track Record only shows finished/graded games (never unstarted or in-progress)
+            if (p.status !== 'graded') return false;
+            const homeScore = Number(p.actualScore?.home);
+            const awayScore = Number(p.actualScore?.away);
+            if (!Number.isFinite(homeScore) || !Number.isFinite(awayScore)) return false;
+
             const timeVal = p.startTime || p.snapshotTime || p.updatedAt;
             if (!timeVal) return false;
             const pTime = new Date(timeVal).getTime();
-            // Fresh Track Record policy: only include games from today (Dec 31, 2026 EST) onward
+            // Fresh Track Record policy: only include games from Dec 31, 2026 EST onward
             if (pTime < epochStartMs) return false;
-
-            if (p.status === 'pending' && p.startTime) {
-                const timeUntil = new Date(p.startTime).getTime() - now;
-                if (timeUntil > 36 * 3600 * 1000) return false;
-            }
 
             if (selectedDateFilter === 'LAST_5_DAYS') return pTime >= Math.max(fiveDaysAgo, epochStartMs);
             if (selectedDateFilter === 'TODAY') return new Date(timeVal).toLocaleDateString('en-CA') === getTodayDateStr();

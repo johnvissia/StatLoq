@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/firebase';
 import { assertFirestoreBudget, canSpendFirestore, recordFirestoreUsage } from '@/lib/firestore-quota';
 import { readSnapshot } from '@/lib/snapshots';
-import { checkRequestIsPro } from '@/lib/server-pro';
 import { dedupePredictions } from '@/lib/prediction-lock';
 import { normalizeTeamName } from '@/lib/team-names';
 import { resilientUpdateDoc } from '@/lib/firestore-rest';
@@ -244,25 +243,18 @@ export async function GET(request: NextRequest) {
         await autoGradePendingPredictions(allPredictions);
 
         const hasAuth = Boolean(request.headers.get('Authorization'));
-        const proStatus = hasAuth ? await checkRequestIsPro(request) : { isPro: false };
 
         let predictions = allPredictions;
         if (sportParam && sportParam !== 'ALL') {
             predictions = predictions.filter((p: any) => p.sport?.toUpperCase() === sportParam.toUpperCase());
         }
 
-        // Never expose pending/upcoming model picks to non-Pro callers on the public Track Record API
+        // Track Record displays finished/graded games only (never unstarted or in-progress games)
         predictions = predictions.filter((p: any) => {
-            if (p.status === 'pending') {
-                if (!proStatus.isPro) return false;
-                if (p.startTime) {
-                    const timeUntilStart = new Date(p.startTime).getTime() - now;
-                    if (timeUntilStart > 36 * 3600 * 1000) {
-                        return false;
-                    }
-                }
-            }
-            return true;
+            if (p.status !== 'graded') return false;
+            const homeScore = Number(p.actualScore?.home);
+            const awayScore = Number(p.actualScore?.away);
+            return Number.isFinite(homeScore) && Number.isFinite(awayScore);
         });
 
         // Deduplicate canonical game docs (e.g. legacy `EPL_<id>` alongside `<id>`)
