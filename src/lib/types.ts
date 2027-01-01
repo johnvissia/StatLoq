@@ -141,6 +141,8 @@ export interface UserProfile {
   currentPeriodEnd?: string | null;
   cancelAtPeriodEnd?: boolean;
   lastInvoiceStatus?: string | null;
+  hasUsedTrial?: boolean;
+  trialEnd?: string | null;
 }
 
 export interface UserBet {

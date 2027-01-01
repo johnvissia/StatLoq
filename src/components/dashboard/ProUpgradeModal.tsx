@@ -181,14 +181,16 @@ export function ProUpgradeModal({ isOpen, onClose }: ProUpgradeModalProps) {
 
             {paymentMethod === 'card' ? (
               <div className="space-y-4">
-                <div className="flex justify-between items-center bg-slate-900/50 p-4 rounded-xl border border-slate-800">
+                <div className="flex justify-between items-center bg-slate-900/50 p-4 rounded-xl border border-emerald-500/25">
                   <div>
                     <span className="text-white font-bold block">Monthly Membership</span>
-                    <span className="text-xs text-slate-400">Billed monthly · Cancel anytime</span>
+                    <span className="text-xs text-slate-400">
+                      Billed monthly · Cancel anytime
+                    </span>
                   </div>
                   <div className="text-right">
                     <span className="text-xl font-black text-white">$11.99</span>
-                    <span className="text-xs text-slate-400">/mo</span>
+                    <span className="text-xs text-slate-400 block">/mo</span>
                   </div>
                 </div>
                 <p className="text-xs text-slate-400 text-center leading-relaxed">

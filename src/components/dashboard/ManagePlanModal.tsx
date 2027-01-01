@@ -59,7 +59,9 @@ export function ManagePlanModal({
   const hasStripeBilling = Boolean(userProfile?.stripeCustomerId);
   const isStripeSubscriber = hasStripeBilling && userProfile?.proSource === 'stripe';
   const periodEndLabel = formatPeriodEnd(userProfile?.currentPeriodEnd);
+  const trialEndLabel = formatPeriodEnd(userProfile?.trialEnd);
   const subscriptionStatus = userProfile?.subscriptionStatus;
+  const isTrialing = subscriptionStatus === 'trialing';
   const isCancelingAtPeriodEnd = Boolean(userProfile?.cancelAtPeriodEnd);
   const isPastDue = subscriptionStatus === 'past_due' || subscriptionStatus === 'unpaid';
 
@@ -295,7 +297,9 @@ export function ManagePlanModal({
                     ? 'Payment needs attention'
                     : isCancelingAtPeriodEnd && periodEndLabel
                       ? `Access ends on ${periodEndLabel}`
-                      : 'Your membership is active'}
+                      : isTrialing && (trialEndLabel || periodEndLabel)
+                        ? `Free trial ends ${trialEndLabel || periodEndLabel}`
+                        : 'Your membership is active'}
                 </p>
               </div>
 
@@ -309,11 +313,15 @@ export function ManagePlanModal({
                         <p className="text-sm font-black text-white">{displayTier} Access</p>
                         <p className="text-[10px] text-slate-400 font-medium">
                           {isStripeSubscriber
-                            ? periodEndLabel
+                            ? isTrialing && (trialEndLabel || periodEndLabel)
                               ? isCancelingAtPeriodEnd
-                                ? `Cancels ${periodEndLabel}`
-                                : `Renews ${periodEndLabel} · $11.99/mo`
-                              : 'Stripe Billing · $11.99/mo'
+                                ? `Trial ends ${trialEndLabel || periodEndLabel}`
+                                : `7-day trial · $11.99/mo on ${trialEndLabel || periodEndLabel}`
+                              : periodEndLabel
+                                ? isCancelingAtPeriodEnd
+                                  ? `Cancels ${periodEndLabel}`
+                                  : `Renews ${periodEndLabel} · $11.99/mo`
+                                : 'Stripe Billing · $11.99/mo'
                             : 'Promo access enabled'}
                         </p>
                       </div>
@@ -324,10 +332,12 @@ export function ManagePlanModal({
                           ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
                           : isCancelingAtPeriodEnd
                             ? 'bg-slate-800 text-slate-300 border-slate-700'
-                            : 'bg-[#1d3b2b] text-emerald-400 border-emerald-900/30'
+                            : isTrialing
+                              ? 'bg-teal-500/15 text-teal-300 border-teal-500/30'
+                              : 'bg-[#1d3b2b] text-emerald-400 border-emerald-900/30'
                       }`}
                     >
-                      {isPastDue ? 'Past Due' : isCancelingAtPeriodEnd ? 'Canceling' : 'Active'}
+                      {isPastDue ? 'Past Due' : isCancelingAtPeriodEnd ? 'Canceling' : isTrialing ? 'Free Trial' : 'Active'}
                     </span>
                   </div>
                 </div>
@@ -394,14 +404,16 @@ export function ManagePlanModal({
 
               {paymentMethod === 'card' ? (
                 <div className="space-y-4">
-                  <div className="flex justify-between items-center bg-slate-900/50 p-4 rounded-xl border border-slate-800">
+                  <div className="flex justify-between items-center bg-slate-900/50 p-4 rounded-xl border border-emerald-500/25">
                     <div>
                       <span className="text-white font-bold block">Monthly Membership</span>
-                      <span className="text-xs text-slate-400">Billed monthly · Cancel anytime</span>
+                      <span className="text-xs text-slate-400">
+                        Billed monthly · Cancel anytime
+                      </span>
                     </div>
                     <div className="text-right">
                       <span className="text-xl font-black text-white">$11.99</span>
-                      <span className="text-xs text-slate-400">/mo</span>
+                      <span className="text-xs text-slate-400 block">/mo</span>
                     </div>
                   </div>
                   {isPastDue && hasStripeBilling && (

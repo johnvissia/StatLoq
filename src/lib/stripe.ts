@@ -264,6 +264,10 @@ export async function syncSubscriptionInTransaction(
     const isActive = hasActiveSubscriptionStatus(subStatus);
     const periodEndIso = extractSubscriptionPeriodEnd(subscription);
     const priceId = subscription.items?.data?.[0]?.price?.id || null;
+    const trialEndIso =
+      typeof subscription.trial_end === 'number' && Number.isFinite(subscription.trial_end)
+        ? new Date(subscription.trial_end * 1000).toISOString()
+        : null;
 
     const updatePayload: Record<string, unknown> = {
       stripeCustomerId: customerId,
@@ -275,6 +279,7 @@ export async function syncSubscriptionInTransaction(
       proSource: 'stripe',
       isPro: isActive,
       membershipTier: isActive ? PRO_PLAN_DISPLAY_NAME : 'Free Tier',
+      trialEnd: trialEndIso,
       updatedAt: FieldValue.serverTimestamp(),
     };
 
