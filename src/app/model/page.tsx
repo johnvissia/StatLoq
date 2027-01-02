@@ -23,6 +23,7 @@ import {
   mergePredictionWithLock,
 } from '@/lib/prediction-lock';
 import { selectPreferredSportsbookOdds, selectPreferredSpreadFromBookmakers } from '@/lib/preferred-odds';
+import { computeTopPickMetaMap, hasValidMarketSpreadForGrading } from '@/lib/top-picks';
 import { GameDetailSheet } from '@/components/dashboard/GameDetailSheet';
 import { ProLockGate } from '@/components/shared/ProLockGate';
 import { useProAccess } from '@/hooks/use-pro-access';
@@ -209,6 +210,7 @@ function ModelPageContent() {
   const [expandedInjuriesIds, setExpandedInjuriesIds] = useState<Set<string>>(() => new Set());
   const [expandedInjuryUpdateIds, setExpandedInjuryUpdateIds] = useState<Set<string>>(() => new Set());
   const [showAllMobilePicks, setShowAllMobilePicks] = useState(false);
+  const [showAllDesktopPicks, setShowAllDesktopPicks] = useState(false);
   const [detailItem, setDetailItem] = useState<PredictionResult | null>(null);
   const [cachedDetailItem, setCachedDetailItem] = useState<PredictionResult | null>(null);
 
@@ -514,33 +516,69 @@ function ModelPageContent() {
     [rankedPredictions, hideLocked]
   );
 
-  // Mobile default: surface only the top 1-3 high-value playable picks to reduce noise
-  const { mobileHighValuePicks, mobileDisplayPredictions, hiddenMobileCount } = useMemo(() => {
-    const playable = visiblePredictions.filter(item => {
+  // Top 30% per (sport, NY slate day) for NBA & NFL (EPL/UCL pass through unchanged)
+  const {
+    mobileHighValuePicks,
+    mobileDisplayPredictions,
+    hiddenMobileCount,
+    desktopDisplayPredictions,
+    hiddenDesktopCount,
+  } = useMemo(() => {
+    const candidates = visiblePredictions.map(item => {
       const pred = item.prediction?.prediction || {};
       const gameSport = (item.game.sport || 'NFL') as SupportedSport;
       const mkt = pred.marketSpread;
       const proj = pred.projectedSpread;
-      const hasMkt = mkt !== null && mkt !== undefined && Number.isFinite(Number(mkt));
-      if (!hasMkt || !pred.recommendedSide) return false;
+      const hasValidSpread = hasValidMarketSpreadForGrading({
+        sport: gameSport,
+        marketSpread: mkt,
+        spreadSource: item.prediction?.spreadSource ?? pred.spreadSource,
+      });
       const isHome = matchesTeamName(pred.recommendedSide, item.game.homeTeam.name);
       const isAway = !isHome && matchesTeamName(pred.recommendedSide, item.game.awayTeam.name);
-      if (!isHome && !isAway) return false;
       const sig = String(pred.betSignal || '').trim();
-      if (/^no play$/i.test(sig) || /^pass$/i.test(sig)) return false;
-      const edge = Number.isFinite(Number(proj)) ? Math.abs(Number(mkt) - Number(proj)) : null;
+      const edge =
+        hasValidSpread && Number.isFinite(Number(mkt)) && Number.isFinite(Number(proj))
+          ? Math.abs(Number(mkt) - Number(proj))
+          : null;
       const minEdge = gameSport === 'NBA' ? 0.7 : 0.25;
-      return edge === null || edge >= minEdge;
+      const isActionable = Boolean(
+        hasValidSpread &&
+          pred.recommendedSide &&
+          (isHome || isAway) &&
+          !/^no play$/i.test(sig) &&
+          !/^pass$/i.test(sig) &&
+          !pred.guardrailTriggered &&
+          (edge === null || edge >= minEdge)
+      );
+      return {
+        id: item.game.id,
+        sport: gameSport,
+        startTime: item.game.startTime,
+        marketSpread: mkt,
+        projectedSpread: proj,
+        spreadSource: item.prediction?.spreadSource ?? pred.spreadSource,
+        zScore: pred.zScore,
+        betSignal: pred.betSignal,
+        recommendedSide: pred.recommendedSide,
+        isActionable,
+      };
     });
-    const todayPlayable = playable.filter(item => isGameTodayNy(item.game));
-    const top = (todayPlayable.length > 0 ? todayPlayable : playable).slice(0, 3);
-    const display = showAllMobilePicks ? visiblePredictions : top;
+
+    const metaMap = computeTopPickMetaMap(candidates);
+    const topAll = visiblePredictions.filter(item => metaMap.get(item.game.id)?.isTopPick);
+    const todayTop = topAll.filter(item => isGameTodayNy(item.game));
+    const mobileTop = todayTop.length > 0 ? todayTop : topAll;
+    const desktopTop = topAll;
+
     return {
-      mobileHighValuePicks: top,
-      mobileDisplayPredictions: display,
-      hiddenMobileCount: Math.max(0, visiblePredictions.length - top.length),
+      mobileHighValuePicks: mobileTop,
+      mobileDisplayPredictions: showAllMobilePicks ? visiblePredictions : mobileTop,
+      hiddenMobileCount: Math.max(0, visiblePredictions.length - mobileTop.length),
+      desktopDisplayPredictions: showAllDesktopPicks ? visiblePredictions : desktopTop,
+      hiddenDesktopCount: Math.max(0, visiblePredictions.length - desktopTop.length),
     };
-  }, [visiblePredictions, showAllMobilePicks]);
+  }, [visiblePredictions, showAllMobilePicks, showAllDesktopPicks]);
 
   const toggleInjuryUpdateNote = (gameId: string) => {
     setExpandedInjuryUpdateIds(prev => {
@@ -657,6 +695,25 @@ function ModelPageContent() {
             })}
           </div>
 
+          <button
+            type="button"
+            onClick={() => setShowAllDesktopPicks(v => !v)}
+            aria-pressed={!showAllDesktopPicks}
+            title="Show only the top 30% of each NBA & NFL slate (e.g. 2 of 7, 3 of 10)"
+            className={`hidden md:inline-flex h-8 px-3.5 rounded-full border text-xs font-medium items-center gap-2 whitespace-nowrap shrink-0 transition-all ${
+              !showAllDesktopPicks
+                ? 'bg-teal-500/15 border-teal-400/50 text-teal-200'
+                : 'bg-[#0f121b] border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full transition-colors ${
+                !showAllDesktopPicks ? 'bg-teal-300' : 'bg-slate-600'
+              }`}
+            />
+            <span>Top 30%</span>
+          </button>
+
           {lockedCount > 0 && (
             <button
               type="button"
@@ -710,7 +767,7 @@ function ModelPageContent() {
         </div>
       ) : (
         <>
-        {/* Mobile (< md): Top 1-3 High-Value Picks (others hidden by default) */}
+        {/* Mobile (< md): Top 30% High-Value Picks per slate (others hidden by default) */}
         <div className="md:hidden space-y-3">
           {!showAllMobilePicks && mobileHighValuePicks.length === 0 && (
             <div className="rounded-xl border border-white/[0.08] bg-[#0c131c] px-4 py-5 text-center text-xs text-slate-400">
@@ -971,7 +1028,7 @@ function ModelPageContent() {
                           )}
                         </div>
                         <span
-                          className={`block text-[16px] font-extrabold leading-tight truncate ${
+                          className={`block text-[16px] font-extrabold leading-tight truncate tabular-nums ${
                             hasPick ? 'text-white' : 'text-slate-400'
                           }`}
                         >
@@ -1001,11 +1058,6 @@ function ModelPageContent() {
                           )}
                       </div>
                     </div>
-                    {hasPick && (
-                      <span className="text-xs font-medium text-emerald-200/80 text-right truncate max-w-[45%]">
-                        {pred.recommendedSide}
-                      </span>
-                    )}
                   </div>
 
                   {/* Vegas vs. Model Comparison */}
@@ -1260,7 +1312,14 @@ function ModelPageContent() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {visiblePredictions.map((item, idx) => {
+                {desktopDisplayPredictions.length === 0 && !showAllDesktopPicks && (
+                  <tr>
+                    <td colSpan={5} className="py-10 px-4 text-center text-xs text-slate-400">
+                      No top 30% plays meet the value threshold right now.
+                    </td>
+                  </tr>
+                )}
+                {desktopDisplayPredictions.map((item, idx) => {
                   const pred = item.prediction?.prediction || {};
                   const comps = item.prediction?.components;
                   const isHomePick = matchesTeamName(pred.recommendedSide, item.game.homeTeam.name);
@@ -1766,6 +1825,23 @@ function ModelPageContent() {
               </tbody>
             </table>
           </div>
+          {hiddenDesktopCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowAllDesktopPicks(prev => !prev)}
+              aria-expanded={showAllDesktopPicks}
+              className="w-full flex items-center justify-center gap-1.5 border-t border-slate-800/80 bg-[#121622]/70 hover:bg-[#161b2a] py-2.5 text-xs font-medium text-slate-400 hover:text-slate-200 transition-colors"
+            >
+              <span>
+                {showAllDesktopPicks
+                  ? 'Show top 30% picks only'
+                  : `Show ${hiddenDesktopCount} more ${hiddenDesktopCount === 1 ? 'game' : 'games'} (outside top 30%)`}
+              </span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${showAllDesktopPicks ? 'rotate-180' : ''}`}
+              />
+            </button>
+          )}
         </div>
         </>
       )}
@@ -1805,7 +1881,7 @@ export default function ModelPage() {
     return (
       <ProLockGate
         title="Models Are a Pro Feature"
-        description="Upgrade to Stat Elite to unlock every game model, projected spread, and edge rating across NBA, NFL, EPL, UCL, MLB, and NCAAM."
+        description="Upgrade to Stat Elite to unlock every game model, projected spread, and edge rating across NBA, NFL, EPL, UCL, and MLB."
       />
     );
   }

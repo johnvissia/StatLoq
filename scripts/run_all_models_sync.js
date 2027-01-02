@@ -106,7 +106,7 @@ const SPORTS = [
   { sport: 'NFL', path: 'football/nfl', endpoint: '/api/predict-nfl' },
   { sport: 'NBA', path: 'basketball/nba', endpoint: '/api/predict-game' },
   { sport: 'MLB', path: 'baseball/mlb', endpoint: '/api/predict-mlb' },
-  { sport: 'NCAAM', path: 'basketball/mens-college-basketball', endpoint: '/api/predict-ncaam' },
+  // NCAAM intentionally paused from grading/sync until the tracker is pruned
   { sport: 'EPL', path: 'soccer/eng.1', endpoint: '/api/predict-soccer?league=EPL' },
   { sport: 'UCL', path: 'soccer/uefa.champions', endpoint: '/api/predict-soccer?league=UCL' },
   { sport: 'NHL', path: 'hockey/nhl', endpoint: '/api/predict-game' },

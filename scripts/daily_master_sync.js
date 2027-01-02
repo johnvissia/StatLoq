@@ -279,10 +279,32 @@ function normalize(str) {
 // ─────────────────────────────────────────────────────────────────────────────
 // PHASE 1: Grade Completed Games Against ESPN Scores
 // ─────────────────────────────────────────────────────────────────────────────
+const EXCLUDED_GRADING_SPORTS = new Set(['NCAAM', 'NCAAF', 'NCAA']);
+const SOCCER_SPORTS_SET = new Set(['EPL', 'MLS', 'UCL', 'LALIGA', 'BUNDESLIGA', 'SERIE A', 'LIGUE 1']);
+
+function hasValidSpreadForGrading(pred) {
+  const sport = String(pred.sport || '').toUpperCase().trim();
+  if (SOCCER_SPORTS_SET.has(sport)) return true;
+  if (pred.marketSpread === null || pred.marketSpread === undefined || pred.marketSpread === '') return false;
+  const num = Number(pred.marketSpread);
+  if (!Number.isFinite(num)) return false;
+  if (num === 0) {
+    const src = String(pred.spreadSource || '').trim().toLowerCase();
+    if (!src || src === 'none') return false;
+  }
+  return true;
+}
+
 async function phase1GradeAccuracy(token) {
   console.log('\n[PHASE 1] 📊 Grading Completed Games (Accuracy Sync)...');
   const predictions = await getCollection(token, 'model_predictions', 500);
-  const pending = predictions.filter(p => p.status === 'pending');
+  const pending = predictions.filter(p => {
+    if (p.status !== 'pending') return false;
+    const sport = String(p.sport || '').toUpperCase().trim();
+    if (EXCLUDED_GRADING_SPORTS.has(sport)) return false;
+    if (!hasValidSpreadForGrading(p)) return false;
+    return true;
+  });
   console.log(`Found ${pending.length} pending prediction(s) to evaluate.`);
 
   if (pending.length === 0) {

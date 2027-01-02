@@ -39,6 +39,12 @@ import {
     formatPickDisplayTeam,
     TRACK_RECORD_START_ISO,
 } from '@/lib/prediction-lock';
+import {
+    computeTopPickMetaMap,
+    hasValidMarketSpreadForGrading,
+    isExcludedGradingSport,
+    isTopPickSport,
+} from '@/lib/top-picks';
 import type { DateRange } from 'react-day-picker';
 
 interface GradedPrediction {
@@ -69,6 +75,10 @@ interface GradedPrediction {
     frozenAt?: string;
     snapshotTime?: string;
     updatedAt?: string;
+    isTopPick?: boolean;
+    topPickRank?: number | null;
+    slateSize?: number;
+    slateQuota?: number;
 }
 
 function resolvePickTeam(p: GradedPrediction): { team: string; isHome: boolean; line: number } {
@@ -261,6 +271,7 @@ export default function AccuracyPage() {
     const [loading, setLoading] = useState(true);
     const [selectedSport, setSelectedSport] = useState<string>('ALL');
     const [activeTab, setActiveTab] = useState('ALL');
+    const [onlyTopPicks, setOnlyTopPicks] = useState(true);
     const [searchQuery, setSearchQuery] = useState('');
     const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
 
@@ -328,6 +339,8 @@ export default function AccuracyPage() {
         const fiveDaysAgo = now - 5 * 24 * 60 * 60 * 1000;
 
         return predictions.filter(p => {
+            // Never surface excluded college leagues (e.g. NCAAM) in Track Record
+            if (isExcludedGradingSport(p.sport)) return false;
             // Track Record only shows finished/graded games (never unstarted or in-progress)
             if (p.status !== 'graded') return false;
             const homeScore = Number(p.actualScore?.home);
@@ -354,14 +367,43 @@ export default function AccuracyPage() {
         });
     }, [predictions, selectedDateFilter, dateRange]);
 
+    const annotatedDatePredictions = useMemo(() => {
+        const metaMap = computeTopPickMetaMap(
+            dateFilteredPredictions.map(p => ({
+                id: String(p.id || p.gameId),
+                sport: p.sport,
+                startTime: p.startTime || p.snapshotTime || p.updatedAt,
+                marketSpread: p.marketSpread,
+                projectedSpread: p.projectedSpread,
+                spreadSource: p.spreadSource,
+                zScore: (p as any).zScore,
+                betSignal: p.betSignal,
+                recommendedSide: p.recommendedSide,
+                isActionable: !isNoPlayPrediction(p) && hasValidMarketSpreadForGrading(p),
+            }))
+        );
+        return dateFilteredPredictions.map(p => {
+            const meta = metaMap.get(String(p.id || p.gameId));
+            return meta
+                ? {
+                      ...p,
+                      isTopPick: p.isTopPick !== undefined ? p.isTopPick : meta.isTopPick,
+                      topPickRank: p.topPickRank !== undefined ? p.topPickRank : meta.topPickRank,
+                      slateSize: p.slateSize !== undefined ? p.slateSize : meta.slateSize,
+                      slateQuota: p.slateQuota !== undefined ? p.slateQuota : meta.slateQuota,
+                  }
+                : p;
+        });
+    }, [dateFilteredPredictions]);
+
     const sportFilteredPredictions = useMemo(
         () =>
             selectedSport === 'ALL'
-                ? dateFilteredPredictions
+                ? annotatedDatePredictions
                 : selectedSport === 'SOCCER'
-                  ? dateFilteredPredictions.filter(p => SOCCER_LEAGUES.has((p.sport || '').toUpperCase()))
-                  : dateFilteredPredictions.filter(p => (p.sport || '').toUpperCase() === selectedSport),
-        [dateFilteredPredictions, selectedSport]
+                  ? annotatedDatePredictions.filter(p => SOCCER_LEAGUES.has((p.sport || '').toUpperCase()))
+                  : annotatedDatePredictions.filter(p => (p.sport || '').toUpperCase() === selectedSport),
+        [annotatedDatePredictions, selectedSport]
     );
 
     const filteredPredictions = useMemo(() => {
@@ -375,6 +417,9 @@ export default function AccuracyPage() {
                       : !isNoPlayPrediction(p) &&
                         (p.betSignal?.toUpperCase() || '').includes(activeTab.replace(' VALUE', ''));
             if (!matchesSignal) return false;
+            if (onlyTopPicks && activeTab !== 'NO PLAY' && isTopPickSport(p.sport) && !p.isTopPick) {
+                return false;
+            }
             if (!q) return true;
             return (
                 (p.homeTeam?.toLowerCase().includes(q) ?? false) ||
@@ -383,7 +428,7 @@ export default function AccuracyPage() {
                 (p.sport?.toLowerCase().includes(q) ?? false)
             );
         });
-    }, [sportFilteredPredictions, activeTab, searchQuery]);
+    }, [sportFilteredPredictions, activeTab, onlyTopPicks, searchQuery]);
 
     const stats = useMemo(() => {
         const graded = filteredPredictions.filter(
@@ -946,6 +991,24 @@ export default function AccuracyPage() {
                                     </button>
                                 );
                             })}
+                            <button
+                                type="button"
+                                onClick={() => setOnlyTopPicks(v => !v)}
+                                aria-pressed={onlyTopPicks}
+                                title="Show only the top 30% of each NBA & NFL slate (EPL/UCL unaffected)"
+                                className={`h-7 px-3 rounded-full text-xs font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 border transition-colors ${
+                                    onlyTopPicks
+                                        ? 'bg-teal-500/15 border-teal-400/50 text-teal-200'
+                                        : inactivePillClass
+                                }`}
+                            >
+                                <span
+                                    className={`w-1.5 h-1.5 rounded-full transition-colors ${
+                                        onlyTopPicks ? 'bg-teal-300' : 'bg-slate-600'
+                                    }`}
+                                />
+                                Top 30%
+                            </button>
                         </div>
 
                         <div className="hidden md:flex items-center gap-1 ml-1 shrink-0">
@@ -1767,6 +1830,37 @@ export default function AccuracyPage() {
                         </div>
                     </div>
 
+                    {/* Slate Selection Filter */}
+                    <div className="space-y-2">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                            Slate Selection (NBA &amp; NFL)
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setOnlyTopPicks(true)}
+                                className={`h-8 px-3.5 rounded-full text-xs font-medium transition-colors ${
+                                    onlyTopPicks
+                                        ? 'bg-[#2ee6c5] text-[#051b18] font-semibold'
+                                        : 'bg-[#101c21] border border-white/12 text-slate-300'
+                                }`}
+                            >
+                                Top 30% Official
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setOnlyTopPicks(false)}
+                                className={`h-8 px-3.5 rounded-full text-xs font-medium transition-colors ${
+                                    !onlyTopPicks
+                                        ? 'bg-[#2ee6c5] text-[#051b18] font-semibold'
+                                        : 'bg-[#101c21] border border-white/12 text-slate-300'
+                                }`}
+                            >
+                                All Graded
+                            </button>
+                        </div>
+                    </div>
+
                     {/* Actions */}
                     <div className="flex items-center gap-2.5 pt-2">
                         <button
@@ -1775,6 +1869,7 @@ export default function AccuracyPage() {
                                 setSelectedDateFilter('LAST_5_DAYS');
                                 setDateRange(undefined);
                                 setActiveTab('ALL');
+                                setOnlyTopPicks(true);
                                 setSearchQuery('');
                             }}
                             className="flex-1 h-10 rounded-xl border border-white/12 bg-[#101c21] text-xs font-semibold text-slate-300"

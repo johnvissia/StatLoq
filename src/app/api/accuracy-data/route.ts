@@ -5,6 +5,11 @@ import { readSnapshot } from '@/lib/snapshots';
 import { dedupePredictions } from '@/lib/prediction-lock';
 import { normalizeTeamName } from '@/lib/team-names';
 import { resilientUpdateDoc } from '@/lib/firestore-rest';
+import {
+    computeTopPickMetaMap,
+    hasValidMarketSpreadForGrading,
+    isExcludedGradingSport,
+} from '@/lib/top-picks';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -43,6 +48,8 @@ async function autoGradePendingPredictions(predictions: any[]): Promise<void> {
     const now = Date.now();
     const candidates = predictions.filter((p: any) => {
         if (p?.status !== 'pending') return false;
+        if (isExcludedGradingSport(p?.sport)) return false;
+        if (!hasValidMarketSpreadForGrading(p)) return false;
         const gid = String(p.gameId || p.id || '').replace(/^[A-Z]+_/, '').trim();
         if (!gid) return false;
         const startMs = p.startTime ? new Date(p.startTime).getTime() : NaN;
@@ -245,12 +252,10 @@ export async function GET(request: NextRequest) {
         const hasAuth = Boolean(request.headers.get('Authorization'));
 
         let predictions = allPredictions;
-        if (sportParam && sportParam !== 'ALL') {
-            predictions = predictions.filter((p: any) => p.sport?.toUpperCase() === sportParam.toUpperCase());
-        }
 
-        // Track Record displays finished/graded games only (never unstarted or in-progress games)
+        // Track Record displays finished/graded non-NCAA games only (never unstarted, in-progress, or NCAA)
         predictions = predictions.filter((p: any) => {
+            if (isExcludedGradingSport(p.sport)) return false;
             if (p.status !== 'graded') return false;
             const homeScore = Number(p.actualScore?.home);
             const awayScore = Number(p.actualScore?.away);
@@ -259,6 +264,41 @@ export async function GET(request: NextRequest) {
 
         // Deduplicate canonical game docs (e.g. legacy `EPL_<id>` alongside `<id>`)
         predictions = dedupePredictions(predictions);
+
+        // Tag the top ~30% per (sport, NY slate day) for NBA and NFL before sport filtering
+        const topPickMeta = computeTopPickMetaMap(
+            predictions.map((p: any) => {
+                const sig = String(p.betSignal || '').trim().toUpperCase();
+                const rec = String(p.recommendedSide || '').trim();
+                const isActionable =
+                    Boolean(rec) &&
+                    sig !== 'NO PLAY' &&
+                    sig !== 'PASS' &&
+                    sig !== 'NONE' &&
+                    hasValidMarketSpreadForGrading(p);
+                return {
+                    id: String(p.id || p.gameId),
+                    sport: p.sport,
+                    startTime: p.startTime || p.snapshotTime || p.updatedAt,
+                    marketSpread: p.marketSpread,
+                    projectedSpread: p.projectedSpread,
+                    spreadSource: p.spreadSource,
+                    zScore: p.zScore,
+                    betSignal: p.betSignal,
+                    recommendedSide: p.recommendedSide,
+                    isActionable,
+                };
+            })
+        );
+
+        predictions = predictions.map((p: any) => {
+            const meta = topPickMeta.get(String(p.id || p.gameId));
+            return meta ? { ...p, ...meta } : p;
+        });
+
+        if (sportParam && sportParam !== 'ALL') {
+            predictions = predictions.filter((p: any) => p.sport?.toUpperCase() === sportParam.toUpperCase());
+        }
 
         return NextResponse.json(
             { predictions },

@@ -15,6 +15,7 @@ import {
     mergePredictionWithLock,
 } from '@/lib/prediction-lock';
 import { selectPreferredSpreadFromBookmakers } from '@/lib/preferred-odds';
+import { hasValidMarketSpreadForGrading, isExcludedGradingSport } from '@/lib/top-picks';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -167,6 +168,9 @@ export async function GET(request: NextRequest) {
             }
 
             if (isRelevantForSnapshot && !knownGameIds.has(String(game.id))) {
+                if (isExcludedGradingSport(game.sport)) {
+                    continue;
+                }
                 const dg = dailyGames.find(d =>
                     normalizeTeamName(d.homeTeam) === hName &&
                     normalizeTeamName(d.awayTeam) === aName
@@ -283,6 +287,8 @@ export async function GET(request: NextRequest) {
         // B) Team name matching fallback against allGames
         // C) Direct fetch from ESPN summary endpoint by ID (if not in allGames or score not yet populated)
         for (const pred of pendingPredictions) {
+            if (isExcludedGradingSport(pred.sport)) continue;
+            if (!hasValidMarketSpreadForGrading(pred)) continue;
             const predId = pred.id || pred.gameId;
             const predGameId = pred.gameId || pred.id;
             const hNorm = normalizeTeamName(pred.homeTeam || '').toLowerCase();

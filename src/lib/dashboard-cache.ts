@@ -9,6 +9,11 @@ import { power4TeamNames } from '@/lib/power-4-teams';
 import { normalizeTeamName } from '@/lib/team-names';
 import { isLiveStateRegression } from '@/lib/live-score-guard';
 import { selectPreferredSportsbookOdds } from '@/lib/preferred-odds';
+import {
+  computeTopPickMetaMap,
+  hasValidMarketSpreadForGrading,
+  isExcludedGradingSport,
+} from '@/lib/top-picks';
 
 export const DASHBOARD_CACHE_TAG = 'dashboard-slate-v2';
 export const DASHBOARD_TTL_SECONDS = 900; // 15 minutes (saves ~80% of Firestore reads vs 3m)
@@ -1100,12 +1105,16 @@ async function computeDashboardPayload(options?: { forceRebuildFromCollections?:
   const dailyGamesCount = lockedLines.size;
 
   const toLightPred = (pred: any) =>
-    pred && (pred.isFrozen === true || pred.status === 'graded')
+    pred &&
+    (pred.pickStage === 'official' || pred.isFrozen === true || pred.status === 'graded')
       ? {
           recommendedSide: pred.recommendedSide,
           projectedSpread: pred.projectedSpread,
+          marketSpread: pred.marketSpread ?? null,
+          spreadSource: pred.spreadSource,
           betSignal: pred.betSignal,
           zScore: pred.zScore,
+          pickStage: pred.pickStage,
         }
       : undefined;
 
@@ -1232,7 +1241,7 @@ async function computeDashboardPayload(options?: { forceRebuildFromCollections?:
     }
   }
 
-  const games = dedupeDashboardGames(
+  const rawGames = dedupeDashboardGames(
     Array.from(finalGames.values()).filter(game => {
       if (game.sport === 'NCAAM') {
         if (espnGameIds.has(game.id)) return true;
@@ -1241,6 +1250,64 @@ async function computeDashboardPayload(options?: { forceRebuildFromCollections?:
       return true;
     })
   );
+
+  // Tag top 30% per (sport, NY slate day) for NBA & NFL so dashboard badges match /model and Track Record
+  const topPickMeta = computeTopPickMetaMap(
+    rawGames.map(game => {
+      const mp = game.modelPrediction;
+      const sig = String(mp?.betSignal || '').trim().toUpperCase();
+      const rec = String(mp?.recommendedSide || '').trim();
+      const mkt = mp?.marketSpread ?? game.odds?.spread?.points ?? null;
+      const proj = mp?.projectedSpread;
+      const hasValidSpread = hasValidMarketSpreadForGrading({
+        sport: game.sport,
+        marketSpread: mkt,
+        spreadSource: mp?.spreadSource ?? (game.odds?.spread ? 'odds' : undefined),
+      });
+      const minEdge = String(game.sport || '').toUpperCase() === 'NBA' ? 0.7 : 0.25;
+      const absEdge =
+        hasValidSpread && Number.isFinite(Number(mkt)) && Number.isFinite(Number(proj))
+          ? Math.abs(Number(mkt) - Number(proj))
+          : null;
+      const isActionable = Boolean(
+        mp &&
+          mp.pickStage === 'official' &&
+          !isExcludedGradingSport(game.sport) &&
+          hasValidSpread &&
+          rec &&
+          sig !== 'NO PLAY' &&
+          sig !== 'PASS' &&
+          sig !== 'NONE' &&
+          (absEdge === null || absEdge >= minEdge)
+      );
+      return {
+        id: game.id,
+        sport: game.sport,
+        startTime: game.startTime,
+        marketSpread: mkt,
+        projectedSpread: proj,
+        spreadSource: mp?.spreadSource,
+        zScore: mp?.zScore,
+        betSignal: mp?.betSignal,
+        recommendedSide: mp?.recommendedSide,
+        isActionable,
+      };
+    })
+  );
+
+  const games = rawGames.map(game => {
+    if (!game.modelPrediction) return game;
+    const meta = topPickMeta.get(game.id);
+    return meta
+      ? {
+          ...game,
+          modelPrediction: {
+            ...game.modelPrediction,
+            isTopPick: meta.isTopPick,
+          },
+        }
+      : game;
+  });
 
   return {
     games,

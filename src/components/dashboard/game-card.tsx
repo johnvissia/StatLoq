@@ -9,6 +9,7 @@ import { useProAccess } from '@/hooks/use-pro-access';
 import { sportIconMap } from '@/lib/team-logos';
 import { nbaTeamNameToAbbreviation } from '@/lib/nba-data';
 import { nflTeamNameToAbbreviation } from '@/lib/nfl-data';
+import { isExcludedGradingSport, isTopPickSport } from '@/lib/top-picks';
 import Image from 'next/image';
 
 const NHL_ABBR_MAP: Record<string, string> = {
@@ -184,6 +185,21 @@ const getModelPick = (game: Game) => {
   };
 
   if (game.modelPrediction) {
+    // Never show a green Model Pick badge for paused college leagues (e.g. NCAAM)
+    if (isExcludedGradingSport(game.sport)) {
+      return null;
+    }
+
+    // Stay completely blank until the second/official model run confirms the pick
+    if (game.modelPrediction.pickStage !== 'official') {
+      return null;
+    }
+
+    // Keep NBA & NFL dashboard badges synced with the top-30% slate rule
+    if (isTopPickSport(game.sport) && game.modelPrediction.isTopPick === false) {
+      return null;
+    }
+
     // Never show a spread-based model pick when no real Vegas spread is posted yet
     if (!isSoccer && homeSpread === undefined) {
       return null;

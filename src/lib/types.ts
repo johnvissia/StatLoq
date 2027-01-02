@@ -71,8 +71,12 @@ export type Game = {
   modelPrediction?: {
     recommendedSide?: string;
     projectedSpread?: number;
+    marketSpread?: number | null;
+    spreadSource?: string;
     betSignal?: string;
     zScore?: number;
+    pickStage?: 'early_look' | 'official';
+    isTopPick?: boolean;
   };
 };
 
