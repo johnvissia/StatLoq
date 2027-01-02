@@ -107,6 +107,28 @@ export async function POST(request: NextRequest) {
       }
     });
 
+    // Also finish grading remaining pending legs on recently lost parlays (never changes payout/status)
+    const lostParlaysSnap = await userRef
+      .collection('bets')
+      .where('status', '==', 'lost')
+      .limit(25)
+      .get();
+    lostParlaysSnap.forEach(docSnap => {
+      const bet = { ...(docSnap.data() as UserBet), id: docSnap.id, userId: uid };
+      if (
+        bet.betType === 'parlay' &&
+        Array.isArray(bet.legs) &&
+        bet.legs.some(leg => {
+          const st = leg.legStatus || leg.status || 'pending';
+          if (st !== 'pending' || !leg.commenceTime) return false;
+          const ms = new Date(leg.commenceTime).getTime();
+          return Number.isFinite(ms) && ms <= nowMs;
+        })
+      ) {
+        qualifying.push({ betId: docSnap.id, bet, docRef: docSnap.ref });
+      }
+    });
+
     pendingChecked = qualifying.length;
     if (qualifying.length === 0) {
       return NextResponse.json({
@@ -290,7 +312,8 @@ export async function POST(request: NextRequest) {
           const freshSnap = await tx.get(docRef);
           if (!freshSnap.exists) return { changedLegs: 0, settled: false };
           const freshBet = freshSnap.data() as UserBet;
-          if (freshBet.status !== 'pending' || !Array.isArray(freshBet.legs)) {
+          const isAlreadyLostParlay = freshBet.status === 'lost' && freshBet.betType === 'parlay';
+          if ((freshBet.status !== 'pending' && !isAlreadyLostParlay) || !Array.isArray(freshBet.legs)) {
             return { changedLegs: 0, settled: false };
           }
 
@@ -312,6 +335,11 @@ export async function POST(request: NextRequest) {
           });
 
           if (changedLegs === 0) return { changedLegs: 0, settled: false };
+
+          if (isAlreadyLostParlay) {
+            tx.update(docRef, { legs: nextLegs });
+            return { changedLegs, settled: false };
+          }
 
           const settlement = computeParlaySettlement(
             Number(freshBet.stake) || 0,

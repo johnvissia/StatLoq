@@ -513,30 +513,20 @@ function TicketTeamLogoBadge({
   if (resolved.kind === 'single') {
     if (!resolved.logo || singleFailed) return <>{fallbackIcon}</>;
     return (
-      <>
-        <div
-          className={cn(
-            'w-9 h-9 rounded-full border flex items-center justify-center overflow-hidden p-1.5 shrink-0',
-            ringClass
-          )}
-        >
-          <img
-            src={resolved.logo}
-            alt={resolved.name}
-            className="w-full h-full object-contain"
-            loading="lazy"
-            onError={() => setSingleFailed(true)}
-          />
-        </div>
-        {showMissedCorner && (
-          <span
-            className="absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full bg-zinc-950 flex items-center justify-center"
-            aria-hidden="true"
-          >
-            <XCircle className="h-3.5 w-3.5 text-rose-400" />
-          </span>
+      <div
+        className={cn(
+          'w-9 h-9 rounded-full border flex items-center justify-center overflow-hidden p-1.5 shrink-0',
+          ringClass
         )}
-      </>
+      >
+        <img
+          src={resolved.logo}
+          alt={resolved.name}
+          className="w-full h-full object-contain"
+          loading="lazy"
+          onError={() => setSingleFailed(true)}
+        />
+      </div>
     );
   }
 
@@ -546,74 +536,54 @@ function TicketTeamLogoBadge({
   if (awayOk !== homeOk) {
     const only = awayOk ? resolved.away : resolved.home;
     return (
-      <>
-        <div
-          className={cn(
-            'w-9 h-9 rounded-full border flex items-center justify-center overflow-hidden p-1.5 shrink-0',
-            ringClass
-          )}
-        >
-          <img
-            src={only.logo}
-            alt={only.name}
-            className="w-full h-full object-contain"
-            loading="lazy"
-            onError={() => (awayOk ? setAwayFailed(true) : setHomeFailed(true))}
-          />
-        </div>
-        {showMissedCorner && (
-          <span
-            className="absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full bg-zinc-950 flex items-center justify-center"
-            aria-hidden="true"
-          >
-            <XCircle className="h-3.5 w-3.5 text-rose-400" />
-          </span>
+      <div
+        className={cn(
+          'w-9 h-9 rounded-full border flex items-center justify-center overflow-hidden p-1.5 shrink-0',
+          ringClass
         )}
-      </>
+      >
+        <img
+          src={only.logo}
+          alt={only.name}
+          className="w-full h-full object-contain"
+          loading="lazy"
+          onError={() => (awayOk ? setAwayFailed(true) : setHomeFailed(true))}
+        />
+      </div>
     );
   }
 
   return (
-    <>
-      <div className="relative w-9 h-9 shrink-0">
-        <div
-          className={cn(
-            'absolute top-0 left-0 w-[22px] h-[22px] rounded-full border flex items-center justify-center overflow-hidden p-0.5 bg-zinc-900',
-            ringClass
-          )}
-        >
-          <img
-            src={resolved.away.logo}
-            alt={resolved.away.name}
-            className="w-full h-full object-contain"
-            loading="lazy"
-            onError={() => setAwayFailed(true)}
-          />
-        </div>
-        <div
-          className={cn(
-            'absolute bottom-0 right-0 w-[22px] h-[22px] rounded-full border ring-2 ring-zinc-900 flex items-center justify-center overflow-hidden p-0.5 bg-zinc-900',
-            ringClass
-          )}
-        >
-          <img
-            src={resolved.home.logo}
-            alt={resolved.home.name}
-            className="w-full h-full object-contain"
-            loading="lazy"
-            onError={() => setHomeFailed(true)}
-          />
-        </div>
+    <div className="relative w-9 h-9 shrink-0">
+      <div
+        className={cn(
+          'absolute top-0 left-0 w-[22px] h-[22px] rounded-full border flex items-center justify-center overflow-hidden p-0.5 bg-zinc-900',
+          ringClass
+        )}
+      >
+        <img
+          src={resolved.away.logo}
+          alt={resolved.away.name}
+          className="w-full h-full object-contain"
+          loading="lazy"
+          onError={() => setAwayFailed(true)}
+        />
       </div>
-      {showMissedCorner && (
-        <span
-          className="absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full bg-zinc-950 flex items-center justify-center z-10"
-          aria-hidden="true"
-        >
-          <XCircle className="h-3.5 w-3.5 text-rose-400" />
-        </span>
-      )}
-    </>
+      <div
+        className={cn(
+          'absolute bottom-0 right-0 w-[22px] h-[22px] rounded-full border ring-2 ring-zinc-900 flex items-center justify-center overflow-hidden p-0.5 bg-zinc-900',
+          ringClass
+        )}
+      >
+        <img
+          src={resolved.home.logo}
+          alt={resolved.home.name}
+          className="w-full h-full object-contain"
+          loading="lazy"
+          onError={() => setHomeFailed(true)}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -1007,20 +977,10 @@ export function BetTicket({
                   {/* Standardized Fixed-Width Avatar / Status Column */}
                   <div className="relative w-9 h-9 shrink-0 flex items-center justify-center mt-0.5">
                     {isPlayerProp && resolvedJerseyMeta ? (
-                      <>
-                        <JerseyBadge
-                          meta={resolvedJerseyMeta}
-                          fallbackLogo={resolvedJerseyMeta.teamLogo || null}
-                        />
-                        {legMissed && (
-                          <span
-                            className="absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full bg-zinc-950 flex items-center justify-center"
-                            aria-hidden="true"
-                          >
-                            <XCircle className="h-3.5 w-3.5 text-rose-400" />
-                          </span>
-                        )}
-                      </>
+                      <JerseyBadge
+                        meta={resolvedJerseyMeta}
+                        fallbackLogo={resolvedJerseyMeta.teamLogo || null}
+                      />
                     ) : resolvedTeamLogo ? (
                       <TicketTeamLogoBadge
                         resolved={resolvedTeamLogo}

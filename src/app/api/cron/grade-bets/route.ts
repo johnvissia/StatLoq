@@ -61,7 +61,13 @@ interface GradingStateDoc {
 }
 
 function isBetReadyToCheck(bet: UserBet, nowMs: number): boolean {
-  if (bet.status !== 'pending') return false;
+  const isLostParlayWithPendingLegs =
+    bet.status === 'lost' &&
+    bet.betType === 'parlay' &&
+    Array.isArray(bet.legs) &&
+    bet.legs.some(leg => (leg.legStatus || leg.status || 'pending') === 'pending');
+
+  if (bet.status !== 'pending' && !isLostParlayWithPendingLegs) return false;
 
   if (bet.betType === 'parlay' && Array.isArray(bet.legs) && bet.legs.length > 0) {
     return bet.legs.some(leg => {
@@ -261,6 +267,21 @@ async function handleGradeBets(request: NextRequest) {
         .where('status', '==', 'pending')
         .get();
       pendingSnap.forEach(considerDoc);
+
+      // Also finish grading remaining pending legs on recently lost parlays (never alters payout/status)
+      const recentCutoffIso = new Date(nowMs - 7 * 24 * 60 * 60 * 1000).toISOString();
+      try {
+        const lostParlaysSnap = await db
+          .collectionGroup('bets')
+          .where('betType', '==', 'parlay')
+          .where('status', '==', 'lost')
+          .where('placedAt', '>=', recentCutoffIso)
+          .limit(100)
+          .get();
+        lostParlaysSnap.forEach(considerDoc);
+      } catch {
+        // Composite index optional; /api/user/grade-my-bets handles per-user lost parlays too
+      }
     } catch (cgErr: any) {
       if (String(cgErr?.message || '').includes('FAILED_PRECONDITION') || cgErr?.code === 9) {
         const usersSnap = await db.collection('users').get();
@@ -466,7 +487,8 @@ async function handleGradeBets(request: NextRequest) {
               const freshSnap = await tx.get(docRef);
               if (!freshSnap.exists) return { changedLegs: 0, settled: false };
               const freshBet = freshSnap.data() as UserBet;
-              if (freshBet.status !== 'pending' || !Array.isArray(freshBet.legs)) {
+              const isAlreadyLostParlay = freshBet.status === 'lost' && freshBet.betType === 'parlay';
+              if ((freshBet.status !== 'pending' && !isAlreadyLostParlay) || !Array.isArray(freshBet.legs)) {
                 return { changedLegs: 0, settled: false };
               }
 
@@ -489,6 +511,12 @@ async function handleGradeBets(request: NextRequest) {
               });
 
               if (changedLegs === 0) return { changedLegs: 0, settled: false };
+
+              // Already-lost parlays only update remaining leg grades (never re-settle or touch balance)
+              if (isAlreadyLostParlay) {
+                tx.update(docRef, { legs: nextLegs });
+                return { changedLegs, settled: false };
+              }
 
               const settlement = computeParlaySettlement(
                 Number(freshBet.stake) || 0,
