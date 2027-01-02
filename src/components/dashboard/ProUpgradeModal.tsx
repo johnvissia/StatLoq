@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import Link from 'next/link';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Crown, X, CreditCard, Gift, Loader2, ExternalLink } from 'lucide-react';
 import { useUser } from '@/firebase';
@@ -232,6 +233,15 @@ export function ProUpgradeModal({ isOpen, onClose }: ProUpgradeModalProps) {
                 'Apply Code & Upgrade'
               )}
             </button>
+
+            <p className="text-[11px] text-slate-400 text-center leading-relaxed -mt-2">
+              By subscribing or redeeming a code, you agree to our{' '}
+              <Link href="/terms" target="_blank" className="text-emerald-400 underline hover:text-emerald-300">
+                Terms of Service
+              </Link>
+              . Paid plans auto-renew monthly until canceled.{' '}
+              <strong className="text-slate-200">No picks or outcomes are guaranteed.</strong>
+            </p>
           </div>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>

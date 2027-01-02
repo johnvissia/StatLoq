@@ -674,6 +674,7 @@ function searchBestCombination({
   excludeIds,
   preferRandomness = false,
   prioritizeEv = false,
+  prioritizeClosest = false,
 }: {
   pool: ParlayCandidate[];
   lockedLegs: ParlayCandidate[];
@@ -684,8 +685,10 @@ function searchBestCombination({
   excludeIds?: Set<string>;
   preferRandomness?: boolean;
   prioritizeEv?: boolean;
+  prioritizeClosest?: boolean;
 }): SearchOutcome {
-  const maxEvMode = prioritizeEv && !preferRandomness;
+  const closestMode = prioritizeClosest && !preferRandomness;
+  const maxEvMode = prioritizeEv && !preferRandomness && !closestMode;
   const lockedDecimal = lockedLegs.reduce((acc, l) => acc * l.decimalOdds, 1);
   const remaining = Math.max(0, legCount - lockedLegs.length);
 
@@ -723,11 +726,16 @@ function searchBestCombination({
     const cLog = Math.log(c.decimalOdds);
     const jitter = preferRandomness ? (Math.random() - 0.5) * 0.45 : 0;
     const excludePenalty = excludeIds?.has(c.id) ? 0.28 : 0;
-    const evBonus = getEvScoreNorm(c.evPercent) * 0.35;
+    const evBonus = getEvScoreNorm(c.evPercent) * (closestMode ? 0.02 : 0.35);
     return {
       c,
       cLog,
-      priority: Math.abs(cLog - idealStepLog) + excludePenalty + jitter - evBonus - c.hitRateScore * 0.02,
+      priority:
+        Math.abs(cLog - idealStepLog) +
+        excludePenalty +
+        jitter -
+        evBonus -
+        c.hitRateScore * (closestMode ? 0.005 : 0.02),
     };
   });
   scoredPool.sort((a, b) => a.priority - b.priority);
@@ -853,7 +861,9 @@ function searchBestCombination({
           legs: nextLegs,
           logSum: nextLogSum,
           evLogSum: nextEvLogSum,
-          score: logErr + varietyPenalty + heavyJuicePenalty + randomNoise - qualityBonus,
+          score: closestMode
+            ? logErr + varietyPenalty + heavyJuicePenalty - qualityBonus * 0.05
+            : logErr + varietyPenalty + heavyJuicePenalty + randomNoise - qualityBonus,
           evScore,
           excludedCount: nextExcluded,
         });
@@ -905,7 +915,18 @@ function searchBestCombination({
     const fillerPenalty = st.legs.filter(l => l.decimalOdds < 1.12).length * 0.16;
 
     let rank: number;
-    if (maxEvMode) {
+    if (closestMode) {
+      // Closest to target multiplier always wins; EV% and hit rate only break near-exact ties
+      const avgEvNorm =
+        st.legs.length > 0 ? st.legs.reduce((a, l) => a + getEvScoreNorm(l.evPercent), 0) / st.legs.length : 0;
+      rank =
+        missingPenalty +
+        relErr * 10 +
+        freshPenalty +
+        fillerPenalty -
+        avgEvNorm * 0.01 -
+        avgHit * 0.005;
+    } else if (maxEvMode) {
       rank =
         missingPenalty +
         outOfTolPenalty +
@@ -1044,6 +1065,7 @@ export function matchTrendParlay({
   requireUniquePlayers = true,
   includeUnders = false,
   prioritizeEv = false,
+  prioritizeClosest = false,
 }: {
   candidates: ParlayCandidate[];
   targetMultiplier: number;
@@ -1063,9 +1085,11 @@ export function matchTrendParlay({
   requireUniquePlayers?: boolean;
   includeUnders?: boolean;
   prioritizeEv?: boolean;
+  prioritizeClosest?: boolean;
 }): ParlayMatchResult {
   const safeTarget = Math.max(1.1, Number.isFinite(targetMultiplier) ? targetMultiplier : 2);
   const clampedLocked = lockedLegs.slice(0, legCount);
+  const closestMode = prioritizeClosest && !preferRandomness;
 
   const positivePool = getCandidatePoolForFilters(
     candidates,
@@ -1125,6 +1149,7 @@ export function matchTrendParlay({
       excludeIds,
       preferRandomness,
       prioritizeEv,
+      prioritizeClosest: closestMode,
     });
     return { activePool, dGames, relaxedSameGame, sgMode, out };
   };
@@ -1135,25 +1160,32 @@ export function matchTrendParlay({
   let evRelaxedNote: string | null = null;
 
   // 2. Gracefully relax to include Fair / Neutral legs (>= -2% EV) if +EV alone can't meet leg count/target,
-  //    or when prioritizeEv is enabled and a fair leg unlocks a strictly higher-EV on-target combo.
+  //    or when closestMode/prioritizeEv finds a better match.
   if (
     !selectedRun.out.withinTolerance ||
     selectedRun.out.legs.length < legCount ||
+    closestMode ||
     (prioritizeEv && !preferRandomness)
   ) {
     const fairRun = runWithPool(nonPoorPool);
     const fairBeatsByEv =
       prioritizeEv &&
       !preferRandomness &&
+      !closestMode &&
       selectedRun.out.withinTolerance &&
       fairRun.out.withinTolerance &&
       fairRun.out.legs.length === legCount &&
       getCombinedEvLog(fairRun.out.legs) > getCombinedEvLog(selectedRun.out.legs) + 0.005;
+    const fairCloser =
+      closestMode &&
+      fairRun.out.legs.length === legCount &&
+      fairRun.out.relativeError < selectedRun.out.relativeError - 0.002;
     const fairImproves =
       fairRun.out.legs.length > selectedRun.out.legs.length ||
       (fairRun.out.legs.length === legCount &&
         ((fairRun.out.withinTolerance && !selectedRun.out.withinTolerance) ||
           (!selectedRun.out.withinTolerance && fairRun.out.relativeError < selectedRun.out.relativeError - 0.005))) ||
+      fairCloser ||
       fairBeatsByEv;
     if (fairImproves || selectedRun.out.legs.length === 0) {
       selectedRun = fairRun;
@@ -1163,17 +1195,21 @@ export function matchTrendParlay({
   }
 
   // 3. Fallback to full pool (including lower-odds -350 to -600 alt lines) whenever
-  //    strict/fair EV pools cannot hit the requested leg count OR target multiplier tolerance.
+  //    strict/fair EV pools cannot hit the requested leg count, target tolerance, or closest multiplier.
   if (
-    (!selectedRun.out.withinTolerance || selectedRun.out.legs.length < legCount) &&
+    (!selectedRun.out.withinTolerance || selectedRun.out.legs.length < legCount || closestMode) &&
     fullPool.length > 0
   ) {
     const allRun = runWithPool(fullPool);
     const fullImproves =
       allRun.out.legs.length > selectedRun.out.legs.length ||
       (allRun.out.legs.length === legCount &&
-        (allRun.out.withinTolerance ||
-          (!selectedRun.out.withinTolerance && allRun.out.relativeError < selectedRun.out.relativeError - 0.005)));
+        (allRun.out.withinTolerance && !selectedRun.out.withinTolerance
+          ? true
+          : closestMode
+            ? allRun.out.relativeError < selectedRun.out.relativeError - 0.002
+            : !selectedRun.out.withinTolerance &&
+              allRun.out.relativeError < selectedRun.out.relativeError - 0.005));
     if (fullImproves) {
       selectedRun = allRun;
       evMode = 'all';

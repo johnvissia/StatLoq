@@ -1095,28 +1095,48 @@ export default function PlayerPropsPage() {
     });
   }, [upcomingGameTiles, selectedSport, teamSearch]);
 
-  const groupedLeagues = useMemo(() => {
-    const groups: Array<{ sport: ActivePropSport; games: GameTile[] }> = [];
-    const order = selectedSport === 'ALL' ? LEAGUE_ORDER : [selectedSport];
-    for (const league of order) {
-      const games = filteredTiles.filter(g => g.sport === league);
-      if (games.length > 0) {
-        groups.push({ sport: league, games });
+  const groupGamesBySoonestLeague = useCallback(
+    (tiles: GameTile[], leagues: readonly ActivePropSport[]) => {
+      const groups: Array<{ sport: ActivePropSport; games: GameTile[]; earliestMs: number }> = [];
+      for (const league of leagues) {
+        const games = tiles
+          .filter(g => g.sport === league)
+          .slice()
+          .sort(
+            (a, b) => new Date(a.commenceTime).getTime() - new Date(b.commenceTime).getTime()
+          );
+        if (games.length > 0) {
+          groups.push({
+            sport: league,
+            games,
+            earliestMs: new Date(games[0].commenceTime).getTime(),
+          });
+        }
       }
-    }
-    return groups;
-  }, [filteredTiles, selectedSport]);
+      groups.sort((a, b) => {
+        if (Number.isFinite(a.earliestMs) && Number.isFinite(b.earliestMs) && a.earliestMs !== b.earliestMs) {
+          return a.earliestMs - b.earliestMs;
+        }
+        return LEAGUE_ORDER.indexOf(a.sport) - LEAGUE_ORDER.indexOf(b.sport);
+      });
+      return groups.map(({ sport, games }) => ({ sport, games }));
+    },
+    []
+  );
 
-  const allGroupedForSwitcher = useMemo(() => {
-    const groups: Array<{ sport: ActivePropSport; games: GameTile[] }> = [];
-    for (const league of LEAGUE_ORDER) {
-      const games = upcomingGameTiles.filter(g => g.sport === league);
-      if (games.length > 0) {
-        groups.push({ sport: league, games });
-      }
-    }
-    return groups;
-  }, [upcomingGameTiles]);
+  const groupedLeagues = useMemo(
+    () =>
+      groupGamesBySoonestLeague(
+        filteredTiles,
+        selectedSport === 'ALL' ? LEAGUE_ORDER : [selectedSport]
+      ),
+    [filteredTiles, selectedSport, groupGamesBySoonestLeague]
+  );
+
+  const allGroupedForSwitcher = useMemo(
+    () => groupGamesBySoonestLeague(upcomingGameTiles, LEAGUE_ORDER),
+    [upcomingGameTiles, groupGamesBySoonestLeague]
+  );
 
   const loadRostersForGame = useCallback(
     async (game: GameTile) => {

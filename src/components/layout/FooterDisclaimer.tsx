@@ -30,10 +30,10 @@ export function FooterDisclaimer() {
           <div>
             <p className="font-semibold text-slate-300 flex items-center gap-1.5 mb-1">
               <ShieldCheck className="h-3.5 w-3.5 text-brand-400" />
-              Educational & Strategy Simulation Platform
+              Educational Platform · No Guaranteed Picks
             </p>
             <p>
-              StatLoq is an analytics and betting simulation platform intended strictly for educational, research, and entertainment purposes. StatLoq is not a licensed sportsbook, does not accept deposits or bets, and does not facilitate real money gaming. Virtual coins possess zero cash or monetary value and cannot be redeemed, transferred, or exchanged for currency.
+              StatLoq is a sports analytics and simulation platform offering optional paid subscriptions (Stat Elite) strictly for educational, research, and entertainment purposes. <strong className="text-slate-200">No picks, model predictions, or projections are guaranteed</strong>—past performance does not guarantee future results. StatLoq is not a licensed sportsbook, does not accept deposits or bets, and virtual coins possess zero cash value.
             </p>
           </div>
 

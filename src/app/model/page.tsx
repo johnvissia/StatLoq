@@ -106,6 +106,26 @@ function formatLine(val: number | null | undefined, decimals = false): string {
   return val > 0 ? `+${num}` : `${num}`;
 }
 
+function formatNyDate(date: Date): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  return `${parts.find(p => p.type === 'year')?.value}-${parts.find(p => p.type === 'month')?.value}-${parts.find(p => p.type === 'day')?.value}`;
+}
+
+function getGameNyDateKey(game: Game): string {
+  const d = new Date(game.startTime);
+  return Number.isNaN(d.getTime()) ? '9999-99-99' : formatNyDate(d);
+}
+
+function isGameTodayNy(game: Game, now: Date = new Date()): boolean {
+  if (game.statusState === 'in') return true;
+  return getGameNyDateKey(game) === formatNyDate(now);
+}
+
 function formatGameStart(iso: string): string {
   const d = new Date(iso);
   if (isNaN(d.getTime())) return '';
@@ -274,15 +294,6 @@ function ModelPageContent() {
         }
 
         const now = new Date();
-        const formatNyDate = (date: Date) => {
-          const parts = new Intl.DateTimeFormat('en-US', {
-            timeZone: 'America/New_York',
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit',
-          }).formatToParts(date);
-          return `${parts.find(p => p.type === 'year')?.value}-${parts.find(p => p.type === 'month')?.value}-${parts.find(p => p.type === 'day')?.value}`;
-        };
         const todayNy = formatNyDate(now);
 
         const filterGamesForSport = (sport: string) => {
@@ -417,11 +428,27 @@ function ModelPageContent() {
         const results = await Promise.all(predictPromises);
         if (cancelled) return;
 
-        // Sort unlocked actionable picks to the top by highest Model Edge (tie-break by |zScore| desc); locked games fall to the bottom
+        // Sort order:
+        // 1. Unlocked actionable picks before locked/finished games
+        // 2. Today's games (America/New_York slate or live) above other-day games
+        // 3. Among other-day games, earlier game day first
+        // 4. Highest Model Edge descending (tie-break by |zScore| desc)
+        const sortNow = new Date();
         const validResults = (results.filter(Boolean) as PredictionResult[]).sort((a, b) => {
           const aLocked = Boolean(a.prediction?.isLocked);
           const bLocked = Boolean(b.prediction?.isLocked);
           if (aLocked !== bLocked) return aLocked ? 1 : -1;
+
+          const aToday = isGameTodayNy(a.game, sortNow);
+          const bToday = isGameTodayNy(b.game, sortNow);
+          if (aToday !== bToday) return aToday ? -1 : 1;
+
+          if (!aToday && !bToday) {
+            const aDay = getGameNyDateKey(a.game);
+            const bDay = getGameNyDateKey(b.game);
+            if (aDay !== bDay) return aDay.localeCompare(bDay);
+          }
+
           const edgeA = getPointsEdge(a) ?? -1;
           const edgeB = getPointsEdge(b) ?? -1;
           if (edgeA !== edgeB) return edgeB - edgeA;
@@ -486,7 +513,8 @@ function ModelPageContent() {
       const minEdge = gameSport === 'NBA' ? 0.7 : 0.25;
       return edge === null || edge >= minEdge;
     });
-    const top = playable.slice(0, 3);
+    const todayPlayable = playable.filter(item => isGameTodayNy(item.game));
+    const top = (todayPlayable.length > 0 ? todayPlayable : playable).slice(0, 3);
     const display = showAllMobilePicks ? visiblePredictions : top;
     return {
       mobileHighValuePicks: top,
@@ -758,10 +786,27 @@ function ModelPageContent() {
                 : Number(pred.homeWinProb);
             const hasWinProb = Number.isFinite(pickWinProb) && pickWinProb > 0 && pickWinProb < 100;
 
+            const prevItem = idx > 0 ? mobileDisplayPredictions[idx - 1] : null;
+            const showLaterDayDivider = Boolean(
+              prevItem &&
+              !isLocked &&
+              !prevItem.prediction?.isLocked &&
+              isGameTodayNy(prevItem.game) &&
+              !isGameTodayNy(item.game)
+            );
+
             return (
-              <div
-                key={`m-${item.game.id}`}
-                className={`rounded-2xl border bg-[#0c131c] overflow-hidden shadow-lg transition-colors ${
+              <Fragment key={`m-${item.game.id}`}>
+                {showLaterDayDivider && (
+                  <div className="pt-2 pb-0.5 px-1 flex items-center gap-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 whitespace-nowrap">
+                      Upcoming · Later Days
+                    </span>
+                    <div className="h-px flex-1 bg-white/[0.08]" />
+                  </div>
+                )}
+                <div
+                  className={`rounded-2xl border bg-[#0c131c] overflow-hidden shadow-lg transition-colors ${
                   isTopEdge
                     ? 'border-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.08)]'
                     : 'border-white/[0.09]'
@@ -1155,6 +1200,7 @@ function ModelPageContent() {
                   </div>
                 )}
               </div>
+              </Fragment>
             );
           })}
           {hiddenMobileCount > 0 && (
@@ -1195,7 +1241,7 @@ function ModelPageContent() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {visiblePredictions.map(item => {
+                {visiblePredictions.map((item, idx) => {
                   const pred = item.prediction?.prediction || {};
                   const comps = item.prediction?.components;
                   const isHomePick = matchesTeamName(pred.recommendedSide, item.game.homeTeam.name);
@@ -1281,8 +1327,27 @@ function ModelPageContent() {
                       : Number(pred.homeWinProb);
                   const hasWinProb = Number.isFinite(pickWinProb) && pickWinProb > 0 && pickWinProb < 100;
 
+                  const prevItem = idx > 0 ? visiblePredictions[idx - 1] : null;
+                  const showLaterDayDivider = Boolean(
+                    prevItem &&
+                    !isLocked &&
+                    !prevItem.prediction?.isLocked &&
+                    isGameTodayNy(prevItem.game) &&
+                    !isGameTodayNy(item.game)
+                  );
+
                   return (
                     <Fragment key={item.game.id}>
+                      {showLaterDayDivider && (
+                        <tr className="bg-[#121622]/80">
+                          <td
+                            colSpan={5}
+                            className="py-1.5 pl-4 pr-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400"
+                          >
+                            Upcoming · Later Days
+                          </td>
+                        </tr>
+                      )}
                       <tr
                         onClick={() => setExpandedGameId(isExpanded ? null : item.game.id)}
                         className={`cursor-pointer transition-colors ${
