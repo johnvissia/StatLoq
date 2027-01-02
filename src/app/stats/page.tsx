@@ -1123,7 +1123,6 @@ export default function StatsPage() {
       </section>
 
       {/* With vs. Against the Model */}
-      {/* TODO: Populate `followedModel?: boolean` on placed bets in `/api/bets/place/route.ts` to activate live data here. */}
       <section className="mb-4 sm:mb-5 rounded-xl border border-white/[0.08] bg-[#0d111a] p-3.5 sm:p-5">
         <div className="mb-3 sm:mb-4 flex flex-wrap items-center justify-between gap-1.5">
           <h2 className="text-sm font-semibold text-slate-100">With vs. Against the Model</h2>

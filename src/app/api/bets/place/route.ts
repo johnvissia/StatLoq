@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db, auth } from '@/lib/firebase';
 import { FieldPath, FieldValue } from 'firebase-admin/firestore';
 import type { ParlayLeg, SportName, UserBet } from '@/lib/types';
+import { readSnapshot } from '@/lib/snapshots';
+import { resolveFollowedModelFromPredictions, type PredictionLookupDoc } from '@/lib/followed-model';
 
 export const dynamic = 'force-dynamic';
 
@@ -246,6 +248,35 @@ export async function POST(request: NextRequest) {
 
     if (validatedPicks.length === 1) {
       const p = validatedPicks[0];
+      let modelAlignment: { followedModel: boolean; modelPickSide: string } | null = null;
+      if (p.betType === 'spread' || p.betType === 'moneyline') {
+        try {
+          const snap = await readSnapshot<PredictionLookupDoc[]>('model_predictions');
+          const preds = Array.isArray(snap?.data) ? snap.data : [];
+          const resolved = resolveFollowedModelFromPredictions(
+            {
+              betType: p.betType,
+              sport: p.sport,
+              gameId: p.gameId,
+              pick: p.pick,
+              matchup: p.matchup,
+              commenceTime: p.commenceTime,
+              homeTeamName: p.homeTeamName,
+              awayTeamName: p.awayTeamName,
+            },
+            preds
+          );
+          if (resolved) {
+            modelAlignment = {
+              followedModel: resolved.followedModel,
+              modelPickSide: resolved.modelPickSide,
+            };
+          }
+        } catch {
+          // Non-blocking: bet placement still succeeds if prediction snapshot is unavailable
+        }
+      }
+
       newBetData = {
         gameId: p.gameId,
         userId: uid,
@@ -260,6 +291,7 @@ export async function POST(request: NextRequest) {
         status: 'pending',
         placedAt,
         isRealMoney,
+        ...(modelAlignment ? { followedModel: modelAlignment.followedModel } : {}),
         ...(sportsbook ? { sportsbook } : {}),
         ...(activeBoostPercent > 0 ? { profitBoostPercent: activeBoostPercent, originalOdds: baseAmerican } : {}),
         ...(p.betType === 'player_prop'
