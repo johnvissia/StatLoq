@@ -27,4 +27,4 @@ jobs:
           BASE_URL="${PROD_URL%/}"
           curl -f -sS --show-error -X POST \
             -H "Authorization: Bearer ${CRON_SECRET}" \
-            "${BASE_URL}/api/run-nba-engine?mode=auto&onlyWindow=true&windowHours=4.5&publish=true"
+            "${BASE_URL}/api/run-nba-engine?mode=auto&onlyWindow=true&windowHours=4&publish=true"

@@ -331,17 +331,36 @@ function ModelPageContent() {
           const cachedPred =
             lockedPredictionsMap.get(game.id) ||
             (game.oddsApiId ? lockedPredictionsMap.get(game.oddsApiId) : undefined);
-          const isCachedLocked = Boolean(
-            cachedPred && (cachedPred.isFrozen === true || cachedPred.status === 'graded' || isLocked)
+
+          // Single source of truth: whenever a saved prediction exists in Firestore
+          // (whether actionable or No Play, early_look, official, frozen, or graded),
+          // display it directly with its saved line instead of silently recomputing a
+          // different live pick in the browser that could flip at tip-off.
+          const isSoccerSport =
+            (game.sport || '').toUpperCase() === 'EPL' ||
+            (game.sport || '').toUpperCase() === 'UCL';
+          const hasValidCachedLine = Boolean(
+            cachedPred &&
+              (isSoccerSport ||
+                (cachedPred.marketSpread !== null &&
+                  cachedPred.marketSpread !== undefined &&
+                  Number(cachedPred.marketSpread) !== 0))
           );
-          if (cachedPred && isCachedLocked) {
+          if (cachedPred && (hasValidCachedLine || cachedPred.isFrozen === true || cachedPred.status === 'graded' || isLocked)) {
             return {
               game,
               prediction: {
                 prediction: cachedPred,
-                isLocked: true,
+                isLocked: Boolean(
+                  isLocked || cachedPred.isFrozen === true || cachedPred.status === 'graded'
+                ),
               },
             };
+          }
+
+          // Never compute live predictions for games that are already locked, live, or finished
+          if (isLocked) {
+            return null;
           }
 
           const hName = normalizeTeamName(game.homeTeam.name);

@@ -40,8 +40,8 @@ export async function POST(request: NextRequest) {
         const modeParam = (reqUrl.searchParams.get('mode') || 'auto').toLowerCase();
         const mode: 'auto' | PickStage =
             modeParam === 'early_look' || modeParam === 'official' ? modeParam : 'auto';
-        const rawWindowHours = Number(reqUrl.searchParams.get('windowHours') || '4.5');
-        const windowHours = Number.isFinite(rawWindowHours) && rawWindowHours > 0 ? rawWindowHours : 4.5;
+        const rawWindowHours = Number(reqUrl.searchParams.get('windowHours') || '4');
+        const windowHours = Number.isFinite(rawWindowHours) && rawWindowHours > 0 ? rawWindowHours : 4;
         const windowMs = windowHours * 60 * 60 * 1000;
         const onlyWindow = reqUrl.searchParams.get('onlyWindow') === 'true';
         const shouldPublish = reqUrl.searchParams.get('publish') === 'true';
@@ -145,10 +145,18 @@ export async function POST(request: NextRequest) {
         let injuryChangedCount = 0;
         let earlyLookCount = 0;
         let officialCount = 0;
+        let wroteCount = 0;
 
         for (const game of targetNbaGames) {
             const gameTimeMs = new Date(game.startTime).getTime();
             const timeUntilStart = gameTimeMs - nowMs;
+            // Strictly never touch games that have already tipped off or are outside the anchor window
+            if (!Number.isFinite(gameTimeMs) || timeUntilStart <= 0) {
+                continue;
+            }
+            if (onlyWindow && timeUntilStart > windowMs) {
+                continue;
+            }
             const shouldFreezeNow = timeUntilStart <= 15 * 60 * 1000;
             const pickStage: PickStage =
                 mode === 'early_look'
@@ -161,7 +169,13 @@ export async function POST(request: NextRequest) {
             const existing = existingByGameId.get(String(game.id));
 
             // Never re-run or overwrite a graded/frozen game (including frozen No Play)
-            if (existing && (existing.status === 'graded' || existing.isFrozen === true)) {
+            // When running the 4h slate anchor (`onlyWindow=true`), also leave already-official games untouched.
+            if (
+                existing &&
+                (existing.status === 'graded' ||
+                    existing.isFrozen === true ||
+                    (onlyWindow && existing.pickStage === 'official'))
+            ) {
                 predictedGames.push(existing);
                 continue;
             }
@@ -257,6 +271,7 @@ export async function POST(request: NextRequest) {
                     await resilientSetDoc('model_predictions', gameData.id || game.id, gameData).catch(err => {
                         console.warn(`[run-nba-engine] Failed to cache prediction for ${game.id}:`, err.message);
                     });
+                    wroteCount++;
                 }
             } catch (err: any) {
                 console.error(`[run-nba-engine] Prediction failed for ${aName} @ ${hName}:`, err.message);
@@ -264,7 +279,7 @@ export async function POST(request: NextRequest) {
         }
 
         let snapshotPublished = false;
-        if (shouldPublish && predictedGames.length > 0) {
+        if (shouldPublish && wroteCount > 0) {
             try {
                 await publishModelPredictionsSnapshot();
                 snapshotPublished = true;

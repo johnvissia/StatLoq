@@ -955,15 +955,23 @@ export default function DashboardPage() {
           (gameTimeMs - Date.now() <= 15 * 60 * 1000 ||
             game.statusState === 'in' ||
             game.statusState === 'post');
+        const isSoccerSport =
+          (game.sport || '').toUpperCase() === 'EPL' || (game.sport || '').toUpperCase() === 'UCL';
+        const hasValidCachedPred = Boolean(
+          cachedLockedPred &&
+            (isSoccerSport ||
+              (cachedLockedPred.marketSpread !== null &&
+                cachedLockedPred.marketSpread !== undefined &&
+                !(cachedLockedPred.marketSpread === 0 && cachedLockedPred.spreadSource === 'Consensus')))
+        );
         const isCachedLocked = Boolean(
           cachedLockedPred &&
-            (cachedLockedPred.isFrozen === true ||
+            (hasValidCachedPred ||
+              cachedLockedPred.isFrozen === true ||
               cachedLockedPred.status === 'graded' ||
               isLockedWindow)
         );
         const gameMarketSpread = getGameMarketSpread(game);
-        const isSoccerSport =
-          (game.sport || '').toUpperCase() === 'EPL' || (game.sport || '').toUpperCase() === 'UCL';
         const hasRealLine = isSoccerSport || gameMarketSpread !== null;
 
         const spreadKey = getPredictionCacheKey(game);
@@ -1075,9 +1083,21 @@ export default function DashboardPage() {
         lockedModelPreds[g.id] || (g.oddsApiId ? lockedModelPreds[g.oddsApiId] : undefined);
       const startMs = new Date(g.startTime).getTime();
       const isLockedWindow = Number.isFinite(startMs) && startMs - Date.now() <= 15 * 60 * 1000;
+      const isSoccerGame =
+        (g.sport || '').toUpperCase() === 'EPL' || (g.sport || '').toUpperCase() === 'UCL';
+      const hasValidCachedLine = Boolean(
+        cachedLocked &&
+          (isSoccerGame ||
+            (cachedLocked.marketSpread !== null &&
+              cachedLocked.marketSpread !== undefined &&
+              !(cachedLocked.marketSpread === 0 && cachedLocked.spreadSource === 'Consensus')))
+      );
       if (
         cachedLocked &&
-        (cachedLocked.isFrozen === true || cachedLocked.status === 'graded' || isLockedWindow)
+        (hasValidCachedLine ||
+          cachedLocked.isFrozen === true ||
+          cachedLocked.status === 'graded' ||
+          isLockedWindow)
       ) {
         return false;
       }

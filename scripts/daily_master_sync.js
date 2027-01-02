@@ -1132,7 +1132,7 @@ async function runDailyMasterSync() {
     // Run the NBA engine with Early Look -> Official lifecycle & injury-change lock
     console.log('\n🧠 Running NBA engine (mode=auto: Early Look -> Official at slate lock)...');
     try {
-      const nbaRes = await fetch(`${prodUrl}/api/run-nba-engine?mode=auto&windowHours=4.5&publish=false`, {
+      const nbaRes = await fetch(`${prodUrl}/api/run-nba-engine?mode=auto&windowHours=4&publish=false`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${cronSecret}` },
         signal: AbortSignal.timeout(120000),
